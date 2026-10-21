@@ -188,21 +188,23 @@ pub fn apply_mode(mode: ThemeMode, primary: Option<u32>, cx: &mut App) -> Palett
 
 /// 写入系统主题色，并让表格 / 列表的选中色跟着 primary 走。
 ///
-/// `primary` 为 `None` 时保留当前模式自带的 primary，但选中色仍然从它推导 ——
-/// 取不到系统主题色的机器上，表格选中色也不会退回另一套蓝色。
+/// `primary` 为 `None` (注册表里读不到系统主题色) 时退回一档明确的应用强调蓝：
+/// gpui-component 深色主题自带的 primary 是近黑的中性色，拿它做当前字的高亮底
+/// 看不出高亮，也当不了主按钮的渐变描边。
 fn apply_primary(primary: Option<u32>, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = primary_font().into();
-        if let Some(hex) = primary {
-            let accent: Hsla = rgb(hex).into();
-            // 前景按 primary 的 WCAG 相对亮度二选一：黄色这类浅强调色配白字看不清。
-            theme.colors.primary = accent;
-            theme.colors.primary_hover = brightness(accent, 1.08);
-            theme.colors.primary_active = brightness(accent, 0.86);
-            theme.colors.primary_foreground = foreground_on(accent);
-        }
+        let accent: Hsla = match primary {
+            Some(hex) => rgb(hex).into(),
+            None if theme.mode.is_dark() => rgb(0x5b9cf8).into(),
+            None => rgb(0x2563eb).into(),
+        };
+        // 前景按 primary 的 WCAG 相对亮度二选一：黄色这类浅强调色配白字看不清。
+        theme.colors.primary = accent;
+        theme.colors.primary_hover = brightness(accent, 1.08);
+        theme.colors.primary_active = brightness(accent, 0.86);
+        theme.colors.primary_foreground = foreground_on(accent);
 
-        let accent = theme.colors.primary;
         // 选中底色取 20%、边框取主题色，与组件原先的透明度口径一致。
         theme.colors.table_active = accent.opacity(0.2);
         theme.colors.table_active_border = accent;
