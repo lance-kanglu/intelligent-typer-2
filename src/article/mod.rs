@@ -919,6 +919,27 @@ mod tests {
     }
 
     #[test]
+    fn best_record_only_moves_up_and_keeps_the_modified_time() {
+        let mut repo = temp_repo("best");
+        let id = repo
+            .save(Article::new("甲", "内容", ArticleSource::Imported))
+            .unwrap();
+        let modified = repo.get(&id).unwrap().modified_at;
+        assert!(repo.update_best(&id, 80.0));
+        assert_eq!(repo.get(&id).unwrap().best_cpm, Some(80.0));
+        assert_eq!(
+            repo.get(&id).unwrap().modified_at,
+            modified,
+            "记录不刷新修改时间"
+        );
+        assert!(!repo.update_best(&id, 70.0), "更慢的一次不覆盖");
+        assert_eq!(repo.get(&id).unwrap().best_cpm, Some(80.0));
+        assert!(repo.update_best(&id, 95.0));
+        assert_eq!(repo.get(&id).unwrap().best_cpm, Some(95.0));
+        assert!(!repo.update_best(&id, f32::NAN), "非有限值忽略");
+    }
+
+    #[test]
     fn duplicate_and_undo_delete_keep_titles_unique() {
         let mut repo = temp_repo("duplicate");
         let id = repo

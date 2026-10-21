@@ -1517,7 +1517,7 @@ impl AppView {
         let name = TextField::small(window, cx, "", "配置名称");
         let base_url =
             TextField::small(window, cx, "", "接口地址，例如 https://api.deepseek.com/v1");
-        let api_key = TextField::small(window, cx, "", "API Key");
+        let api_key = TextField::small_masked(window, cx, "API Key");
         let weak = cx.entity().downgrade();
         let test_button = {
             let weak = weak.clone();

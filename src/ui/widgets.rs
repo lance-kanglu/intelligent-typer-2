@@ -35,6 +35,15 @@ impl TextField {
         Self::new_sized(window, cx, value, placeholder, false, true)
     }
 
+    /// sm 尺寸的密钥输入框 (打码显示)。
+    pub fn small_masked(
+        window: &mut Window,
+        cx: &mut Context<crate::app::AppView>,
+        placeholder: &'static str,
+    ) -> Self {
+        Self::new_sized(window, cx, "", placeholder, true, true)
+    }
+
     fn new_sized(
         window: &mut Window,
         cx: &mut Context<crate::app::AppView>,
