@@ -20,7 +20,6 @@ pub enum CharLevel {
     Other,
 }
 
-
 pub fn level_of(ch: char) -> CharLevel {
     if LEVEL1.contains(ch) {
         CharLevel::Level1

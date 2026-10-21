@@ -170,7 +170,6 @@ pub fn bucket_label(slot: usize) -> &'static str {
 mod tests {
     use super::*;
 
-
     #[test]
     fn entry_shape_tells_han_kana_hangul_from_the_rest() {
         assert_eq!(entry_shape("工"), EntryShape::Single);
@@ -276,5 +275,4 @@ mod tests {
         );
         assert_eq!(article.char_count(), 3);
     }
-
 }

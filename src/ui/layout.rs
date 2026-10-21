@@ -52,10 +52,12 @@ impl RowTable {
         for (line_start, len, row_starts) in &self.paragraphs {
             let inside = |byte: usize| byte >= *line_start && byte < line_start + len;
             if row_first.is_none() && inside(byte_first) {
-                row_first = Some(rows_before + visual_row_of_byte(row_starts, byte_first - line_start));
+                row_first =
+                    Some(rows_before + visual_row_of_byte(row_starts, byte_first - line_start));
             }
             if row_last.is_none() && inside(byte_last) {
-                row_last = Some(rows_before + visual_row_of_byte(row_starts, byte_last - line_start));
+                row_last =
+                    Some(rows_before + visual_row_of_byte(row_starts, byte_last - line_start));
                 break;
             }
             rows_before += 1 + row_starts.len();

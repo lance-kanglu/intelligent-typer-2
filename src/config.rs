@@ -37,8 +37,7 @@ impl Paths {
         let seed = root.join("seed");
         let schemas = root.join("schemas");
         for dir in [&root, &articles, &seed, &schemas] {
-            fs::create_dir_all(dir)
-                .with_context(|| format!("创建目录失败: {}", dir.display()))?;
+            fs::create_dir_all(dir).with_context(|| format!("创建目录失败: {}", dir.display()))?;
         }
         Ok(Self {
             config: root.join("config.json"),
@@ -71,7 +70,6 @@ impl AppTheme {
         }
     }
 }
-
 
 /// 打字区 (文章与录入框) 的字号档位：设置页「打字」里的下拉菜单。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,8 +191,12 @@ impl CoverageMode {
     /// 提示词里对覆盖程度的说明。
     pub fn instruction(self) -> &'static str {
         match self {
-            CoverageMode::Exact => "必须用上目标字词里的每一个字词，一个都不能少，为此可以牺牲句子的自然度。",
-            CoverageMode::Preferred => "要尽量用上目标字词里的每一项，实在放不进去的可以放弃少数几项。",
+            CoverageMode::Exact => {
+                "必须用上目标字词里的每一个字词，一个都不能少，为此可以牺牲句子的自然度。"
+            }
+            CoverageMode::Preferred => {
+                "要尽量用上目标字词里的每一项，实在放不进去的可以放弃少数几项。"
+            }
             CoverageMode::Loose => "可以用多少用多少，优先保证文章通顺、有意义。",
         }
     }

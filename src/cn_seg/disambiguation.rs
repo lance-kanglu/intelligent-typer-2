@@ -5,8 +5,8 @@
 //! DAG + 动态规划，再把下标翻回去；两个结果按「词数越少越好、单字越少越好」
 //! 打分，分高者胜。上游的评分为 `-(词数 + 单字数 * 0.5)`，原样保留。
 
-use crate::cn_seg::dict::Dictionary;
 use crate::cn_seg::dag::dag_segment;
+use crate::cn_seg::dict::Dictionary;
 
 /// 反向切分：倒着跑一遍 DAG，再把下标翻回正向。
 fn segment_reversed(chars: &[char], dict: &Dictionary) -> Vec<(usize, usize)> {
@@ -47,7 +47,9 @@ mod tests {
     /// 反向切分能把正向切碎的地方收拢成词。
     #[test]
     fn picks_the_side_with_fewer_pieces() {
-        let dict = Dictionary::load("南京市 9000 ns\n长江大桥 9000 ns\n南京 1 ns\n市长 1 n\n长江 1 ns\n大桥 1 n\n");
+        let dict = Dictionary::load(
+            "南京市 9000 ns\n长江大桥 9000 ns\n南京 1 ns\n市长 1 n\n长江 1 ns\n大桥 1 n\n",
+        );
         let chars: Vec<char> = "南京市长江大桥".chars().collect();
         let forward = dag_segment(&chars, &dict);
         let picked: Vec<String> = disambiguate(&chars, forward, &dict)

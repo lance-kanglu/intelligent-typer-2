@@ -95,7 +95,11 @@ mod tests {
     fn space_and_enter_are_not_char_keys() {
         assert_eq!(classify(0x20, false), KeyKind::Other, "空格");
         assert_eq!(classify(0x0D, false), KeyKind::Other, "回车");
-        assert_eq!(classify(0x6C, false), KeyKind::Char, "小键盘分隔符仍会打出字符");
+        assert_eq!(
+            classify(0x6C, false),
+            KeyKind::Char,
+            "小键盘分隔符仍会打出字符"
+        );
     }
 
     /// 退格单独一类。

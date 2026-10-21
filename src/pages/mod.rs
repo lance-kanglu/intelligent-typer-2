@@ -45,7 +45,6 @@ impl Page {
         }
     }
 
-
     pub fn from_index(index: usize) -> Self {
         match index {
             1 => Page::Articles,
@@ -164,7 +163,11 @@ pub struct Nav {
 }
 
 impl Nav {
-    pub const fn new(id: &'static str, title: &'static str, sections: &'static [&'static str]) -> Self {
+    pub const fn new(
+        id: &'static str,
+        title: &'static str,
+        sections: &'static [&'static str],
+    ) -> Self {
         Self {
             id,
             title,

@@ -5,7 +5,7 @@
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
-use gpui_kit_skeuomorph::{brightness, foreground_on as contrast_on};
+use gpui_kit_skeuomorph::{brightness, foreground_on as contrast_on, relative_luminance};
 
 use crate::platform;
 
@@ -80,7 +80,9 @@ impl Palette {
         let dark = theme.mode.is_dark();
         // 当前单元的高亮底：主题色的 brightness(0.90)；字色按它的亮度二选一。
         let cursor_bg = brightness(theme.primary, 0.90);
-        let cursor_fg: Hsla = if brightness_lightness(cursor_bg) < 0.2 {
+        // 「填充色亮度 < 0.2 用白字」按 WCAG 的相对亮度算：蓝色强调底 (约 0.12)
+        // 落在白字这一档，浅黄这类底色才会落到深字。
+        let cursor_fg: Hsla = if relative_luminance(cursor_bg.to_rgb()) < 0.2 {
             rgb(0xffffff).into()
         } else {
             rgb(0x1a1a1a).into()
@@ -133,16 +135,6 @@ impl Palette {
             },
         }
     }
-}
-
-/// 颜色的感知亮度，用来决定高亮上的字色 (用户口径：亮度 < 0.2 用白字)。
-fn brightness_lightness(color: Hsla) -> f32 {
-    // 与 skeuomorph 的 brightness() 同一套感知明度口径。
-    let rgb = color.to_rgb();
-    let r = rgb.r;
-    let g = rgb.g;
-    let b = rgb.b;
-    (0.299 * r + 0.587 * g + 0.114 * b).clamp(0.0, 1.0)
 }
 
 /// 切换深浅色，返回新的调色板。

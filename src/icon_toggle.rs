@@ -29,7 +29,10 @@ pub struct IconToggle {
 
 impl IconToggle {
     /// 左侧栏折叠开关：图标 `panel-left-dashed` / `panel-left`。
-    pub fn left(hidden: bool, on_toggle: impl Fn(bool, &mut Window, &mut App) -> bool + 'static) -> Self {
+    pub fn left(
+        hidden: bool,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
         Self::new(
             hidden,
             (IconName::PanelLeftDashed, IconName::PanelLeft),
@@ -39,7 +42,10 @@ impl IconToggle {
     }
 
     /// 右侧栏折叠开关：图标 `panel-right-dashed` / `panel-right`。
-    pub fn right(hidden: bool, on_toggle: impl Fn(bool, &mut Window, &mut App) -> bool + 'static) -> Self {
+    pub fn right(
+        hidden: bool,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
         Self::new(
             hidden,
             (IconName::PanelRightDashed, IconName::PanelRight),
@@ -64,7 +70,6 @@ impl IconToggle {
             pressed: false,
         }
     }
-
 
     /// 由宿主同步禁用态 (例如右栏开关在非打字页不可用)；禁用时不接鼠标事件。
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {

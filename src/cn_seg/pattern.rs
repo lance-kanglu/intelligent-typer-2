@@ -234,7 +234,10 @@ mod tests {
     fn patterns_land_on_char_boundaries() {
         for text in ["汉字3.14汉字", "2024年3月15日汉字", "iPhone汉字4G汉字"] {
             for (start, end) in find_patterns(text) {
-                assert!(text.is_char_boundary(start), "{text} 的 {start} 不是字符边界");
+                assert!(
+                    text.is_char_boundary(start),
+                    "{text} 的 {start} 不是字符边界"
+                );
                 assert!(text.is_char_boundary(end), "{text} 的 {end} 不是字符边界");
             }
         }

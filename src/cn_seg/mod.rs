@@ -201,11 +201,11 @@ mod tests {
     /// 要挑概率大的那个。
     #[test]
     fn resolves_ambiguities() {
-        assert_eq!(segment("乒乓球拍卖完了"), vec!["乒乓球", "拍卖", "完", "了"]);
         assert_eq!(
-            segment("南京市长江大桥"),
-            vec!["南京市", "长江大桥"]
+            segment("乒乓球拍卖完了"),
+            vec!["乒乓球", "拍卖", "完", "了"]
         );
+        assert_eq!(segment("南京市长江大桥"), vec!["南京市", "长江大桥"]);
     }
 
     /// 特殊模式整段留下：日期、英数混合、小数、百分数。

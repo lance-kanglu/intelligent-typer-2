@@ -36,7 +36,6 @@ pub enum ArticleSource {
     Unfamiliar,
 }
 
-
 /// 一篇练习文章。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Article {
@@ -56,7 +55,11 @@ pub struct Article {
 }
 
 impl Article {
-    pub fn new(title: impl Into<String>, content: impl Into<String>, source: ArticleSource) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        content: impl Into<String>,
+        source: ArticleSource,
+    ) -> Self {
         let content = normalise_content(&content.into());
         let now = now_secs();
         Self {
@@ -120,7 +123,6 @@ impl Article {
         chars::composition(&self.content)
     }
 
-
     /// 修改时间的展示写法：`2026-10-21 20:30`。
     pub fn modified_display(&self) -> String {
         format_time(self.modified_at)
@@ -154,11 +156,7 @@ impl Article {
         }
     }
 
-    pub fn char_frequency(
-        &self,
-        keep: impl Fn(char) -> bool,
-        limit: usize,
-    ) -> Vec<(char, usize)> {
+    pub fn char_frequency(&self, keep: impl Fn(char) -> bool, limit: usize) -> Vec<(char, usize)> {
         let mut map: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
         for ch in self.content.chars() {
             if ch.is_whitespace() || !keep(ch) {
@@ -242,7 +240,6 @@ impl ArticleRepo {
     pub fn get(&self, id: &str) -> Option<&Article> {
         self.items.iter().find(|article| article.id == id)
     }
-
 
     pub fn title_exists(&self, title: &str, except_id: Option<&str>) -> bool {
         self.items
@@ -501,7 +498,6 @@ impl ArticleRepo {
         }
         Ok(changed)
     }
-
 }
 
 /// 导入文章的字数上限 (按非空白字符计)。
@@ -599,10 +595,7 @@ fn strip_block_marker(line: &str) -> String {
     // 引用可以嵌套 (`> >`)，列表可以带多个前缀。
     loop {
         let before = rest;
-        rest = rest
-            .strip_prefix('>')
-            .map(str::trim_start)
-            .unwrap_or(rest);
+        rest = rest.strip_prefix('>').map(str::trim_start).unwrap_or(rest);
         for marker in ["- ", "* ", "+ "] {
             if let Some(stripped) = rest.strip_prefix(marker) {
                 rest = stripped;
@@ -792,8 +785,25 @@ fn split_on_punctuation(content: &str) -> Vec<String> {
             ch.is_whitespace()
                 || matches!(
                     ch,
-                    '，' | '。' | '、' | '；' | '：' | '？' | '！' | '“' | '”'
-                        | '（' | '）' | ',' | '.' | ';' | ':' | '?' | '!' | '"' | '(' | ')'
+                    '，' | '。'
+                        | '、'
+                        | '；'
+                        | '：'
+                        | '？'
+                        | '！'
+                        | '“'
+                        | '”'
+                        | '（'
+                        | '）'
+                        | ','
+                        | '.'
+                        | ';'
+                        | ':'
+                        | '?'
+                        | '!'
+                        | '"'
+                        | '('
+                        | ')'
                 )
         })
         .map(str::trim)

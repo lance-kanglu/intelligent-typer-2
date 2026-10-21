@@ -57,8 +57,13 @@ impl RimeDict {
         }
         let stem = file_stem_name(path);
         if !is_yaml(path) {
-            let raw = fs::read(path).with_context(|| format!("读取码表失败: {}", path.display()))?;
-            return Self::from_entries(stem, path.to_path_buf(), parse_plain_table(&decode_text(&raw)));
+            let raw =
+                fs::read(path).with_context(|| format!("读取码表失败: {}", path.display()))?;
+            return Self::from_entries(
+                stem,
+                path.to_path_buf(),
+                parse_plain_table(&decode_text(&raw)),
+            );
         }
 
         let (header, mut entries) = read_yaml_dict_file(path)?;
@@ -220,12 +225,13 @@ impl RimeDict {
     pub fn codes_for_text(&self, text: &str) -> Vec<&str> {
         let mut codes = self.codes_for_char_str(text);
         if codes.is_empty()
-            && let Some(list) = self.by_word.get(text) {
-                codes = list
-                    .iter()
-                    .map(|i| self.entries[*i as usize].code.as_ref())
-                    .collect();
-            }
+            && let Some(list) = self.by_word.get(text)
+        {
+            codes = list
+                .iter()
+                .map(|i| self.entries[*i as usize].code.as_ref())
+                .collect();
+        }
         codes
     }
 
@@ -281,7 +287,10 @@ impl RimeDict {
             let Some(list) = self.by_word.get(word.as_str()) else {
                 continue;
             };
-            let codes = sorted_codes(list.iter().map(|idx| self.entries[*idx as usize].code.as_ref()));
+            let codes = sorted_codes(
+                list.iter()
+                    .map(|idx| self.entries[*idx as usize].code.as_ref()),
+            );
             return Some((word, codes));
         }
         None
@@ -298,9 +307,7 @@ impl RimeDict {
         prefer_word: bool,
     ) -> Option<(String, Vec<String>)> {
         let head = *target.get(pos)?;
-        if prefer_word
-            && let Some(word) = self.longest_word_at(target, pos)
-        {
+        if prefer_word && let Some(word) = self.longest_word_at(target, pos) {
             return Some(word);
         }
         let codes = sorted_codes(self.codes_for_char(head));
@@ -428,7 +435,9 @@ fn parse_dict_header(header: &str) -> DictHeader {
             continue;
         }
         open_list = None;
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
         let value = strip_yaml_comment(value.trim());
         match key.trim() {
             "name" => out.name = Some(unquote(value)),
@@ -446,7 +455,11 @@ fn parse_dict_header(header: &str) -> DictHeader {
                     }
                 } else if value.is_empty() {
                     // 块级列表在后续 `- ` 行里给出。
-                    open_list = Some(if key == "import_tables" { "import_tables" } else { "columns" });
+                    open_list = Some(if key == "import_tables" {
+                        "import_tables"
+                    } else {
+                        "columns"
+                    });
                 }
             }
             _ => {}
@@ -478,7 +491,11 @@ fn parse_dict_body(body: &str, columns: &DictColumns) -> Vec<CodeEntry> {
             continue;
         }
         let row: Vec<&str> = line.split('\t').collect();
-        let Some(text) = row.get(text_col).map(|f| f.trim()).filter(|f| !f.is_empty()) else {
+        let Some(text) = row
+            .get(text_col)
+            .map(|f| f.trim())
+            .filter(|f| !f.is_empty())
+        else {
             continue;
         };
         let Some(code) = columns
@@ -589,7 +606,8 @@ mod tests {
         assert_eq!(entries[0].code.as_ref(), "a");
         assert_eq!(entries[1].code.as_ref(), "ai");
         // 声明了 columns 就按声明的位置取 (wubi 一系「码在前」)。
-        let entries = parse_rime_dict_yaml("---\nname: t\ncolumns:\n  - code\n  - text\n...\na\t工\n");
+        let entries =
+            parse_rime_dict_yaml("---\nname: t\ncolumns:\n  - code\n  - text\n...\na\t工\n");
         assert_eq!(entries[0].code.as_ref(), "a");
         assert_eq!(entries[0].text.as_ref(), "工");
     }
@@ -629,7 +647,10 @@ mod tests {
         // 行首 `...` 后面还有内容就不是独占一行 —— 不该被当成文档结束符。
         let (header, body) = split_yaml_document("---\nname: t\n...\na\t工\n...ellipsis\nb\t式\n");
         assert_eq!(header, "---\nname: t\n");
-        assert_eq!(body, "a\t工\n...ellipsis\nb\t式\n", "...ellipsis 不该截断正文");
+        assert_eq!(
+            body, "a\t工\n...ellipsis\nb\t式\n",
+            "...ellipsis 不该截断正文"
+        );
         // 没有独占一行的 `...` 时整份当正文。
         let (header, body) = split_yaml_document("---\nname: t\na\t工\n");
         assert_eq!(header, "");
@@ -657,9 +678,12 @@ mod tests {
 
     #[test]
     fn indexes_chars_and_words() {
-        let dict =
-            RimeDict::from_entries("demo".into(), PathBuf::from("demo"), parse_rime_dict_yaml(SAMPLE))
-                .expect("建表成功");
+        let dict = RimeDict::from_entries(
+            "demo".into(),
+            PathBuf::from("demo"),
+            parse_rime_dict_yaml(SAMPLE),
+        )
+        .expect("建表成功");
         assert_eq!(dict.shortest_code("工"), Some("a"));
         assert_eq!(dict.shortest_code("期"), Some("adwe"));
         assert_eq!(dict.shortest_code("工期"), Some("aaad"));
@@ -669,13 +693,17 @@ mod tests {
     #[test]
     fn longest_word_at_takes_the_longest_match() {
         let yaml = "---\nname: t\ncolumns:\n  - code\n  - text\n...\nwq\t我们\ntrwu\t我们\npy\t社会\npyyy\t社会主义\n";
-        let dict = RimeDict::from_entries("t".into(), PathBuf::from("t"), parse_rime_dict_yaml(yaml))
-            .expect("建表成功");
+        let dict =
+            RimeDict::from_entries("t".into(), PathBuf::from("t"), parse_rime_dict_yaml(yaml))
+                .expect("建表成功");
         let target: Vec<char> = "我们社会主义".chars().collect();
         // 从最长往回试：4 字没有就试 3 字，最后命中 2 字的「我们」。
         assert_eq!(
             dict.longest_word_at(&target, 0),
-            Some(("我们".to_string(), vec!["wq".to_string(), "trwu".to_string()]))
+            Some((
+                "我们".to_string(),
+                vec!["wq".to_string(), "trwu".to_string()]
+            ))
         );
         assert_eq!(
             dict.longest_word_at(&target, 2),
@@ -701,7 +729,10 @@ mod tests {
         );
         assert_eq!(
             dict.unit_at(&target, 0, false),
-            Some(("工".to_string(), vec!["a".to_string(), "aaa".to_string(), "aaaa".to_string()]))
+            Some((
+                "工".to_string(),
+                vec!["a".to_string(), "aaa".to_string(), "aaaa".to_string()]
+            ))
         );
         // 单字不在码表里、但它开头的词在，最短模式也退回那个词 (文字与编码永远配套)。
         let target: Vec<char> = "期工".chars().collect();
@@ -748,7 +779,11 @@ mod tests {
             "sub/extra_b.dict.yaml",
             "---\nname: extra_b\nimport_tables:\n  - nested\n...\n\n乙一\tb1\n",
         );
-        write_file(&dir, "sub/nested.dict.yaml", "---\nname: nested\n...\n\n嵌一\tn1\n");
+        write_file(
+            &dir,
+            "sub/nested.dict.yaml",
+            "---\nname: nested\n...\n\n嵌一\tn1\n",
+        );
 
         let dict = RimeDict::load(&main).expect("加载");
         assert_eq!(dict.lookup("m1"), ["主一"]);
@@ -773,7 +808,10 @@ mod tests {
             Err(err) => err,
             Ok(_) => panic!("引用的码表缺失要报错"),
         };
-        assert!(err.to_string().contains("gone"), "报错里要点名缺失的码表：{err}");
+        assert!(
+            err.to_string().contains("gone"),
+            "报错里要点名缺失的码表：{err}"
+        );
     }
 
     #[test]
@@ -845,6 +883,9 @@ mod tests {
         );
         // rime_frost 本体几乎没有条目，规模全来自被引用的 cn_dicts/*。
         assert!(stats.entries > 50_000, "条目数偏少：{}", stats.entries);
-        assert!(!dict.codes_for_char('的').is_empty(), "被引用码表里的字查不到");
+        assert!(
+            !dict.codes_for_char('的').is_empty(),
+            "被引用码表里的字查不到"
+        );
     }
 }

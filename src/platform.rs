@@ -40,7 +40,6 @@ unsafe extern "system" {
     fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
 }
 
-
 /// 窗口的 HWND。
 ///
 /// `Window` 自己也有个同名的 `window_handle` (返回 gpui 的 `AnyWindowHandle`)，
@@ -91,8 +90,12 @@ unsafe extern "system" {
         thread: u32,
     ) -> *mut core::ffi::c_void;
     fn UnhookWindowsHookEx(hook: *mut core::ffi::c_void) -> i32;
-    fn CallNextHookEx(hook: *mut core::ffi::c_void, code: i32, wparam: usize, lparam: isize)
-        -> isize;
+    fn CallNextHookEx(
+        hook: *mut core::ffi::c_void,
+        code: i32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize;
     fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
     fn GetAsyncKeyState(vk: i32) -> i16;
 }
@@ -241,7 +244,12 @@ pub fn window_title() -> String {
 /// 不是 0 则整段保留 (1.17.1 → 1.17.1)。输入按 Cargo 的三段式
 /// `major.minor.patch` 来。
 fn display_version(version: &str) -> &str {
-    version.strip_suffix(".0").unwrap_or(version)
+    // 末位 0 一位一位地省：2.0.0 → 2、1.2.0 → 1.2，末位非 0 就停。
+    let mut trimmed = version;
+    while let Some(prefix) = trimmed.strip_suffix(".0") {
+        trimmed = prefix;
+    }
+    trimmed
 }
 
 // -------------------------------------------------------------- 顶栏背景材质 (Mica)
@@ -543,8 +551,8 @@ mod tests {
     fn display_version_drops_a_trailing_zero() {
         assert_eq!(display_version("1.17.0"), "1.17");
         assert_eq!(display_version("1.17.1"), "1.17.1", "末位不是 0 就整段保留");
-        assert_eq!(display_version("1.0.0"), "1.0", "只省最后一位的 0，不连省两位");
-        assert_eq!(display_version("2.0.0"), "2.0");
+        assert_eq!(display_version("1.0.0"), "1", "连续的 0 都省掉");
+        assert_eq!(display_version("2.0.0"), "2");
     }
 
     #[test]
@@ -583,7 +591,11 @@ mod tests {
     /// 0xC0000005)，所以这里按偏移量逐个验一遍 —— 光比大小不够，两个字段互换大小不变。
     #[test]
     fn the_dialog_struct_matches_the_win32_layout() {
-        assert_eq!(size_of::<OpenFileNameW>(), 152, "commdlg.h 的 OPENFILENAMEW");
+        assert_eq!(
+            size_of::<OpenFileNameW>(),
+            152,
+            "commdlg.h 的 OPENFILENAMEW"
+        );
         assert_eq!(std::mem::offset_of!(OpenFileNameW, owner), 8);
         assert_eq!(std::mem::offset_of!(OpenFileNameW, filter), 24);
         assert_eq!(std::mem::offset_of!(OpenFileNameW, filter_index), 44);

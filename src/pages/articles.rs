@@ -8,9 +8,9 @@ use gpui_kit::*;
 use crate::app::{AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleSource, UNFAMILIAR_TITLE};
 use crate::pages::{Nav, field_column, page_body, page_nav, section};
-use crate::ui::widgets::TextField;
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
+use crate::ui::widgets::TextField;
 
 const NAV: Nav = Nav::new(
     "articles-nav",
@@ -18,7 +18,11 @@ const NAV: Nav = Nav::new(
     &["文章列表", "文章编辑", "AI 生成", "码表生成"],
 );
 
-pub fn articles_page(app: &mut AppView, _window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+pub fn articles_page(
+    app: &mut AppView,
+    _window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
     let mut page = h_flex().size_full().min_h(px(0.));
@@ -98,7 +102,11 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
                         } else {
                             FontWeight::NORMAL
                         })
-                        .text_color(if is_unfamiliar { palette.accent } else { palette.text })
+                        .text_color(if is_unfamiliar {
+                            palette.accent
+                        } else {
+                            palette.text
+                        })
                         .child(title_for_row),
                 )
                 .child(
@@ -197,8 +205,20 @@ fn table_header(palette: Palette) -> AnyElement {
         .text_color(palette.muted)
         .child(div().flex_1().min_w(px(0.)).child("文章名称"))
         .child(div().w(px(150.)).flex_shrink_0().child("修改时间"))
-        .child(div().w(px(90.)).flex_shrink_0().text_right().child("字词数"))
-        .child(div().w(px(120.)).flex_shrink_0().text_right().child("最佳记录"))
+        .child(
+            div()
+                .w(px(90.))
+                .flex_shrink_0()
+                .text_right()
+                .child("字词数"),
+        )
+        .child(
+            div()
+                .w(px(120.))
+                .flex_shrink_0()
+                .text_right()
+                .child("最佳记录"),
+        )
         .into_any_element()
 }
 
@@ -248,16 +268,32 @@ fn article_editor_section(
                             .gap(px(4.))
                             .child(stat_row("字符数", &stats.char_count().to_string(), palette))
                             .child(stat_row("字词数", &stats.word_count().to_string(), palette))
-                            .child(stat_row("段数", &stats.paragraph_count().to_string(), palette)),
+                            .child(stat_row(
+                                "段数",
+                                &stats.paragraph_count().to_string(),
+                                palette,
+                            )),
                     )
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w(px(0.))
                             .gap(px(4.))
-                            .child(stat_row("一级字表", &format!("{:.1}%", composition.percentages().0), palette))
-                            .child(stat_row("二级字表", &format!("{:.1}%", composition.percentages().1), palette))
-                            .child(stat_row("其他字符", &format!("{:.1}%", composition.percentages().2), palette)),
+                            .child(stat_row(
+                                "一级字表",
+                                &format!("{:.1}%", composition.percentages().0),
+                                palette,
+                            ))
+                            .child(stat_row(
+                                "二级字表",
+                                &format!("{:.1}%", composition.percentages().1),
+                                palette,
+                            ))
+                            .child(stat_row(
+                                "其他字符",
+                                &format!("{:.1}%", composition.percentages().2),
+                                palette,
+                            )),
                     ),
             ),
     )
@@ -296,7 +332,11 @@ fn stat_row(label_text: &'static str, value: &str, palette: Palette) -> AnyEleme
 }
 
 fn label(text: &'static str, palette: Palette) -> AnyElement {
-    div().text_sm().text_color(palette.text).child(text).into_any_element()
+    div()
+        .text_sm()
+        .text_color(palette.text)
+        .child(text)
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------- AI 生成
@@ -335,14 +375,16 @@ fn ai_section(app: &AppView, palette: Palette) -> AnyElement {
                     .gap(px(4.))
                     .child(
                         div()
-                            .when(!app.ai.manual_model, |this| this.child(app.ai.model.clone()))
+                            .when(!app.ai.manual_model, |this| {
+                                this.child(app.ai.model.clone())
+                            })
                             .when(app.ai.manual_model, |this| {
                                 this.child(app.ai.model_input.field.clone())
                             }),
                     )
                     .child(app.ai.manual_check.clone()),
-            ),
-    ))
+            )),
+    )
     .child(
         v_flex()
             .w_full()
@@ -429,11 +471,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                         h_flex()
                             .w_full()
                             .gap(px(64.))
-                            .child(bucket_row(
-                                analysis::bucket_label(chunk),
-                                *left,
-                                palette,
-                            ))
+                            .child(bucket_row(analysis::bucket_label(chunk), *left, palette))
                             .child(bucket_row(
                                 analysis::bucket_label(chunk + 1),
                                 *right,
@@ -454,7 +492,11 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                 h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(160.)).child(app.dict_panel.code_len.field.clone()))
+                    .child(
+                        div()
+                            .w(px(160.))
+                            .child(app.dict_panel.code_len.field.clone()),
+                    )
                     .child(app.analyze_button.clone()),
             )
             .when_some(app.dict_panel.error.clone(), |this, error| {
@@ -512,7 +554,13 @@ fn analysis_table(app: &AppView, palette: Palette) -> AnyElement {
                 .text_xs()
                 .text_color(palette.muted)
                 .child(div().flex_1().min_w(px(0.)).child("词条字数类型"))
-                .child(div().w(px(100.)).flex_shrink_0().text_right().child("字符数"))
+                .child(
+                    div()
+                        .w(px(100.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .child("字符数"),
+                )
                 .child(div().w(px(120.)).flex_shrink_0().child("单篇拟定字符数"))
                 .child(div().w(px(100.)).flex_shrink_0().child("拟定篇数"))
                 .child(div().w(px(64.)).flex_shrink_0().text_center().child("操作")),
@@ -643,10 +691,8 @@ impl AppView {
                 .sum();
             let default_per = 500usize;
             let default_count = chars.div_ceil(default_per).clamp(1, 200);
-            let per_article =
-                TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
-            let articles =
-                TextField::small(window, cx, format!("{default_count}"), "篇数");
+            let per_article = TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
+            let articles = TextField::small(window, cx, format!("{default_count}"), "篇数");
             let row_index = rows.len();
             let weak = cx.entity().downgrade();
             let generate = cx.new(|_| {
@@ -655,10 +701,8 @@ impl AppView {
                     .with_size(Size::Small)
                     .label("生成")
                     .on_click(move |_, _, cx| {
-                        weak.update(cx, |this, cx| {
-                            this.generate_dict_articles(row_index, cx)
-                        })
-                        .ok();
+                        weak.update(cx, |this, cx| this.generate_dict_articles(row_index, cx))
+                            .ok();
                     })
             });
             rows.push(AnalysisRow {
@@ -713,10 +757,7 @@ impl AppView {
         let mut saved = 0usize;
         let mut error: Option<String> = None;
         for (index, content) in packed.into_iter().enumerate() {
-            let title = format!(
-                "码表 {code_len} 码 {label} ({:02}/{total:02})",
-                index + 1
-            );
+            let title = format!("码表 {code_len} 码 {label} ({:02}/{total:02})", index + 1);
             if self.repo.save_by_title(&title, &content).is_err() {
                 error = Some(format!("写入《{title}》失败"));
                 break;
@@ -745,7 +786,12 @@ impl AppView {
             self.set_error("还没有 AI 配置：先到「设置 → AI 配置」新增一条", cx);
             return;
         }
-        let provider_name = self.ai.provider.read(cx).selected_label().map(|s| s.to_string());
+        let provider_name = self
+            .ai
+            .provider
+            .read(cx)
+            .selected_label()
+            .map(|s| s.to_string());
         let Some(provider) = provider_name
             .as_deref()
             .and_then(|name| self.config.ai_provider(name))
@@ -808,7 +854,9 @@ impl AppView {
                 match result {
                     Ok(generated) => {
                         this.editor.title.set(generated.title.clone(), window, cx);
-                        this.editor.content.set(generated.content.clone(), window, cx);
+                        this.editor
+                            .content
+                            .set(generated.content.clone(), window, cx);
                         this.editor.loaded_id = None;
                         this.article_sections.select(1, cx);
                         this.set_status("AI 已生成文章，正文已填入「文章编辑」", cx);

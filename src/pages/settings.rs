@@ -22,7 +22,11 @@ pub struct PendingAi {
     pub cancel_button: Entity<gpui_kit_skeuomorph::GradientButton>,
 }
 
-pub fn settings_page(app: &mut AppView, _window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+pub fn settings_page(
+    app: &mut AppView,
+    _window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
     let mut page = h_flex().size_full().min_h(px(0.));
@@ -100,7 +104,13 @@ fn path_row(
                 .child(label),
         )
         .child(div().flex_1().min_w(px(0.)).child(field.field.clone()))
-        .child(h_flex().flex_shrink_0().items_center().gap(px(8.)).children(buttons))
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(8.))
+                .children(buttons),
+        )
         .into_any_element()
 }
 
@@ -229,18 +239,13 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
                         cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
                         weak_copy
                             .update(cx, |this, cx| {
-                                this.set_status(
-                                    format!("已复制「{}」的 API Key", name_copy),
-                                    cx,
-                                )
+                                this.set_status(format!("已复制「{}」的 API Key", name_copy), cx)
                             })
                             .ok();
                     }))
                     .item(PopupMenuItem::new("重命名").on_click(move |_, window, cx| {
                         weak_rename
-                            .update(cx, |this, cx| {
-                                this.rename_ai(&name_rename, window, cx)
-                            })
+                            .update(cx, |this, cx| this.rename_ai(&name_rename, window, cx))
                             .ok();
                     }))
                     .separator()
@@ -314,7 +319,13 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
         "一份配置对应一个接口地址与 API Key；「测试并添加」会先请求 /models 验证地址与密钥",
         palette,
     )
-    .child(h_flex().w_full().items_center().mt(px(4.)).child(app.add_ai_button.clone()))
+    .child(
+        h_flex()
+            .w_full()
+            .items_center()
+            .mt(px(4.))
+            .child(app.add_ai_button.clone()),
+    )
     .child(table)
     .into_any_element()
 }

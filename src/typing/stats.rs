@@ -69,12 +69,7 @@ pub struct Metrics {
 impl Metrics {
     /// `pos` 是当前待打位置 ([`crate::typing::engine::Session::pos`])：进度按它算，
     /// **不是**「用户敲出来的字符数」—— 开了自动空格时它会越过程序补上的空白。
-    pub fn compute(
-        stats: &TypingStats,
-        elapsed: Duration,
-        pos: usize,
-        total_chars: usize,
-    ) -> Self {
+    pub fn compute(stats: &TypingStats, elapsed: Duration, pos: usize, total_chars: usize) -> Self {
         let minutes = elapsed.as_secs_f64() / 60.0;
         let progress = if total_chars == 0 {
             0.0

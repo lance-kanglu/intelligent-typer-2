@@ -39,10 +39,9 @@ impl DictStatus {
         match self {
             DictStatus::None => "未加载码表".into(),
             DictStatus::Loading(p) => format!("正在加载 {p} …"),
-            DictStatus::Ready(s) => format!(
-                "{} · {} 条 · 最长 {} 码",
-                s.name, s.entries, s.max_code_len
-            ),
+            DictStatus::Ready(s) => {
+                format!("{} · {} 条 · 最长 {} 码", s.name, s.entries, s.max_code_len)
+            }
             DictStatus::Failed(e) => format!("码表加载失败：{e}"),
         }
     }
@@ -91,8 +90,12 @@ fn extract_package(path: &Path, dest_dir: &Path) -> Result<PathBuf> {
             .with_context(|| format!("清理旧的解压目录失败: {}", dest.display()))?;
     }
     archive::extract_all(&entries, &dest)?;
-    schema::find_dict_in(&dest)
-        .ok_or_else(|| anyhow!("压缩包 {} 里没有找到可用的码表 (*.dict.yaml)", path.display()))
+    schema::find_dict_in(&dest).ok_or_else(|| {
+        anyhow!(
+            "压缩包 {} 里没有找到可用的码表 (*.dict.yaml)",
+            path.display()
+        )
+    })
 }
 
 /// 解压目录名：压缩包文件名去掉扩展名，文件名里的非法字符换成下划线。

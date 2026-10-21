@@ -27,9 +27,24 @@ const MIN_FLOAT: f64 = -3.14e+100;
 static TRANS: [[f64; NUM_STATES]; NUM_STATES] = [
     // 到:  B            M            E            S
     [MIN_FLOAT, -0.916290731874155, -0.510825623765990, MIN_FLOAT], // 从 B
-    [MIN_FLOAT, -1.2603623820268226, -0.33344856811948514, MIN_FLOAT], // 从 M
-    [-0.5897149736854513, MIN_FLOAT, MIN_FLOAT, -0.8085250474669937], // 从 E
-    [-0.7211965654669841, MIN_FLOAT, MIN_FLOAT, -0.6658631448798212], // 从 S
+    [
+        MIN_FLOAT,
+        -1.2603623820268226,
+        -0.33344856811948514,
+        MIN_FLOAT,
+    ], // 从 M
+    [
+        -0.5897149736854513,
+        MIN_FLOAT,
+        MIN_FLOAT,
+        -0.8085250474669937,
+    ], // 从 E
+    [
+        -0.7211965654669841,
+        MIN_FLOAT,
+        MIN_FLOAT,
+        -0.6658631448798212,
+    ], // 从 S
 ];
 
 /// 起始概率：一段话只能以「词首」或「单字」开头。
@@ -42,8 +57,7 @@ static START: [f64; NUM_STATES] = [
 
 /// 发射概率：`EMIT[状态][字符]`，jieba 训练数据导出的 JSON。
 static EMIT: LazyLock<[HashMap<char, f64>; NUM_STATES]> = LazyLock::new(|| {
-    let raw: serde_json::Value =
-        serde_json::from_str(EMIT_DATA).expect("prob_emit.json 解析失败");
+    let raw: serde_json::Value = serde_json::from_str(EMIT_DATA).expect("prob_emit.json 解析失败");
     let mut emit: [HashMap<char, f64>; NUM_STATES] = std::array::from_fn(|_| HashMap::new());
     for (name, index) in [("B", B), ("M", M), ("E", E), ("S", S)] {
         let Some(state) = raw.get(name).and_then(|value| value.as_object()) else {

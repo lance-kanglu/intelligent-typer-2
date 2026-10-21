@@ -99,7 +99,9 @@ mod tests {
     /// 长词对短词的取舍看概率：词频高的组合赢。
     #[test]
     fn longest_is_not_always_the_winner() {
-        let dict = Dictionary::load("南京 9000 ns\n南京市 10 ns\n市长 8000 n\n长江 7000 ns\n大桥 9000 n\n");
+        let dict = Dictionary::load(
+            "南京 9000 ns\n南京市 10 ns\n市长 8000 n\n长江 7000 ns\n大桥 9000 n\n",
+        );
         let chars: Vec<char> = "南京市长江大桥".chars().collect();
         // 「南京市 + 长江大桥」与「南京 + 市长 + 江大桥」都在图上，
         // 概率说了算 (这里给前者的词频更高)。

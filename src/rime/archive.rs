@@ -41,7 +41,8 @@ fn u32_at(data: &[u8], at: usize) -> Result<u32> {
 /// 两道防线 (防 zip 炸弹把内存吃光)：deflate 解压只信中央目录声明的大小
 /// (见 [`read_local`])，全部条目解压后的总量也有 [`EXTRACT_LIMIT`] 上限。
 pub fn read_zip(bytes: &[u8]) -> Result<Vec<ZipEntry>> {
-    let eocd = find_eocd(bytes).ok_or_else(|| anyhow!("不是有效的 ZIP 文件：找不到中央目录结尾"))?;
+    let eocd =
+        find_eocd(bytes).ok_or_else(|| anyhow!("不是有效的 ZIP 文件：找不到中央目录结尾"))?;
     let count = u16_at(bytes, eocd + 10)? as usize;
     let cd_offset = u32_at(bytes, eocd + 16)? as usize;
     if count == 0xFFFF || cd_offset == 0xFFFF_FFFF {
@@ -134,7 +135,11 @@ fn read_local(
 /// 报错，而不是把乱码当码表喂下去。
 fn verify_checksum(data: &[u8], expected_crc: u32, expected_len: usize) -> Result<()> {
     if data.len() != expected_len {
-        bail!("解压后得到 {} 字节，与声明的 {} 不一致", data.len(), expected_len);
+        bail!(
+            "解压后得到 {} 字节，与声明的 {} 不一致",
+            data.len(),
+            expected_len
+        );
     }
     let mut crc = flate2::Crc::new();
     crc.update(data);
@@ -147,16 +152,14 @@ fn verify_checksum(data: &[u8], expected_crc: u32, expected_len: usize) -> Resul
 fn find_eocd(bytes: &[u8]) -> Option<usize> {
     let tail_len = bytes.len().min(65_557);
     let start = bytes.len() - tail_len;
-    (start..bytes.len().saturating_sub(3))
-        .rev()
-        .find(|&i| {
-            if bytes[i..i + 4] != SIG_EOCD.to_le_bytes() {
-                return false;
-            }
-            // 归档注释里可能藏着 `PK\x05\x06`，校验 comment_len 与剩余字节吻合。
-            let comment_len = u16::from_le_bytes([bytes[i + 20], bytes[i + 21]]) as usize;
-            i + 22 + comment_len == bytes.len()
-        })
+    (start..bytes.len().saturating_sub(3)).rev().find(|&i| {
+        if bytes[i..i + 4] != SIG_EOCD.to_le_bytes() {
+            return false;
+        }
+        // 归档注释里可能藏着 `PK\x05\x06`，校验 comment_len 与剩余字节吻合。
+        let comment_len = u16::from_le_bytes([bytes[i + 20], bytes[i + 21]]) as usize;
+        i + 22 + comment_len == bytes.len()
+    })
 }
 
 /// 完整解压到一个目录里 (方案包里的码表可能 `import_tables` 引用同包的别的文件，
@@ -184,8 +187,7 @@ pub fn extract_all(entries: &[ZipEntry], dest: &Path) -> Result<()> {
             fs::create_dir_all(parent)
                 .with_context(|| format!("创建目录失败: {}", parent.display()))?;
         }
-        fs::write(&path, &entry.data)
-            .with_context(|| format!("写入 {} 失败", path.display()))?;
+        fs::write(&path, &entry.data).with_context(|| format!("写入 {} 失败", path.display()))?;
     }
     Ok(())
 }
@@ -299,7 +301,10 @@ mod tests {
         let zip = build_stored_zip(&[
             ("输入方案/", b""),
             ("输入方案/wubi_large.schema.yaml", b"schema: x"),
-            ("输入方案/wubi_large.dict.yaml", "---\nname: wubi\n...\na\t工\n".as_bytes()),
+            (
+                "输入方案/wubi_large.dict.yaml",
+                "---\nname: wubi\n...\na\t工\n".as_bytes(),
+            ),
         ]);
         let entries = read_zip(&zip).expect("解析成功");
         assert_eq!(entries.len(), 2, "目录项不算文件");
@@ -371,11 +376,10 @@ mod tests {
     #[test]
     fn checksum_rejects_wrong_length_and_crc() {
         let data = b"a\tgong\n";
-        let err = verify_checksum(data, crc32(data), data.len() + 1)
-            .expect_err("长度与声明不符应当报错");
+        let err =
+            verify_checksum(data, crc32(data), data.len() + 1).expect_err("长度与声明不符应当报错");
         assert!(err.to_string().contains("字节"), "实际报错：{err}");
-        let err = verify_checksum(data, crc32(b"other"), data.len())
-            .expect_err("CRC 不符应当报错");
+        let err = verify_checksum(data, crc32(b"other"), data.len()).expect_err("CRC 不符应当报错");
         assert!(err.to_string().contains("CRC32"), "实际报错：{err}");
         assert!(verify_checksum(data, crc32(data), data.len()).is_ok());
     }
@@ -459,10 +463,7 @@ mod tests {
         let bomb = vec![0u8; 1024 * 1024];
         let zip = build_deflated_zip("bomb.dict.yaml", &bomb, 16);
         let err = read_zip(&zip).expect_err("解压超出声明大小应当报错");
-        assert!(
-            err.to_string().contains("超过声明"),
-            "实际报错：{err}"
-        );
+        assert!(err.to_string().contains("超过声明"), "实际报错：{err}");
     }
 
     /// 声明得离谱 (几 GB) 也不许真去分配那么多内存：解压上限是

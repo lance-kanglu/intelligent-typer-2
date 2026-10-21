@@ -113,7 +113,10 @@ pub fn test_connection(provider: &AiProvider) -> Result<String> {
     }
     let url = provider.models_endpoint();
     let mut resp = ureq::get(&url)
-        .header("Authorization", &format!("Bearer {}", provider.api_key.trim()))
+        .header(
+            "Authorization",
+            &format!("Bearer {}", provider.api_key.trim()),
+        )
         .header("Accept", "application/json")
         .config()
         .http_status_as_error(false)
@@ -176,7 +179,10 @@ fn post_chat(provider: &AiProvider, body: &Value, droppable: &[&str]) -> Result<
             None => serde_json::to_string(body)?,
         };
         let mut resp = match ureq::post(&url)
-            .header("Authorization", &format!("Bearer {}", provider.api_key.trim()))
+            .header(
+                "Authorization",
+                &format!("Bearer {}", provider.api_key.trim()),
+            )
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .config()
@@ -378,7 +384,9 @@ mod tests {
 
     #[test]
     fn prompt_placeholders_are_replaced() {
-        let prompt = build_prompt(&request("主题是 {{主题}}，字词：{{目标字词}}。{{覆盖要求}}"));
+        let prompt = build_prompt(&request(
+            "主题是 {{主题}}，字词：{{目标字词}}。{{覆盖要求}}",
+        ));
         assert!(prompt.contains("主题是 春天"));
         assert!(prompt.contains("字词：工 期"));
         assert!(prompt.contains("尽量"));

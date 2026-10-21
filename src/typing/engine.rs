@@ -236,7 +236,11 @@ impl Session {
             }
             _ => Vec::new(),
         };
-        Some(Hint { text, codes, others })
+        Some(Hint {
+            text,
+            codes,
+            others,
+        })
     }
 
     /// 常错字词：按当前提示粒度切分整篇文章，收录其中打错过的单元。
@@ -257,8 +261,7 @@ impl Session {
             return cached.clone();
         }
         let out = self.compute_error_units(mode);
-        *self.error_units_cache.borrow_mut() =
-            Some((mode, self.error_order.clone(), out.clone()));
+        *self.error_units_cache.borrow_mut() = Some((mode, self.error_order.clone(), out.clone()));
         out
     }
 
@@ -425,7 +428,6 @@ impl Session {
         self.maybe_finish(now);
     }
 
-
     /// 界面旁听到一下真实按键，记进账里 (只监听、不拦截，见 [`crate::typing::keys`])。
     ///
     /// **计时与计数同起**：第一下实按键就开始跑表 —— 拼音的第一个编码键也在计时里，
@@ -495,12 +497,7 @@ impl Session {
     }
 
     pub fn metrics(&self, now: Instant) -> Metrics {
-        Metrics::compute(
-            &self.stats,
-            self.elapsed(now),
-            self.pos,
-            self.target.len(),
-        )
+        Metrics::compute(&self.stats, self.elapsed(now), self.pos, self.target.len())
     }
 
     /// 重置成绩并回到开头，文章与码表保持不变。
@@ -582,12 +579,19 @@ mod tests {
         // 多行 + 行内脏字符：过滤规则只在 target_stream 一处。
         let lines = vec!["ab\tc".to_string(), String::new(), "德\r\n好".to_string()];
         let stream = target_stream(&lines);
-        assert_eq!(stream.target, vec!['a', 'b', 'c', '德', '好'], "剔除 \\r / \\n / \\t");
+        assert_eq!(
+            stream.target,
+            vec!['a', 'b', 'c', '德', '好'],
+            "剔除 \\r / \\n / \\t"
+        );
         assert_eq!(stream.text, "abc\n\n德好", "行间补 \\n，空行保留");
         assert_eq!(stream.byte_of.len(), stream.target.len());
         // 每个偏移都必须落在 text 的字符边界上，且指向同一个字符。
         for (i, &byte) in stream.byte_of.iter().enumerate() {
-            let ch = stream.text[byte..].chars().next().expect("偏移要指向一个字符");
+            let ch = stream.text[byte..]
+                .chars()
+                .next()
+                .expect("偏移要指向一个字符");
             assert_eq!(ch, stream.target[i], "第 {i} 个字符的偏移错了");
         }
     }
@@ -606,23 +610,23 @@ mod tests {
 
     fn dict_with(yaml: &str) -> Arc<RimeDict> {
         Arc::new(
-            RimeDict::from_entries(
-                "t".into(),
-                PathBuf::from("<t>"),
-                parse_rime_dict_yaml(yaml),
-            )
-            .expect("建表"),
+            RimeDict::from_entries("t".into(), PathBuf::from("<t>"), parse_rime_dict_yaml(yaml))
+                .expect("建表"),
         )
     }
 
     fn dict() -> Arc<RimeDict> {
-        dict_with("---\nname: t\ncolumns:\n  - code\n  - text\n...\na\t工\na\t戈\naaad\t工期\nadwe\t期\n")
+        dict_with(
+            "---\nname: t\ncolumns:\n  - code\n  - text\n...\na\t工\na\t戈\naaad\t工期\nadwe\t期\n",
+        )
     }
 
     #[test]
     fn hint_follows_the_unit_and_the_mode() {
         let mut s = session("工期");
-        let bare = s.current_hint(HintMode::Shortest).expect("没有码表也给当前字");
+        let bare = s
+            .current_hint(HintMode::Shortest)
+            .expect("没有码表也给当前字");
         assert_eq!(bare.text, "工");
         assert!(bare.codes.is_empty(), "没有码表时编码留空");
         s.attach_dict(dict());
@@ -725,7 +729,10 @@ mod tests {
         s.set_auto_space(true);
         s.note_key(KeyKind::Char, Instant::now());
         s.sync_from_text("工 ");
-        assert_eq!(s.states, vec![CharState::Correct, CharState::Correct, CharState::Pending]);
+        assert_eq!(
+            s.states,
+            vec![CharState::Correct, CharState::Correct, CharState::Pending]
+        );
         assert_eq!(s.pos, 2);
         assert_eq!(s.stats.correct_chars, 1, "自己打的空格也不计入正确字数");
         assert_eq!(s.stats.wrong_chars, 0);
@@ -894,7 +901,10 @@ mod tests {
         let mut s = session("工 期");
         s.set_auto_space(true);
         s.sync_from_text("工x");
-        assert_eq!(s.states, vec![CharState::Correct, CharState::Correct, CharState::Wrong]);
+        assert_eq!(
+            s.states,
+            vec![CharState::Correct, CharState::Correct, CharState::Wrong]
+        );
         assert_eq!(s.pos, 3);
         assert_eq!(s.stats.wrong_chars, 1);
         assert_eq!(s.stats.correct_chars, 1);
@@ -1105,10 +1115,18 @@ mod tests {
         s.sync_from_text("工x");
         assert_eq!(s.error_units(HintMode::Shortest), ["期"]);
         assert_eq!(s.error_units(HintMode::Shortest), ["期"], "取多少次都一致");
-        assert_eq!(s.error_units(HintMode::Longest), ["工期"], "换粒度走另一份结果");
+        assert_eq!(
+            s.error_units(HintMode::Longest),
+            ["工期"],
+            "换粒度走另一份结果"
+        );
 
         s.sync_from_text("xx");
-        assert_eq!(s.error_units(HintMode::Shortest), ["期", "工"], "新错误要进列表");
+        assert_eq!(
+            s.error_units(HintMode::Shortest),
+            ["期", "工"],
+            "新错误要进列表"
+        );
         assert_eq!(s.error_units(HintMode::Longest), ["工期"]);
     }
 
@@ -1116,7 +1134,10 @@ mod tests {
     fn error_units_are_empty_without_a_dict() {
         let mut s = session("工期");
         s.sync_from_text("xx");
-        assert!(s.error_units(HintMode::Shortest).is_empty(), "没有码表就不收录");
+        assert!(
+            s.error_units(HintMode::Shortest).is_empty(),
+            "没有码表就不收录"
+        );
         assert!(s.error_units(HintMode::Longest).is_empty());
     }
 
@@ -1135,7 +1156,11 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         assert!(!s.is_counting());
         assert!(s.is_paused(), "失焦后应报告暂停中");
-        assert_eq!(s.elapsed(Instant::now()), after_pause, "暂停期间用时不应增长");
+        assert_eq!(
+            s.elapsed(Instant::now()),
+            after_pause,
+            "暂停期间用时不应增长"
+        );
 
         s.set_paused(false, Instant::now());
         assert!(s.is_counting(), "恢复后应继续计时");
@@ -1155,7 +1180,11 @@ mod tests {
         s.sync_from_text("ab");
         assert!(s.is_paused(), "同步不得解除暂停");
         assert!(!s.is_counting());
-        assert_eq!(s.elapsed(Instant::now()), frozen, "暂停中的同步不得计入用时");
+        assert_eq!(
+            s.elapsed(Instant::now()),
+            frozen,
+            "暂停中的同步不得计入用时"
+        );
 
         s.note_key(KeyKind::Char, Instant::now());
         assert!(!s.is_counting(), "暂停中的按键不得开表");

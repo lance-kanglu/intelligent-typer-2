@@ -15,9 +15,7 @@ use crate::rime::dict::{decode_text, strip_yaml_comment, unquote};
 
 /// 读一个小配置文件：读不到 (不存在 / 没权限) 就当没有。
 pub(crate) fn read_text(path: &Path) -> Option<String> {
-    fs::read(path)
-        .ok()
-        .map(|raw| decode_text(&raw))
+    fs::read(path).ok().map(|raw| decode_text(&raw))
 }
 
 /// 从一份 `*.schema.yaml` 的文本里取顶层 `translator` 的 `dictionary`。
@@ -38,7 +36,9 @@ pub fn dictionary_name(text: &str) -> Option<String> {
         if indent == 0 {
             in_translator = false;
             // 顶层键：只有 `translator` 块里的 `dictionary` 才算数。
-            let Some((key, value)) = trimmed.split_once(':') else { continue };
+            let Some((key, value)) = trimmed.split_once(':') else {
+                continue;
+            };
             if key.trim() != "translator" {
                 continue;
             }
@@ -46,7 +46,9 @@ pub fn dictionary_name(text: &str) -> Option<String> {
             let value = value.trim();
             if value.starts_with('{') && value.ends_with('}') {
                 for pair in value[1..value.len() - 1].split(',') {
-                    let Some((k, v)) = pair.split_once(':') else { continue };
+                    let Some((k, v)) = pair.split_once(':') else {
+                        continue;
+                    };
                     if k.trim() == "dictionary" {
                         let name = unquote(v.trim());
                         if !name.is_empty() {
@@ -67,7 +69,9 @@ pub fn dictionary_name(text: &str) -> Option<String> {
         if indent > translator_indent + 2 {
             continue;
         }
-        let Some((key, value)) = trimmed.split_once(':') else { continue };
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
         if key.trim() != "dictionary" {
             continue;
         }
@@ -152,7 +156,9 @@ pub fn first_schema_id(text: &str) -> Option<String> {
             }
             continue;
         }
-        let Some((key, value)) = trimmed.split_once(':') else { continue };
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
         if key.trim() != "schema_list" {
             continue;
         }
@@ -253,7 +259,9 @@ fn files_under(root: &Path) -> Vec<PathBuf> {
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -330,7 +338,10 @@ mod tests {
             first_schema_id("patch:\n  schema_list:\n  style/color_scheme: dark\n"),
             None
         );
-        assert_eq!(first_schema_id("patch:\n  other_list:\n    - schema: x\n"), None);
+        assert_eq!(
+            first_schema_id("patch:\n  other_list:\n    - schema: x\n"),
+            None
+        );
     }
 
     /// `first_schema_id` 只认第一项 —— 首项写坏时不该静默落到第二项。
@@ -338,7 +349,9 @@ mod tests {
     fn schema_list_does_not_fall_through_a_broken_first_item() {
         // 第一项写坏 (`- name: x` 不是方案项)，第二项能解析 —— 仍应返回 None。
         assert_eq!(
-            first_schema_id("patch:\n  schema_list:\n    - name: not_a_schema\n    - schema: wubi86\n"),
+            first_schema_id(
+                "patch:\n  schema_list:\n    - name: not_a_schema\n    - schema: wubi86\n"
+            ),
             None,
             "首项坏了就是 None，不落第二项"
         );
@@ -351,7 +364,8 @@ mod tests {
         let schema = "schema:\n  schema_id: wubi_large\n  name: 五笔大字库\ntranslator:\n  dictionary: wubi_large\n  prism: wubi_large\n";
         assert_eq!(dictionary_name(schema).as_deref(), Some("wubi_large"));
 
-        let with_lookup = "translator:\n  dictionary: rime_frost\nreverse_lookup:\n  dictionary: stroke\n";
+        let with_lookup =
+            "translator:\n  dictionary: rime_frost\nreverse_lookup:\n  dictionary: stroke\n";
         assert_eq!(dictionary_name(with_lookup).as_deref(), Some("rime_frost"));
         assert_eq!(
             dictionary_name("reverse_lookup:\n  dictionary: stroke\n").as_deref(),
@@ -361,7 +375,10 @@ mod tests {
             dictionary_name("translator:\n  dictionary: cn_dicts/8105\n").as_deref(),
             Some("cn_dicts/8105")
         );
-        assert_eq!(dictionary_name("translator:\n  enable_completion: true\n"), None);
+        assert_eq!(
+            dictionary_name("translator:\n  enable_completion: true\n"),
+            None
+        );
     }
 
     /// `dictionary_name` 认行内写法 `translator: {dictionary: x}`，嵌套子块里的
@@ -375,12 +392,16 @@ mod tests {
         );
         // 嵌套子块里的 `dictionary` 不算 (只认 translator 下第一层)。
         assert_eq!(
-            dictionary_name("translator:\n  enable_completion: true\n  nested:\n    dictionary: wrong\n").as_deref(),
+            dictionary_name(
+                "translator:\n  enable_completion: true\n  nested:\n    dictionary: wrong\n"
+            )
+            .as_deref(),
             None
         );
         // 第一层的算数。
         assert_eq!(
-            dictionary_name("translator:\n  dictionary: right\n  nested:\n    dictionary: wrong\n").as_deref(),
+            dictionary_name("translator:\n  dictionary: right\n  nested:\n    dictionary: wrong\n")
+                .as_deref(),
             Some("right")
         );
     }
@@ -400,7 +421,11 @@ mod tests {
             "码表还没写，推不出来"
         );
 
-        fs::write(dir.join("wubi_test.dict.yaml"), "---\nname: wubi_test\n...\n").expect("写码表");
+        fs::write(
+            dir.join("wubi_test.dict.yaml"),
+            "---\nname: wubi_test\n...\n",
+        )
+        .expect("写码表");
         assert_eq!(
             dict_path_for_schema(&dir.join("wubi_test.schema.yaml")),
             Some(dir.join("wubi_test.dict.yaml"))
@@ -440,15 +465,18 @@ mod tests {
         fs::write(dir.join("readme.txt"), "说明").expect("写说明");
 
         // 方案推得出来时以方案为准，不按体积挑 (被引用的那张比它大)。
-        assert_eq!(
-            find_dict_in(&dir),
-            Some(pkg.join("wubi_large.dict.yaml"))
-        );
+        assert_eq!(find_dict_in(&dir), Some(pkg.join("wubi_large.dict.yaml")));
 
         // 方案推不出来 (方案里指的码表不在) 时退到体积最大的那张。
-        fs::write(pkg.join("wubi_large.schema.yaml"), "translator:\n  dictionary: 没有了\n")
-            .expect("改写方案");
-        assert_eq!(find_dict_in(&dir), Some(pkg.join("cn_dicts/extra.dict.yaml")));
+        fs::write(
+            pkg.join("wubi_large.schema.yaml"),
+            "translator:\n  dictionary: 没有了\n",
+        )
+        .expect("改写方案");
+        assert_eq!(
+            find_dict_in(&dir),
+            Some(pkg.join("cn_dicts/extra.dict.yaml"))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -498,10 +526,7 @@ mod tests {
         let dir = scratch_dir("largest");
         fs::write(dir.join("small.dict.yaml"), "x".repeat(16)).expect("写小码表");
         fs::write(dir.join("notes.txt"), "y".repeat(4096)).expect("写别的文件");
-        assert_eq!(
-            largest_dict_in_dir(&dir),
-            Some(dir.join("small.dict.yaml"))
-        );
+        assert_eq!(largest_dict_in_dir(&dir), Some(dir.join("small.dict.yaml")));
 
         fs::create_dir_all(dir.join("cn_dicts")).expect("建子目录");
         fs::write(dir.join("cn_dicts/big.dict.yaml"), "z".repeat(1024)).expect("写大码表");

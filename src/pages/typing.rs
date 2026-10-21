@@ -14,7 +14,11 @@ use crate::theme::Palette;
 use crate::typing::HintMode;
 use crate::ui::layout;
 
-pub fn typing_page(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+pub fn typing_page(
+    app: &mut AppView,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     app.follow_article_scroll(window);
     app.ensure_capture_scroll(window, cx);
     let left = app.config.ui.show_left_panel;
@@ -58,24 +62,14 @@ fn panel_title(text: &'static str, palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn info_row(
-    label: &'static str,
-    value: String,
-    palette: Palette,
-    wrap: bool,
-) -> AnyElement {
+fn info_row(label: &'static str, value: String, palette: Palette, wrap: bool) -> AnyElement {
     h_flex()
         .w_full()
         .items_start()
         .justify_between()
         .gap(px(8.))
         .text_xs()
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(palette.muted)
-                .child(label),
-        )
+        .child(div().flex_shrink_0().text_color(palette.muted).child(label))
         .child(
             div()
                 .flex_1()
@@ -177,13 +171,21 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         )
         .child(info_row(
             "编码",
-            if codes.is_empty() { "—".into() } else { codes },
+            if codes.is_empty() {
+                "—".into()
+            } else {
+                codes
+            },
             palette,
             true,
         ))
         .child(info_row(
             "重码",
-            if others.is_empty() { "—".into() } else { others },
+            if others.is_empty() {
+                "—".into()
+            } else {
+                others
+            },
             palette,
             true,
         ))
@@ -387,10 +389,7 @@ fn input_panel(
 
 fn right_column(app: &AppView, cx: &App) -> AnyElement {
     let palette = app.palette;
-    let metrics = app
-        .session
-        .as_ref()
-        .map(|session| session.metrics(app.now));
+    let metrics = app.session.as_ref().map(|session| session.metrics(app.now));
     let hint = app
         .session
         .as_ref()
@@ -494,7 +493,8 @@ impl AppView {
             self.typing.row_width = wrap_width;
             self.typing.row_table = table;
         }
-        let Some((row_first, row_last)) = self.typing.row_table.rows_of(byte_first, byte_last) else {
+        let Some((row_first, row_last)) = self.typing.row_table.rows_of(byte_first, byte_last)
+        else {
             return;
         };
         let line_h = self.typing.row_table.line_height;
@@ -502,14 +502,12 @@ impl AppView {
         let unit_bottom = layout::ARTICLE_PAD_Y + (row_last as f32 + 1.0) * line_h;
         let offset_y = self.typing.article_scroll.offset().y.as_f32();
         let max_scroll = self.typing.article_scroll.max_offset().y.as_f32();
-        if let Some(next) = layout::follow_scroll_offset(
-            unit_top,
-            unit_bottom,
-            offset_y,
-            viewport_h,
-            max_scroll,
-        ) {
-            self.typing.article_scroll.set_offset(point(px(0.), px(next)));
+        if let Some(next) =
+            layout::follow_scroll_offset(unit_top, unit_bottom, offset_y, viewport_h, max_scroll)
+        {
+            self.typing
+                .article_scroll
+                .set_offset(point(px(0.), px(next)));
         }
         self.typing.scroll_key = Some(key);
     }
