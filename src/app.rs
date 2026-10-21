@@ -72,6 +72,8 @@ pub struct TypingView {
     pub overscroll_rows: usize,
     pub pos_since: Instant,
     pub last_unit: String,
+    /// 这一轮是否已经有过输入：第一个字的时间从真正开始打字算，而不是从载入文章算。
+    pub typed_any: bool,
     pub noted_errors: HashSet<String>,
     pub pending_unfamiliar: Vec<String>,
 }
@@ -111,6 +113,7 @@ impl TypingView {
             overscroll_rows: 1,
             pos_since: Instant::now(),
             last_unit: String::new(),
+            typed_any: false,
             noted_errors: HashSet::new(),
             pending_unfamiliar: Vec::new(),
         }
@@ -120,6 +123,7 @@ impl TypingView {
         self.scroll_key = None;
         self.pos_since = Instant::now();
         self.last_unit.clear();
+        self.typed_any = false;
         self.noted_errors.clear();
         self.pending_unfamiliar.clear();
         self.article_scroll.set_offset(point(px(0.), px(0.)));
@@ -1062,6 +1066,10 @@ impl AppView {
     ) {
         let text = state.read(cx).value().to_string();
         let now = Instant::now();
+        if !text.is_empty() && !self.typing.typed_any {
+            self.typing.typed_any = true;
+            self.typing.pos_since = now;
+        }
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -1133,7 +1141,12 @@ impl AppView {
             self.typing.capture_focus.is_focused(window),
         );
         if let Some(session) = self.session.as_mut() {
+            let was_paused = session.is_paused();
             session.set_paused(paused, Instant::now());
+            if !paused && was_paused {
+                // 暂停的那段时间不算「打了半天」。
+                self.typing.pos_since = Instant::now();
+            }
         }
         if refocus {
             // 焦点在别处时，延时把焦点还给录入框。
