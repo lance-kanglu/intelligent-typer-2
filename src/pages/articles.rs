@@ -64,7 +64,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
         })
         .collect();
     let weak = cx.entity().downgrade();
-    let danger = palette.wrong;
+    let danger = palette.danger;
 
     let table = v_flex()
         .w_full()
@@ -363,7 +363,7 @@ fn ai_section(app: &AppView, palette: Palette) -> AnyElement {
                         this.child(
                             div()
                                 .text_xs()
-                                .text_color(palette.warn)
+                                .text_color(palette.warning)
                                 .child("还没有 AI 配置，先到「设置 → AI 配置」新增一条"),
                         )
                     }),
@@ -500,7 +500,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                     .child(app.analyze_button.clone()),
             )
             .when_some(app.dict_panel.error.clone(), |this, error| {
-                this.child(div().text_xs().text_color(palette.wrong).child(error))
+                this.child(div().text_xs().text_color(palette.danger).child(error))
             }),
     );
     if !app.dict_panel.rows.is_empty() {

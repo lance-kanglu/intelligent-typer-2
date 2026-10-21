@@ -11,7 +11,7 @@ use gpui_kit::*;
 use crate::app::{AppView, ScrollKey};
 use crate::pages::Page;
 use crate::theme::Palette;
-use crate::typing::HintMode;
+use crate::typing::{CharState, HintMode};
 use crate::ui::layout;
 
 pub fn typing_page(
@@ -55,9 +55,8 @@ fn left_column(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
 
 fn panel_title(text: &'static str, palette: Palette) -> AnyElement {
     div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.muted)
+        .text_sm()
+        .text_color(palette.text)
         .child(text)
         .into_any_element()
 }
@@ -76,9 +75,50 @@ fn info_row(label: &'static str, value: String, palette: Palette, wrap: bool) ->
                 .min_w(px(0.))
                 .text_right()
                 .when(!wrap, |this| this.truncate())
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text)
+                .text_color(palette.muted)
                 .child(value),
+        )
+        .into_any_element()
+}
+
+/// 「成分」那一行：只剩三个百分数，按一级 / 二级 / 其他分别用主题色、success、warning。
+fn composition_row(article: &crate::article::Article, palette: Palette) -> AnyElement {
+    let (level1, level2, other) = article.composition().percentages();
+    h_flex()
+        .w_full()
+        .items_start()
+        .justify_between()
+        .gap(px(8.))
+        .text_xs()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(palette.muted)
+                .child("成分"),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .justify_end()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_color(palette.accent_bright)
+                        .child(format!("{level1:.1}%")),
+                )
+                .child(div().text_color(palette.muted).child("·"))
+                .child(
+                    div()
+                        .text_color(palette.success)
+                        .child(format!("{level2:.1}%")),
+                )
+                .child(div().text_color(palette.muted).child("·"))
+                .child(
+                    div()
+                        .text_color(palette.warning)
+                        .child(format!("{other:.1}%")),
+                ),
         )
         .into_any_element()
 }
@@ -125,12 +165,7 @@ fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
             palette,
             false,
         ))
-        .child(info_row(
-            "成分",
-            article.composition().display(),
-            palette,
-            true,
-        ))
+        .child(composition_row(article, palette))
         .into_any_element()
 }
 
@@ -162,13 +197,7 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .py(px(12.))
         .gap(px(6.))
         .child(panel_title("提示信息", palette))
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text)
-                .child(current),
-        )
+        .child(div().text_xl().text_color(palette.text).child(current))
         .child(info_row(
             "编码",
             if codes.is_empty() {
@@ -324,8 +353,14 @@ fn article_text(
                 ..Default::default()
             };
         }
+        // 打过且打对的用 success，打过但打错的用 danger，还没打到的固定 `#a1a1a1`。
+        let color = match session.states[index] {
+            CharState::Correct => palette.success,
+            CharState::Wrong => palette.danger,
+            CharState::Pending => palette.article_dim,
+        };
         HighlightStyle {
-            color: Some(palette.article_dim),
+            color: Some(color),
             ..Default::default()
         }
     };
@@ -401,28 +436,38 @@ fn input_panel(
 
 // ---------------------------------------------------------------- 右栏
 
-fn right_column(app: &AppView, cx: &App) -> AnyElement {
+fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let metrics = app.session.as_ref().map(|session| session.metrics(app.now));
-    let hint = app
-        .session
-        .as_ref()
-        .and_then(|session| session.current_hint(HintMode::Shortest));
-    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    let mut rows: Vec<(&'static str, String, Hsla)> = Vec::new();
     if let Some(m) = metrics {
-        rows.push(("速度", format!("{:.1} 字/分", m.cpm)));
-        rows.push(("击键", format!("{:.1} 键/分", m.kpm)));
-        rows.push(("码长", format!("{:.2}", m.code_len)));
-        rows.push(("正确率", format!("{:.1}%", m.accuracy * 100.0)));
-        rows.push(("正确次数", format!("{}", m.correct_chars)));
-        rows.push(("错误率", format!("{:.1}%", m.error_rate * 100.0)));
-        rows.push(("错误次数", format!("{}", m.error_keys)));
-        rows.push(("退格", format!("{}", m.backspaces)));
-        rows.push(("总击键", format!("{}", m.keystrokes)));
-        rows.push(("用时", crate::typing::format_duration(m.elapsed)));
-        rows.push(("进度", format!("{:.1}%", m.progress * 100.0)));
+        rows.push(("速度", format!("{:.1} 字/分", m.cpm), palette.accent_bright));
+        rows.push(("击键", format!("{:.1} 键/分", m.kpm), palette.muted));
+        rows.push(("码长", format!("{:.2}", m.code_len), palette.muted));
+        rows.push((
+            "正确率",
+            format!("{:.1}%", m.accuracy * 100.0),
+            palette.success,
+        ));
+        rows.push(("正确次数", format!("{}", m.correct_chars), palette.success));
+        rows.push((
+            "错误率",
+            format!("{:.1}%", m.error_rate * 100.0),
+            palette.danger,
+        ));
+        rows.push(("错误次数", format!("{}", m.error_keys), palette.danger));
+        rows.push(("退格", format!("{}", m.backspaces), palette.muted));
+        rows.push(("总击键", format!("{}", m.keystrokes), palette.muted));
+        rows.push((
+            "用时",
+            crate::typing::format_duration(m.elapsed),
+            palette.muted,
+        ));
     }
-    let _ = (hint, cx);
+    // 进度不走文字行，交给库里的 6px 进度条；没开始打字时停在 0%。
+    let percent = metrics.map(|m| m.progress * 100.0).unwrap_or(0.0);
+    app.progress
+        .update(cx, |bar, cx| bar.set_value(percent, cx));
     v_flex()
         .id("typing-right")
         .w(px(layout::RIGHT_PANEL_WIDTH))
@@ -443,20 +488,36 @@ fn right_column(app: &AppView, cx: &App) -> AnyElement {
                     .child("开始打字后这里显示统计数据"),
             )
         })
-        .children(rows.into_iter().map(|(label, value)| {
+        .children(rows.into_iter().map(|(label, value, color)| {
             h_flex()
                 .w_full()
                 .justify_between()
-                .text_sm()
+                .text_xs()
                 .child(div().text_color(palette.muted).child(label))
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(palette.text)
-                        .child(value),
-                )
+                .child(div().text_color(color).child(value))
                 .into_any_element()
         }))
+        .when_some(metrics, |this, _| {
+            this.child(
+                v_flex()
+                    .w_full()
+                    .gap(px(6.))
+                    .pt(px(2.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .text_xs()
+                            .child(div().text_color(palette.muted).child("进度"))
+                            .child(
+                                div()
+                                    .text_color(palette.accent_bright)
+                                    .child(format!("{percent:.1}%")),
+                            ),
+                    )
+                    .child(app.progress.clone()),
+            )
+        })
         .into_any_element()
 }
 

@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{AnyInputState, EditorState, InputEvent, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ThemeMode, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_kit_skeuomorph::{ChoiceCheckbox, GradientButton, GradientSegmented, GradientSelect};
+use gpui_kit_skeuomorph::{
+    ChoiceCheckbox, GradientButton, GradientSegmented, GradientSelect, ThemeProgress,
+};
 
 use crate::article::{Article, ArticleRepo, UNFAMILIAR_TITLE};
 use crate::config::{AiProvider, Config, FontTier, Paths};
@@ -30,8 +32,7 @@ use crate::pages::articles::{AnalysisRow, articles_page};
 use crate::pages::settings::{PendingAi, settings_page};
 use crate::pages::typing::typing_page;
 
-/// 截图核对用的环境变量：启动时覆盖主题与字号档位、把页面滚到某一节。
-pub const THEME_ENV: &str = "ITYPER2_THEME";
+/// 截图核对用的环境变量：启动时覆盖字号档位、把页面滚到某一节。
 pub const FONT_ENV: &str = "ITYPER2_FONT";
 pub const SECTION_ENV: &str = "ITYPER2_SECTION";
 
@@ -486,6 +487,12 @@ pub struct AppView {
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
     pub palette: Palette,
+    /// 当前深浅色：启动时取系统外观，之后跟随系统变化，除非用户在顶栏手动选过。
+    pub mode: ThemeMode,
+    /// 系统主题色 (0xRRGGBB)；取不到时为 `None`，沿用组件默认 primary。
+    pub primary: Option<u32>,
+    /// 用户在顶栏手动选过深浅色：运行中不再跟随系统。
+    mode_override: bool,
     pub page: Page,
     pub status: SharedString,
     pub status_error: bool,
@@ -495,6 +502,8 @@ pub struct AppView {
     pub theme_switch: Entity<GradientSegmented>,
     pub left_toggle: Entity<IconToggle>,
     pub right_toggle: Entity<IconToggle>,
+    /// 右栏「进度」那根 6px 进度条 (gpui-kit-skeuomorph 的主题色进度条)。
+    pub progress: Entity<ThemeProgress>,
     pub article_sections: SectionScroll,
     pub settings_sections: SectionScroll,
     pub article: Option<Article>,
@@ -526,7 +535,14 @@ pub struct AppView {
 }
 
 impl AppView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        mode: ThemeMode,
+        primary: Option<u32>,
+        forced: bool,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let paths = Paths::resolve().unwrap_or_else(|_| {
             let root = PathBuf::from(".");
             Paths {
@@ -539,13 +555,6 @@ impl AppView {
         });
         let (mut config, config_warning) = Config::load(&paths);
         // 截图核对用：只覆盖内存里的配置，不落盘。
-        if let Ok(theme) = std::env::var(THEME_ENV) {
-            config.ui.theme = if theme.trim().eq_ignore_ascii_case("light") {
-                crate::config::AppTheme::Light
-            } else {
-                crate::config::AppTheme::Dark
-            };
-        }
         if let Ok(tier) = std::env::var(FONT_ENV)
             && let Some(tier) = crate::config::FontTier::from_label(tier.trim())
         {
@@ -558,7 +567,6 @@ impl AppView {
             .ok()
             .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(0);
-        let palette = theme::startup(config.ui.theme.to_component(), cx);
         let repo = ArticleRepo::load(&paths);
         let weak = cx.entity().downgrade();
         let page = Page::from_env().unwrap_or(Page::Typing);
@@ -578,12 +586,12 @@ impl AppView {
         };
         let theme_switch = {
             let weak = weak.clone();
-            let selected = theme::mode_index(config.ui.theme.to_component());
+            let selected = theme::mode_index(mode);
             cx.new(|cx| {
                 GradientSegmented::new(cx, ["浅色", "深色"])
                     .selected(selected)
                     .on_select(move |index, window, cx| {
-                        weak.update(cx, |this, cx| this.set_theme_index(index, window, cx))
+                        weak.update(cx, |this, cx| this.select_mode(index, window, cx))
                             .ok();
                     })
             })
@@ -716,6 +724,7 @@ impl AppView {
         let dict_panel = DictPanel::new(window, cx);
         let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
         let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx));
+        let progress = cx.new(|_| ThemeProgress::new());
 
         let last_article = config.last_article.clone();
         let mut this = Self {
@@ -725,6 +734,9 @@ impl AppView {
             dict: None,
             dict_status: DictStatus::None,
             palette,
+            mode,
+            primary,
+            mode_override: forced,
             page,
             status: SharedString::from("就绪"),
             status_error: false,
@@ -734,6 +746,7 @@ impl AppView {
             theme_switch,
             left_toggle,
             right_toggle,
+            progress,
             article_sections: SectionScroll {
                 selected: initial_section,
                 ..SectionScroll::default()
@@ -795,6 +808,14 @@ impl AppView {
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             this.refresh_activity(window, cx)
         });
+        // 系统深浅色变化：用户没手动选过就跟着换。
+        let appearance_weak = weak.clone();
+        let appearance_sub = window.observe_window_appearance(move |window, cx| {
+            let appearance = window.appearance();
+            appearance_weak
+                .update(cx, |this, cx| this.on_system_appearance(appearance, cx))
+                .ok();
+        });
         let editor_content = this.editor.content.state.clone();
         let editor_sub = cx.subscribe(
             &editor_content,
@@ -804,8 +825,14 @@ impl AppView {
                 }
             },
         );
-        this._subs
-            .extend([capture_sub, focus_sub, blur_sub, activation_sub, editor_sub]);
+        this._subs.extend([
+            capture_sub,
+            focus_sub,
+            blur_sub,
+            activation_sub,
+            appearance_sub,
+            editor_sub,
+        ]);
 
         // 恢复上次打开的文章。
         if let Some(article) = this.repo.get(&last_article).cloned() {
@@ -891,19 +918,36 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn set_theme_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// 顶栏手动选深浅色：只改运行期，不落盘；之后不再跟随系统。
+    fn select_mode(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mode = if index == 0 {
-            crate::config::AppTheme::Light
+            ThemeMode::Light
         } else {
-            crate::config::AppTheme::Dark
+            ThemeMode::Dark
         };
-        if self.config.ui.theme == mode {
+        self.mode_override = true;
+        if self.mode != mode {
+            self.mode = mode;
+            self.palette = theme::apply_mode(mode, self.primary, cx);
+        }
+        self.titlebar.sync(window, mode.is_dark());
+        cx.notify();
+    }
+
+    /// 系统深浅色变化：用户没手动选过就跟着换。
+    fn on_system_appearance(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        if self.mode_override {
             return;
         }
-        self.config.ui.theme = mode;
-        self.palette = theme::apply_mode(mode.to_component(), cx);
-        self.titlebar.sync(window, mode.is_dark());
-        self.save_config(cx);
+        let mode = ThemeMode::from(appearance);
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.palette = theme::apply_mode(mode, self.primary, cx);
+        let index = theme::mode_index(mode);
+        self.theme_switch
+            .update(cx, |switch, cx| switch.set_selected(index, cx));
         cx.notify();
     }
 
@@ -1802,7 +1846,7 @@ impl AppView {
         };
         let count = self.repo.items().len();
         let color = if self.status_error {
-            palette.wrong
+            palette.danger
         } else {
             palette.status_text
         };
@@ -1829,7 +1873,7 @@ impl AppView {
                         self.session
                             .as_ref()
                             .is_some_and(|session| session.is_paused()),
-                        |this| this.child(div().text_color(palette.wrong).child("统计已暂停")),
+                        |this| this.child(div().text_color(palette.danger).child("统计已暂停")),
                     )
                     .child(div().child(dict))
                     .child(div().child(format!("共 {count} 篇"))),
@@ -1923,7 +1967,7 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.titlebar.sync(window, self.config.ui.theme.is_dark());
+        self.titlebar.sync(window, self.mode.is_dark());
         // 记账：按键、计时、自动滚动。都在画之前做完，这一帧的数字才是新的。
         self.drain_key_presses(cx);
         if self

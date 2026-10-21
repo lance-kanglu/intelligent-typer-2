@@ -252,6 +252,103 @@ fn display_version(version: &str) -> &str {
     trimmed
 }
 
+// -------------------------------------------------------------- 系统主题色
+
+/// `HKEY_CURRENT_USER` 预定义句柄：0xFFFFFFFF80000001 符号扩展到 64 位。
+const HKEY_CURRENT_USER: isize = 0xffff_ffff_8000_0001u64 as isize;
+/// `RRF_RT_REG_BINARY`：只接受 `REG_BINARY`。
+const RRF_RT_REG_BINARY: u32 = 0x0000_0008;
+/// `RRF_RT_REG_DWORD`：只接受 `REG_DWORD`。
+const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(
+        hkey: isize,
+        subkey: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut core::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+}
+
+/// 读取系统主题色 (0xRRGGBB)。
+///
+/// 注册表三处按可靠性排：AccentPalette 第 4 项 (偏移 12) 与 WinRT 的 Accent 逐位相同；
+/// AccentColorMenu 老系统也有；DWM 那份在关掉「标题栏显示主题色」后就不再刷新，只能垫底。
+pub fn system_accent() -> Option<u32> {
+    const ACCENT_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    const DWM_KEY: &str = "Software\\Microsoft\\Windows\\DWM";
+
+    if let Some(bytes) = reg_binary(ACCENT_KEY, "AccentPalette") {
+        // 8 个色调各 4 字节，第 4 项是基准色；形状不对就别猜。
+        if bytes.len() >= 16 {
+            let value = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+            return Some(abgr_to_rgb(value));
+        }
+    }
+    if let Some(value) = reg_dword(ACCENT_KEY, "AccentColorMenu") {
+        return Some(abgr_to_rgb(value));
+    }
+    if let Some(value) = reg_dword(DWM_KEY, "AccentColor") {
+        return Some(abgr_to_rgb(value));
+    }
+    None
+}
+
+/// 32 位 ABGR (与 Win32 的 COLORREF 同序) 转 0xRRGGBB。
+pub fn abgr_to_rgb(value: u32) -> u32 {
+    ((value & 0x0000_00ff) << 16) | (value & 0x0000_ff00) | ((value >> 16) & 0x0000_00ff)
+}
+
+/// 读一个 `REG_BINARY` 值；不存在或类型不对返回 `None`。
+fn reg_binary(subkey: &str, value: &str) -> Option<Vec<u8>> {
+    let subkey = to_wide(subkey);
+    let value = to_wide(value);
+    let mut size = 64u32;
+    let mut data = vec![0u8; size as usize];
+    let mut kind = 0u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_BINARY,
+            &mut kind,
+            data.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    data.truncate(size as usize);
+    Some(data)
+}
+
+/// 读一个 `REG_DWORD` 值；不存在或类型不对返回 `None`。
+fn reg_dword(subkey: &str, value: &str) -> Option<u32> {
+    let subkey = to_wide(subkey);
+    let value = to_wide(value);
+    let mut data = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let mut kind = 0u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            &mut kind,
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then_some(data)
+}
+
 // -------------------------------------------------------------- 顶栏背景材质 (Mica)
 
 // 工具条那一条 (客户区最上面 `TOOLBAR_HEIGHT` 那 50 逻辑像素) 不铺自己的底色，
@@ -553,6 +650,14 @@ mod tests {
         assert_eq!(display_version("1.17.1"), "1.17.1", "末位不是 0 就整段保留");
         assert_eq!(display_version("1.0.0"), "1", "连续的 0 都省掉");
         assert_eq!(display_version("2.0.0"), "2");
+    }
+
+    #[test]
+    fn abgr_channels_map_to_rgb() {
+        // 蓝色主题色、金色 (DWM 那份常是过期的旧色) 与另一种蓝。
+        assert_eq!(abgr_to_rgb(0x00D47800), 0x0000_78D4);
+        assert_eq!(abgr_to_rgb(0xFF00B9FF), 0x00FF_B900);
+        assert_eq!(abgr_to_rgb(0xFFC06700), 0x0000_67C0);
     }
 
     #[test]

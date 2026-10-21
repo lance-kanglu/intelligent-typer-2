@@ -53,12 +53,6 @@ impl Composition {
         let p2 = self.level2 as f32 * 100.0 / total as f32;
         (p1, p2, 100.0 - p1 - p2)
     }
-
-    /// 信息栏里那句「一级 62.1% · 二级 20.0% · 其他 17.9%」。
-    pub fn display(&self) -> String {
-        let (p1, p2, other) = self.percentages();
-        format!("一级 {p1:.1}% · 二级 {p2:.1}% · 其他 {other:.1}%")
-    }
 }
 
 /// 统计一段正文的成分：空白字符不参与统计。

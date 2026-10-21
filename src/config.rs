@@ -49,28 +49,6 @@ impl Paths {
     }
 }
 
-/// 界面深浅色：顶栏右侧的「浅色 / 深色」按钮组。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AppTheme {
-    Light,
-    #[default]
-    Dark,
-}
-
-impl AppTheme {
-    pub fn is_dark(self) -> bool {
-        matches!(self, AppTheme::Dark)
-    }
-
-    pub fn to_component(self) -> gpui_kit::component::ThemeMode {
-        match self {
-            AppTheme::Light => gpui_kit::component::ThemeMode::Light,
-            AppTheme::Dark => gpui_kit::component::ThemeMode::Dark,
-        }
-    }
-}
-
 /// 打字区 (文章与录入框) 的字号档位：设置页「打字」里的下拉菜单。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -257,7 +235,6 @@ impl ReasoningEffort {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
-    pub theme: AppTheme,
     /// 打字区字号档位 (文章区与录入框同步)。
     pub font_tier: FontTier,
     /// 打字页左栏是否显示。
@@ -275,7 +252,6 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            theme: AppTheme::Dark,
             font_tier: FontTier::default(),
             show_left_panel: true,
             show_right_panel: true,

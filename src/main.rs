@@ -33,7 +33,9 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
 
-            let mut want = size(px(1200.), px(675.));
+            // 启动主题要在开窗之前算好：第一帧就是对的，不会先闪一帧默认浅色。
+            let startup = theme::StartupTheme::resolve(cx);
+            let mut want = size(px(1200.), px(640.));
             if let Some(display) = cx.primary_display() {
                 let area = display.visible_bounds();
                 want.width = want.width.min(area.size.width - px(16.));
@@ -58,7 +60,18 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 // 挂材质要排在界面之前：主题同步要按 mica_active 决定根表面透不透明。
                 platform::apply_mica(window);
-                cx.new(|cx| app::AppView::new(window, cx))
+                // 主题 + 系统主题色 + 根表面处理；返回内容区要用的不透明调色板。
+                let palette = startup.apply(cx);
+                cx.new(|cx| {
+                    app::AppView::new(
+                        startup.mode,
+                        startup.primary,
+                        startup.forced,
+                        palette,
+                        window,
+                        cx,
+                    )
+                })
             })
             .expect("打开主窗口失败");
         });

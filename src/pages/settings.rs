@@ -145,7 +145,7 @@ fn typing_section(app: &AppView, palette: Palette) -> AnyElement {
 
 fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
     let weak = cx.entity().downgrade();
-    let danger = palette.wrong;
+    let danger = palette.danger;
     let providers = app.config.ai.clone();
     let mut table = v_flex()
         .w_full()
