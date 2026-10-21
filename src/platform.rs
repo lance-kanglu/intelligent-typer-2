@@ -3,6 +3,8 @@
 //! - 标题栏 (DWM 非客户区) 的深色 / 浅色：GPUI 只在创建窗口与系统主题变化时通知
 //!   DWM (`configure_dwm_dark_mode`)，所以系统是浅色而应用被设成深色时，窗口边框
 //!   仍是浅色的。这里自己调一次 `DwmSetWindowAttribute`，让非客户区跟着应用主题走。
+//! - 系统主题色 ([`system_accent`])：从注册表读 Windows 的强调色，启动时作为应用的
+//!   primary。深浅色由 GPUI 的 `window_appearance` 给出，不经过这里。
 //! - 输入法是不是正在「预编辑」([`ime_composing`])：这一条 GPUI 没有暴露给应用层，
 //!   只能自己问一次输入法 (见该函数的说明)。
 //! - **真实按键** ([`KeyListener`])：底层键盘钩子 (`WH_KEYBOARD_LL`) 拿到的物理按键，
