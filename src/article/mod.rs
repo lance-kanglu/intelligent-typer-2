@@ -886,6 +886,85 @@ mod tests {
         assert_eq!(article.paragraph_count(), 3);
     }
 
+    fn temp_repo(name: &str) -> ArticleRepo {
+        let root =
+            std::env::temp_dir().join(format!("intelligent-typer-2-{name}-{}", std::process::id()));
+        let articles = root.join("articles");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&articles).unwrap();
+        ArticleRepo {
+            dir: articles,
+            items: Vec::new(),
+            last_deleted: None,
+        }
+    }
+
+    #[test]
+    fn save_by_title_overwrites_and_keeps_history() {
+        let mut repo = temp_repo("overwrite");
+        let id = repo
+            .save(Article::new("甲", "旧内容", ArticleSource::Imported))
+            .unwrap();
+        let old = repo.get(&id).unwrap().clone();
+        let mut with_best = old.clone();
+        with_best.best_cpm = Some(88.0);
+        repo.save(with_best).unwrap();
+
+        let same = repo.save_by_title("甲", "新内容").unwrap();
+        assert_eq!(same, id, "同名保存要覆盖原来那篇");
+        let saved = repo.get(&id).unwrap();
+        assert_eq!(saved.content, "新内容");
+        assert_eq!(saved.created_at, old.created_at, "创建时间不变");
+        assert_eq!(saved.best_cpm, Some(88.0), "最佳记录不因编辑而丢");
+    }
+
+    #[test]
+    fn duplicate_and_undo_delete_keep_titles_unique() {
+        let mut repo = temp_repo("duplicate");
+        let id = repo
+            .save(Article::new("甲", "内容", ArticleSource::Imported))
+            .unwrap();
+        let first = repo.duplicate(&id).unwrap();
+        let second = repo.duplicate(&id).unwrap();
+        assert_eq!(repo.get(&first).unwrap().title, "甲 副本");
+        assert_eq!(repo.get(&second).unwrap().title, "甲 副本 2");
+
+        repo.delete(&id).unwrap();
+        assert!(repo.get(&id).is_none());
+        assert_eq!(repo.undo_delete().unwrap().as_deref(), Some("甲"));
+        assert!(repo.get(&id).is_some());
+    }
+
+    #[test]
+    fn unfamiliar_article_is_recreated_after_delete() {
+        let mut repo = temp_repo("unfamiliar");
+
+        assert!(repo.add_unfamiliar(&["工".into(), "期".into()]).unwrap());
+        let id = repo
+            .items()
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE)
+            .map(|article| article.id.clone())
+            .expect("不熟字词文章已建立");
+        assert_eq!(
+            repo.get(&id).unwrap().unfamiliar_words(),
+            vec!["工".to_string(), "期".to_string()]
+        );
+
+        repo.delete(&id).unwrap();
+        assert!(!repo.items().iter().any(|a| a.title == UNFAMILIAR_TITLE));
+
+        // 删掉之后只要再出现不熟字词，就自动重建。
+        assert!(repo.add_unfamiliar(&["工期".into()]).unwrap());
+        let rebuilt = repo
+            .items()
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE)
+            .expect("自动重建");
+        assert_eq!(rebuilt.unfamiliar_words(), vec!["工期".to_string()]);
+        let _ = fs::remove_dir_all(&repo.dir);
+    }
+
     #[test]
     fn markdown_formatting_is_removed() {
         let source = "# 标题\n\n这是 **粗体** 与 [链接](https://example.com)，还有 `代码`。\n\n- 列表项\n> 引用\n\n![图](a.png)\n";

@@ -742,6 +742,12 @@ impl AppView {
         let (shape, entries) = (row.shape, row.entries.clone());
         let label = shape.label();
         let separator = analysis::entry_separator(shape);
+        // 只填了「拟定篇数」时按篇数反推每篇字符数，免得几千条词条全塞进一篇。
+        let per = if per == 0 {
+            row.chars.div_ceil(wanted.max(1)).max(1)
+        } else {
+            per
+        };
         let mut packed = analysis::pack_articles(&entries, per, separator);
         if wanted > 0 && wanted < packed.len() {
             packed.truncate(wanted);

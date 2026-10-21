@@ -169,6 +169,52 @@ pub fn bucket_label(slot: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rime::dict::parse_rime_dict_yaml;
+
+    fn dict_of(rows: &[(&str, &str)]) -> RimeDict {
+        let mut body = String::from(
+            "---
+name: t
+columns:
+  - code
+  - text
+...
+",
+        );
+        for (code, text) in rows {
+            body.push_str(&format!(
+                "{code}	{text}
+"
+            ));
+        }
+        RimeDict::from_entries(
+            "t".into(),
+            std::path::PathBuf::from("t"),
+            parse_rime_dict_yaml(&body),
+        )
+        .expect("建表成功")
+    }
+
+    #[test]
+    fn buckets_cover_single_through_nine_and_lump_the_rest() {
+        let dict = dict_of(&[
+            ("a", "工"),
+            ("ab", "工期"),
+            ("abc", "共产党"),
+            ("abcd", "共产党宣言"),
+            ("abcdefghij", "长"),
+            ("abcdefghijk", "长"),
+        ]);
+        let buckets = code_len_buckets(&dict);
+        assert_eq!(buckets[0], 1);
+        assert_eq!(buckets[1], 1);
+        assert_eq!(buckets[2], 1);
+        assert_eq!(buckets[3], 1);
+        assert_eq!(buckets[9], 2, "十码及以上并入「其他」");
+        assert_eq!(buckets.iter().sum::<usize>(), 6);
+        assert_eq!(bucket_label(0), "单码");
+        assert_eq!(bucket_label(9), "其他");
+    }
 
     #[test]
     fn entry_shape_tells_han_kana_hangul_from_the_rest() {

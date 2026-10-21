@@ -215,15 +215,27 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
                 .w_full()
                 .px(px(8.))
                 .pb(px(8.))
+                // skeuomorph 的双层边框输入框没有「只读」形态，而这一块要求能选中、
+                // 能复制、只是不能改，所以用 gpui 的只读 Textarea，外面套一层同口径的
+                // 边框与底色，看上去仍是一个文本框。
                 .child(
-                    gpui_kit::component::input::Textarea::new(&app.unfamiliar_view)
-                        .readonly(true)
-                        .appearance(false)
-                        .bordered(false)
-                        .h_full()
-                        .text_size(px(12.))
-                        .line_height(relative(1.6))
-                        .text_color(palette.text),
+                    div()
+                        .size_full()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.panel)
+                        .p(px(6.))
+                        .child(
+                            gpui_kit::component::input::Textarea::new(&app.unfamiliar_view)
+                                .readonly(true)
+                                .appearance(false)
+                                .bordered(false)
+                                .h_full()
+                                .text_size(px(12.))
+                                .line_height(relative(1.6))
+                                .text_color(palette.text),
+                        ),
                 ),
         )
         .into_any_element()

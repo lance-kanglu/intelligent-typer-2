@@ -3195,7 +3195,6 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
- "unicode-width",
  "ureq",
  "winresource",
 ]

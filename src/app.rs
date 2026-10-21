@@ -501,6 +501,7 @@ pub struct AppView {
     pub dialog_confirm: Entity<GradientButton>,
     pub dialog_confirm_disabled: Entity<GradientButton>,
     pub dialog_cancel: Entity<GradientButton>,
+    dialog_sub: Option<Subscription>,
     _tasks: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -745,6 +746,7 @@ impl AppView {
             dialog_confirm,
             dialog_confirm_disabled,
             dialog_cancel,
+            dialog_sub: None,
             _tasks: Vec::new(),
             _subs: Vec::new(),
         };
@@ -913,6 +915,7 @@ impl AppView {
                         let words = std::mem::take(&mut this.typing.pending_unfamiliar);
                         if let Ok(true) = this.repo.add_unfamiliar(&words) {
                             this.refresh_unfamiliar_view(window, cx);
+                            cx.notify();
                         }
                     }
                 });
@@ -1167,6 +1170,7 @@ impl AppView {
             }
             "撤销操作" => match self.repo.undo_delete() {
                 Ok(Some(title)) => {
+                    self.refresh_unfamiliar_view(window, cx);
                     self.set_status(format!("已恢复《{title}》"), cx);
                     cx.notify();
                 }
@@ -1297,6 +1301,11 @@ impl AppView {
                 if let Some(article) = self.repo.get(&id).cloned() {
                     self.editor.load(&article, window, cx);
                 }
+                if self.repo.get(&id).is_some_and(|article| {
+                    article.is_unfamiliar() || article.title == UNFAMILIAR_TITLE
+                }) {
+                    self.refresh_unfamiliar_view(window, cx);
+                }
                 self.set_status(format!("已保存《{title}》"), cx);
                 cx.notify();
             }
@@ -1375,6 +1384,7 @@ impl AppView {
 
     pub fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
+        self.dialog_sub = None;
         cx.notify();
     }
 
@@ -1382,6 +1392,7 @@ impl AppView {
         let Some(dialog) = self.dialog.take() else {
             return;
         };
+        self.dialog_sub = None;
         match dialog {
             DialogState::RenameArticle { id, input } => {
                 let title = input.text(cx);
@@ -1460,9 +1471,14 @@ impl AppView {
         });
         if !names.is_empty() && !names.contains(&self.config.ui.ai_provider) {
             self.config.ui.ai_provider = names[0].clone();
+        }
+        if let Some(index) = names
+            .iter()
+            .position(|name| name == &self.config.ui.ai_provider)
+        {
             self.ai
                 .provider
-                .update(cx, |select, cx| select.set_selected(0, cx));
+                .update(cx, |select, cx| select.set_selected(index, cx));
         }
     }
 
@@ -1576,6 +1592,14 @@ impl AppView {
     pub fn rename_ai(&mut self, old_name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = TextField::new(window, cx, old_name, "新的配置名称", false);
         input.focus(window, cx);
+        self.dialog_sub = Some(cx.subscribe(
+            &input.state,
+            |_this: &mut Self, _state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
         self.dialog = Some(DialogState::RenameProvider {
             old_name: old_name.to_string(),
             input,
@@ -1591,6 +1615,14 @@ impl AppView {
             .unwrap_or_default();
         let input = TextField::new(window, cx, current, "文章名称", false);
         input.focus(window, cx);
+        self.dialog_sub = Some(cx.subscribe(
+            &input.state,
+            |_this: &mut Self, _state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
         self.dialog = Some(DialogState::RenameArticle {
             id: id.to_string(),
             input,
@@ -1605,9 +1637,12 @@ impl AppView {
         }
     }
 
-    pub fn delete_article(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn delete_article(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match self.repo.delete(id) {
-            Ok(()) => self.set_status("已删除文章，可用「撤销操作」恢复", cx),
+            Ok(()) => {
+                self.refresh_unfamiliar_view(window, cx);
+                self.set_status("已删除文章，可用「撤销操作」恢复", cx);
+            }
             Err(error) => self.set_error(format!("删除失败：{error}"), cx),
         }
     }
@@ -1961,9 +1996,9 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
     .separator()
     .item(
         PopupMenuItem::element(move |_, _| div().text_color(danger).child("删除文章")).on_click(
-            move |_, _, cx| {
+            move |_, window, cx| {
                 view_delete
-                    .update(cx, |this, cx| this.delete_article(&id_delete, cx))
+                    .update(cx, |this, cx| this.delete_article(&id_delete, window, cx))
                     .ok();
             },
         ),
