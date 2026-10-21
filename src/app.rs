@@ -232,7 +232,22 @@ impl AiPanel {
             .iter()
             .position(|m| *m == config.ui.ai_model)
             .unwrap_or(0);
-        let model = cx.new(|_| GradientSelect::new(px(220.), models).selected(model_index));
+        let model = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(220.), models)
+                    .selected(model_index)
+                    .on_select(move |index, _, cx| {
+                        weak.update(cx, |this, cx| {
+                            if let Some(model) = models.get(index) {
+                                this.config.ui.ai_model = model.to_string();
+                                this.save_config(cx);
+                            }
+                        })
+                        .ok();
+                    })
+            })
+        };
         let model_input = TextField::new(
             window,
             cx,
@@ -801,6 +816,17 @@ impl AppView {
             this.status = SharedString::from("还没有文章：到「文章」页导入或生成一篇");
         }
 
+        let model_input = this.ai.model_input.state.clone();
+        let model_sub = cx.subscribe(
+            &model_input,
+            |this: &mut Self, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && this.ai.manual_model {
+                    this.config.ui.ai_model = state.read(cx).value().to_string();
+                    this.save_config(cx);
+                }
+            },
+        );
+        this._subs.push(model_sub);
         let closed_sub = cx.on_window_closed(|cx, _id| cx.quit());
         this._subs.push(closed_sub);
         this.refresh_unfamiliar_view(window, cx);
