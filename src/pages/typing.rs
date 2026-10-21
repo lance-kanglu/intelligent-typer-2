@@ -382,7 +382,9 @@ fn input_panel(
         .bg(palette.panel)
         .pl(px(layout::CAPTURE_PAD_X))
         .pr(px(layout::CAPTURE_PAD_RIGHT))
-        .pt(px(layout::CAPTURE_PAD_Y))
+        // 上边框占掉的 1px 从外层内边距里扣掉：文章区没有这条边框，
+        // 这样两边的第一行文字才落在同一条基线上。
+        .pt(px(layout::CAPTURE_PAD_Y - 1.0))
         .pb(px(layout::CAPTURE_PAD_Y))
         .child(
             Editor::new(&app.typing.capture)

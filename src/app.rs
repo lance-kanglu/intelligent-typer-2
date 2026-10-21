@@ -1534,7 +1534,6 @@ impl AppView {
             let weak = weak;
             cx.new(|_| {
                 GradientButton::new()
-                    .with_size(gpui_kit::component::Size::Small)
                     .label("取消")
                     .on_click(move |_, _, cx| {
                         weak.update(cx, |this, cx| this.cancel_add_ai(cx)).ok();
