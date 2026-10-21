@@ -1,0 +1,46 @@
+[package]
+name = "intelligent-typer-2"
+version = "2.0.0"
+edition = "2024"
+description = "智能跟打器 v2：由 Rime 码表驱动的打字练习程序"
+authors = ["lance.kanglu@aliyun.com"]
+license = "MIT"
+publish = false
+
+[[bin]]
+# 可执行文件名与包名解耦：Windows 上它就是安装目录名与桌面快捷方式名。
+name = "IntelligentTyper2"
+path = "src/main.rs"
+
+[dependencies]
+# 唯一直接依赖的 GUI 层，带出 gpui / gpui-base / gpui-component / assets。
+gpui-kit = "0.7.3"
+# 拟物样式与组件库：渐变描边按钮、双层边框输入框、分段控件与下拉菜单。
+gpui-kit-skeuomorph = { git = "https://github.com/lance-kanglu/gpui-kit-skeuomorph.git", rev = "c005715" }
+anyhow = "1"
+chrono = "0.4"
+dirs = "6"
+encoding_rs = "0.8"
+flate2 = "1"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[build-dependencies]
+# 把 icon.ico 编进 exe 的资源段：GPUI 在 Windows 上会读模块里的图标资源 (ID 1)
+# 作为窗口类图标，标题栏与任务栏都靠它。
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,1786 @@
+//! 应用状态与顶层渲染：顶栏、状态栏、三页切换与跨页面共享的数据。
+//!
+//! 页面各自的排版在 [`crate::pages`] 下；这里只留跨域的核心：窗口、配置、文章库、
+//! 码表、当前会话、面板开关、主题与背景任务管道。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::input::{
+    AnyInputState, EditorState, InputEvent, InputState, TextareaState,
+};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use gpui_kit_skeuomorph::{
+    GradientButton, GradientSegmented, GradientSelect, brightness,
+};
+
+use crate::article::{Article, ArticleRepo, UNFAMILIAR_TITLE};
+use crate::config::{AiProvider, Config, FontTier, Paths};
+use crate::icon_toggle::IconToggle;
+use crate::pages::{Page, SectionScroll};
+use crate::platform::{self, KeyListener, TitlebarAppearance};
+use crate::rime::{DictStatus, RimeDict};
+use crate::theme::{self, Palette};
+use crate::typing::{HintMode, Session, classify};
+use crate::ui::layout;
+
+use crate::pages::articles::{AnalysisRow, articles_page};
+use crate::pages::settings::{PendingAi, settings_page};
+use crate::pages::typing::typing_page;
+
+/// 一次保存文章时，标题已经存在时的确认动作。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmAction {
+    OverwriteArticle,
+    ClearArticleEditor,
+}
+
+/// 自绘的模态对话框：重命名与两类确认。
+pub enum DialogState {
+    RenameArticle {
+        id: String,
+        input: Entity<InputState>,
+    },
+    RenameProvider {
+        old_name: String,
+        input: Entity<InputState>,
+    },
+    Confirm {
+        title: SharedString,
+        message: SharedString,
+        action: ConfirmAction,
+    },
+}
+
+/// 打字页的录入框与自动滚动状态。
+pub struct TypingView {
+    pub capture: Entity<EditorState>,
+    pub capture_focus: FocusHandle,
+    pub article_scroll: ScrollHandle,
+    pub(crate) row_text: String,
+    pub(crate) row_font: f32,
+    pub(crate) row_width: f32,
+    pub(crate) row_table: layout::RowTable,
+    pub(crate) scroll_key: Option<ScrollKey>,
+    pub overscroll_rows: usize,
+    pub pos_since: Instant,
+    pub last_unit: String,
+    pub noted_errors: HashSet<String>,
+    pub pending_unfamiliar: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ScrollKey {
+    pub(crate) pos: usize,
+    pub(crate) unit_len: usize,
+    pub(crate) font_size: f32,
+    pub(crate) viewport_h: f32,
+    pub(crate) wrap_width: f32,
+}
+
+impl TypingView {
+    fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let capture = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("plaintext")
+                .line_number(false)
+                .folding(false)
+                .auto_close(false)
+                .smart_indent(false)
+                .searchable(false)
+                // 只要出现第二行就开超量滚动；行数按视口高在渲染时折算。
+                .scroll_beyond_last_line(Some(1))
+        });
+        let capture_focus = AnyInputState::from(capture.clone()).focus_handle(cx);
+        Self {
+            capture,
+            capture_focus,
+            article_scroll: ScrollHandle::new(),
+            row_text: String::new(),
+            row_font: 0.0,
+            row_width: 0.0,
+            row_table: layout::RowTable::default(),
+            scroll_key: None,
+            overscroll_rows: 1,
+            pos_since: Instant::now(),
+            last_unit: String::new(),
+            noted_errors: HashSet::new(),
+            pending_unfamiliar: Vec::new(),
+        }
+    }
+
+    pub fn reset_measure(&mut self) {
+        self.scroll_key = None;
+        self.pos_since = Instant::now();
+        self.last_unit.clear();
+        self.noted_errors.clear();
+        self.pending_unfamiliar.clear();
+        self.article_scroll.set_offset(point(px(0.), px(0.)));
+    }
+}
+
+/// 文章页的编辑器状态。
+pub struct ArticleEditor {
+    pub title: Entity<InputState>,
+    pub content: Entity<TextareaState>,
+    /// 当前编辑的是哪一篇 (只用于保存时决定是否提示覆盖)。
+    pub loaded_id: Option<String>,
+}
+
+impl ArticleEditor {
+    fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("文章标题"));
+        let content = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("在这里输入或粘贴文章内容")
+        });
+        Self {
+            title,
+            content,
+            loaded_id: None,
+        }
+    }
+
+    pub fn load(&mut self, article: &Article, window: &mut Window, cx: &mut App) {
+        self.title
+            .update(cx, |state, cx| state.set_value(article.title.clone(), window, cx));
+        self.content
+            .update(cx, |state, cx| state.set_value(article.content.clone(), window, cx));
+        self.loaded_id = Some(article.id.clone());
+    }
+
+    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+        self.title.update(cx, |state, cx| state.set_value("", window, cx));
+        self.content.update(cx, |state, cx| state.set_value("", window, cx));
+        self.loaded_id = None;
+    }
+
+    pub fn title_text(&self, cx: &App) -> String {
+        self.title.read(cx).value().to_string().trim().to_string()
+    }
+
+    pub fn content_text(&self, cx: &App) -> String {
+        self.content.read(cx).value().to_string()
+    }
+
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.title_text(cx).is_empty() && self.content_text(cx).trim().is_empty()
+    }
+}
+
+/// 「AI 生成」面板。
+pub struct AiPanel {
+    pub provider: Entity<GradientSelect>,
+    pub provider_names: Vec<String>,
+    pub model: Entity<GradientSelect>,
+    pub model_input: Entity<InputState>,
+    pub manual_model: bool,
+    pub keep_phrases: bool,
+    pub units: Entity<TextareaState>,
+    pub coverage: Entity<GradientSelect>,
+    pub effort: Entity<GradientSelect>,
+    pub topic: Entity<InputState>,
+    pub prompt: Entity<TextareaState>,
+    pub generating: bool,
+}
+
+pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
+
+impl AiPanel {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+        config: &Config,
+        weak: WeakEntity<AppView>,
+    ) -> Self {
+        let provider_names: Vec<String> = config.ai.iter().map(|p| p.name.clone()).collect();
+        let selected = provider_names
+            .iter()
+            .position(|name| name == &config.ui.ai_provider)
+            .unwrap_or(0);
+        let names_for_select = provider_names.clone();
+        let provider = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(220.), names_for_select.iter().map(|s| s.as_str()))
+                    .selected(selected)
+                    .on_select(move |_, _, cx| {
+                        weak.update(cx, |this, cx| {
+                            if let Some(label) =
+                                this.ai.provider.read(cx).selected_label().cloned()
+                            {
+                                this.config.ui.ai_provider = label.to_string();
+                                this.save_config(cx);
+                            }
+                        })
+                        .ok();
+                    })
+            })
+        };
+        let models = ["deepseek-chat", "deepseek-reasoner", "gpt-4o", "gpt-4o-mini", "qwen-plus"];
+        let model_index = models
+            .iter()
+            .position(|m| *m == config.ui.ai_model)
+            .unwrap_or(0);
+        let model = cx.new(|_| GradientSelect::new(px(220.), models).selected(model_index));
+        let model_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("模型名称，例如 deepseek-chat")
+                .clean_on_escape()
+        });
+        if config.ui.ai_manual_model {
+            let value = config.ui.ai_model.clone();
+            model_input.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+        let units = cx.new(|cx| TextareaState::new(window, cx).placeholder("要练习的字词，空格或逗号分隔"));
+        let coverage = cx.new(|_| {
+            GradientSelect::new(px(160.), crate::config::CoverageMode::all().map(|m| m.label()))
+                .selected(1)
+        });
+        let effort = cx.new(|_| {
+            GradientSelect::new(px(160.), crate::config::ReasoningEffort::all().map(|e| e.label()))
+                .selected(1)
+        });
+        let topic = cx.new(|cx| InputState::new(window, cx).placeholder("文章主题，可留空"));
+        let prompt = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("提示词，可用 {{主题}} 这样的占位符")
+                .default_value(DEFAULT_PROMPT)
+        });
+        Self {
+            provider,
+            provider_names,
+            model,
+            model_input,
+            manual_model: config.ui.ai_manual_model,
+            keep_phrases: true,
+            units,
+            coverage,
+            effort,
+            topic,
+            prompt,
+            generating: false,
+        }
+    }
+
+    pub fn sync_providers(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.provider_names = names.clone();
+        self.provider.update(cx, |select, cx| {
+            select.set_options(names.iter().map(|s| s.as_str()), cx)
+        });
+    }
+}
+
+/// 设置页的表单与挂起状态。
+pub struct SettingsPanel {
+    pub config_field: Entity<InputState>,
+    pub articles_field: Entity<InputState>,
+    pub dict_field: Entity<InputState>,
+    pub font_select: Entity<GradientSelect>,
+    pub pending_ai: Option<PendingAi>,
+    pub testing_ai: bool,
+}
+
+impl SettingsPanel {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+        paths: &Paths,
+        config: &Config,
+        weak: WeakEntity<AppView>,
+    ) -> Self {
+        let config_field = readonly_field(
+            window,
+            cx,
+            crate::config::native_path(&paths.config),
+            "配置文件路径",
+        );
+        let articles_field = readonly_field(
+            window,
+            cx,
+            crate::config::native_path(&paths.articles),
+            "文章目录",
+        );
+        let dict_field = readonly_field(
+            window,
+            cx,
+            config.dict_path.clone(),
+            "Rime 码表 (*.dict.yaml / *.schema.yaml / *.zip / *.txt)",
+        );
+        let initial_tier = config.ui.font_tier;
+        let font_select = cx.new(move |_| {
+            GradientSelect::new(px(200.), FontTier::all().map(|tier| tier.label()))
+                .selected(
+                    FontTier::all()
+                        .iter()
+                        .position(|tier| *tier == initial_tier)
+                        .unwrap_or(1),
+                )
+                .on_select(move |_, _, cx| {
+                    weak.update(cx, |this, cx| {
+                        if let Some(label) =
+                            this.settings.font_select.read(cx).selected_label().cloned()
+                            && let Some(tier) = FontTier::from_label(&label)
+                        {
+                            this.config.ui.font_tier = tier;
+                            this.save_config(cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+        });
+        Self {
+            config_field,
+            articles_field,
+            dict_field,
+            font_select,
+            pending_ai: None,
+            testing_ai: false,
+        }
+    }
+}
+
+/// 码表生成面板。
+pub struct DictPanel {
+    pub code_len: Entity<InputState>,
+    pub rows: Vec<AnalysisRow>,
+    pub analyser_len: Option<usize>,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl DictPanel {
+    fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let code_len = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("码长，例如 4")
+                .clean_on_escape()
+        });
+        Self {
+            code_len,
+            rows: Vec::new(),
+            analyser_len: None,
+            error: None,
+            busy: false,
+        }
+    }
+}
+
+/// 应用根视图。
+pub struct AppView {
+    pub paths: Paths,
+    pub config: Config,
+    pub repo: ArticleRepo,
+    pub dict: Option<Arc<RimeDict>>,
+    pub dict_status: DictStatus,
+    pub palette: Palette,
+    pub page: Page,
+    pub status: SharedString,
+    pub status_error: bool,
+    pub now: Instant,
+    titlebar: TitlebarAppearance,
+    pub nav_switch: Entity<GradientSegmented>,
+    pub theme_switch: Entity<GradientSegmented>,
+    pub left_toggle: Entity<IconToggle>,
+    pub right_toggle: Entity<IconToggle>,
+    pub article_sections: SectionScroll,
+    pub settings_sections: SectionScroll,
+    pub article: Option<Article>,
+    pub session: Option<Session>,
+    pub typing: TypingView,
+    pub editor: ArticleEditor,
+    pub ai: AiPanel,
+    pub dict_panel: DictPanel,
+    pub settings: SettingsPanel,
+    pub dialog: Option<DialogState>,
+    pub unfamiliar_view: Entity<TextareaState>,
+    keys: KeyListener,
+    pub import_button: Entity<GradientButton>,
+    pub restore_button: Entity<GradientButton>,
+    pub undo_button: Entity<GradientButton>,
+    pub save_button: Entity<GradientButton>,
+    pub export_button: Entity<GradientButton>,
+    pub fill_button: Entity<GradientButton>,
+    pub clear_button: Entity<GradientButton>,
+    pub generate_button: Entity<GradientButton>,
+    pub analyze_button: Entity<GradientButton>,
+    pub add_ai_button: Entity<GradientButton>,
+    _tasks: Vec<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl AppView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let paths = Paths::resolve().unwrap_or_else(|_| {
+            let root = PathBuf::from(".");
+            Paths {
+                articles: root.join("articles"),
+                config: root.join("config.json"),
+                seed: root.join("seed"),
+                schemas: root.join("schemas"),
+                root,
+            }
+        });
+        let (mut config, config_warning) = Config::load(&paths);
+        if let Some(path) = config.resolve_dict_path() {
+            config.dict_path = crate::config::native_path(&path);
+        }
+        let palette = theme::startup(config.ui.theme.to_component(), cx);
+        let repo = ArticleRepo::load(&paths);
+        let weak = cx.entity().downgrade();
+        let page = Page::from_env().unwrap_or(Page::Typing);
+
+        let nav_switch = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                GradientSegmented::new(cx, Page::ALL)
+                    .selected(page.index())
+                    .on_select(move |index, window, cx| {
+                        weak.update(cx, |this, cx| this.set_page(Page::from_index(index), window, cx))
+                            .ok();
+                    })
+            })
+        };
+        let theme_switch = {
+            let weak = weak.clone();
+            let selected = theme::mode_index(config.ui.theme.to_component());
+            cx.new(|cx| {
+                GradientSegmented::new(cx, ["浅色", "深色"])
+                    .selected(selected)
+                    .on_select(move |index, window, cx| {
+                        weak.update(cx, |this, cx| this.set_theme_index(index, window, cx))
+                            .ok();
+                    })
+            })
+        };
+        let left_toggle = {
+            let weak = weak.clone();
+            let hidden = !config.ui.show_left_panel;
+            cx.new(|cx| {
+                let mut toggle = IconToggle::left(hidden, move |hidden, _window, cx| {
+                    weak.update(cx, |this, cx| {
+                        this.config.ui.show_left_panel = !hidden;
+                        this.save_config(cx);
+                        this.set_status(if hidden { "已隐藏左栏" } else { "已显示左栏" }, cx);
+                    })
+                    .ok();
+                    true
+                });
+                toggle.set_disabled(!page.has_nav() && page != Page::Typing, cx);
+                toggle
+            })
+        };
+        let right_toggle = {
+            let weak = weak.clone();
+            let hidden = !config.ui.show_right_panel;
+            cx.new(|cx| {
+                let mut toggle = IconToggle::right(hidden, move |hidden, _window, cx| {
+                    weak.update(cx, |this, cx| {
+                        this.config.ui.show_right_panel = !hidden;
+                        this.save_config(cx);
+                        this.set_status(if hidden { "已隐藏右栏" } else { "已显示右栏" }, cx);
+                    })
+                    .ok();
+                    true
+                });
+                toggle.set_disabled(!page.has_right_panel(), cx);
+                toggle
+            })
+        };
+
+        let import_button = page_button(cx, "导入文章", weak.clone());
+        let restore_button = page_button(cx, "恢复内置", weak.clone());
+        let undo_button = page_button(cx, "撤销操作", weak.clone());
+        let save_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .primary()
+                    .label("保存")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |this, cx| this.save_editor(window, cx)).ok();
+                    })
+            })
+        };
+        let export_button = page_button(cx, "导出", weak.clone());
+        let fill_button = page_button(cx, "填充到目标字词", weak.clone());
+        let clear_button = page_button(cx, "清空", weak.clone());
+        let generate_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .primary()
+                    .label("生成")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.generate_article(cx)).ok();
+                    })
+            })
+        };
+        let analyze_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .label("分析")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |this, cx| this.analyze_dict(window, cx)).ok();
+                    })
+            })
+        };
+        let add_ai_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .label("新增配置")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |this, cx| this.begin_add_ai(window, cx)).ok();
+                    })
+            })
+        };
+
+        let typing = TypingView::new(window, cx);
+        let editor = ArticleEditor::new(window, cx);
+        let ai = AiPanel::new(window, cx, &config, weak.clone());
+        let dict_panel = DictPanel::new(window, cx);
+        let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
+        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx));
+
+        let last_article = config.last_article.clone();
+        let mut this = Self {
+            paths,
+            config,
+            repo,
+            dict: None,
+            dict_status: DictStatus::None,
+            palette,
+            page,
+            status: SharedString::from("就绪"),
+            status_error: false,
+            now: Instant::now(),
+            titlebar: TitlebarAppearance::default(),
+            nav_switch,
+            theme_switch,
+            left_toggle,
+            right_toggle,
+            article_sections: SectionScroll::default(),
+            settings_sections: SectionScroll::default(),
+            article: None,
+            session: None,
+            typing,
+            editor,
+            ai,
+            dict_panel,
+            settings,
+            dialog: None,
+            unfamiliar_view,
+            keys: KeyListener::new(),
+            import_button,
+            restore_button,
+            undo_button,
+            save_button,
+            export_button,
+            fill_button,
+            clear_button,
+            generate_button,
+            analyze_button,
+            add_ai_button,
+            _tasks: Vec::new(),
+            _subs: Vec::new(),
+        };
+
+        if let Some(warning) = config_warning {
+            this.set_error(warning, cx);
+        }
+
+        // 录入框：内容变化同步给引擎；焦点变化重算计时。
+        let capture = this.typing.capture.clone();
+        let capture_sub = cx.subscribe_in(
+            &capture,
+            window,
+            |this: &mut Self, state, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.on_capture_changed(state, window, cx);
+                }
+            },
+        );
+        let focus = this.typing.capture_focus.clone();
+        let focus_sub =
+            cx.on_focus(&focus, window, |this, window, cx| this.refresh_activity(window, cx));
+        let blur_sub =
+            cx.on_blur(&focus, window, |this, window, cx| this.refresh_activity(window, cx));
+        let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
+            this.refresh_activity(window, cx)
+        });
+        this._subs
+            .extend([capture_sub, focus_sub, blur_sub, activation_sub]);
+
+        // 恢复上次打开的文章。
+        if let Some(article) = this.repo.get(&last_article).cloned() {
+            let id = article.id.clone();
+            this.open_article(article, window, cx);
+            this.config.last_article = id;
+        } else if let Some(article) = this.repo.items().first().cloned() {
+            let id = article.id.clone();
+            this.open_article(article, window, cx);
+            this.config.last_article = id;
+        } else {
+            this.status = SharedString::from("还没有文章：到「文章」页导入或生成一篇");
+        }
+
+        this.refresh_unfamiliar_view(window, cx);
+        this.start_ticker(cx);
+        this.load_dict(window, cx);
+        this
+    }
+
+    // ---------------------------------------------------------------- 基础
+
+    pub fn set_status(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status = message.into();
+        self.status_error = false;
+        cx.notify();
+    }
+
+    pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status = message.into();
+        self.status_error = true;
+        cx.notify();
+    }
+
+    pub fn save_config(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.config.save(&self.paths) {
+            self.set_error(format!("保存配置失败：{error}"), cx);
+        }
+    }
+
+    pub fn font_size(&self) -> f32 {
+        self.config.ui.font_tier.px()
+    }
+
+    pub fn mica(&self) -> bool {
+        platform::mica_active()
+    }
+
+    pub fn set_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.nav_switch
+            .update(cx, |switch, cx| switch.set_selected(page.index(), cx));
+        let left_disabled = !page.has_nav() && page != Page::Typing;
+        self.left_toggle
+            .update(cx, |toggle, cx| toggle.set_disabled(left_disabled, cx));
+        self.right_toggle
+            .update(cx, |toggle, cx| toggle.set_disabled(!page.has_right_panel(), cx));
+        self.refresh_activity(window, cx);
+        cx.notify();
+    }
+
+    pub fn set_theme_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = if index == 0 {
+            crate::config::AppTheme::Light
+        } else {
+            crate::config::AppTheme::Dark
+        };
+        if self.config.ui.theme == mode {
+            return;
+        }
+        self.config.ui.theme = mode;
+        self.palette = theme::apply_mode(mode.to_component(), cx);
+        self.titlebar.sync(window, mode.is_dark());
+        self.save_config(cx);
+        cx.notify();
+    }
+
+    pub fn on_system_appearance(&mut self, _appearance: WindowAppearance, _cx: &mut Context<Self>) {
+        // 用户用顶栏的「浅色 / 深色」显式选过，运行中不再跟随系统。
+    }
+
+    // ---------------------------------------------------------------- 后台任务
+
+    pub(crate) fn run_background<T, F, H>(&mut self, cx: &mut Context<Self>, work: F, on_done: H)
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        H: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
+        let task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .scheduler_executor()
+                .spawn_dedicated(move |_exec| async move { work() })
+                .await;
+            this.update_in(cx, |this, window, cx| on_done(this, result, window, cx))
+                .ok();
+        });
+        self._tasks.retain(|task| !task.is_ready());
+        self._tasks.push(task);
+    }
+
+    fn start_ticker(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    this.drain_key_presses(cx);
+                    let running = this.session.as_ref().is_some_and(|s| s.is_counting());
+                    if running {
+                        this.now = Instant::now();
+                        cx.notify();
+                    }
+                    if !this.typing.pending_unfamiliar.is_empty() {
+                        let words = std::mem::take(&mut this.typing.pending_unfamiliar);
+                        if let Ok(true) = this.repo.add_unfamiliar(&words) {
+                            this.refresh_unfamiliar_view(window, cx);
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        self._tasks.retain(|task| !task.is_ready());
+        self._tasks.push(task);
+    }
+
+    // ---------------------------------------------------------------- 码表
+
+    pub fn load_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.config.resolve_dict_path() else {
+            self.dict_status = DictStatus::None;
+            self.set_error("没有找到码表：到「设置 → 路径」选择一张 .dict.yaml", cx);
+            return;
+        };
+        self.config.dict_path = crate::config::native_path(&path);
+        self.dict_status = DictStatus::Loading(path.display().to_string());
+        let loading = self.dict_status.label();
+        self.set_status(loading, cx);
+        let path_for_work = path.clone();
+        let path_for_ui = path.clone();
+        let schemas = self.paths.schemas.clone();
+        self.run_background(
+            cx,
+            move || {
+                // 方案文件与方案包都先落到一张码表；解析出来的这条路径才是配置该记的。
+                let resolved = crate::rime::resolve_dict_source(&path_for_work, &schemas)
+                    .map_err(|error| error.to_string())?;
+                let dict = RimeDict::load(&resolved)
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, String>((resolved, dict))
+            },
+            move |this, result, window, cx| match result {
+                Ok((resolved, dict)) => {
+                    this.config.dict_path = crate::config::native_path(&resolved);
+                    this.save_config(cx);
+                    this.dict_status = DictStatus::Ready(dict.stats());
+                    this.dict = Some(dict.clone());
+                    if let Some(session) = this.session.as_mut() {
+                        session.attach_dict(dict);
+                    }
+                    this.settings.dict_field.update(cx, |state, cx| {
+                        state.set_value(this.config.dict_path.clone(), window, cx)
+                    });
+                    this.set_status(format!("码表已加载：{}", this.config.dict_path), cx);
+                }
+                Err(error) => {
+                    this.dict_status = DictStatus::Failed(error.clone());
+                    this.set_error(format!("码表加载失败：{error} ({})", path_for_ui.display()), cx);
+                }
+            },
+        );
+        // 输入框里显示的是最终那条路径。
+        let value = self.config.dict_path.clone();
+        self.settings
+            .dict_field
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+
+    // ---------------------------------------------------------------- 文章与会话
+
+    pub fn open_article(&mut self, article: Article, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = article.lines();
+        let mut session = Session::from_lines(&lines);
+        if let Some(dict) = &self.dict {
+            session.attach_dict(dict.clone());
+        }
+        self.session = Some(session);
+        self.article = Some(article.clone());
+        self.config.last_article = article.id.clone();
+        self.save_config(cx);
+        self.typing.capture.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        self.typing.reset_measure();
+        self.refresh_activity(window, cx);
+        self.set_status(format!("已载入《{}》", article.title), cx);
+        cx.notify();
+    }
+
+    pub fn open_article_by_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(article) = self.repo.get(id).cloned() {
+            self.open_article(article, window, cx);
+        }
+    }
+
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = self.session.as_mut() {
+            session.reset();
+        }
+        self.typing.capture.update(cx, |state, cx| state.set_value("", window, cx));
+        self.typing.reset_measure();
+        self.refresh_activity(window, cx);
+        self.set_status("已重来：成绩清零，回到文章开头", cx);
+        cx.notify();
+    }
+
+    pub fn on_capture_changed(
+        &mut self,
+        state: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = state.read(cx).value().to_string();
+        let now = Instant::now();
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let previous_pos = session.pos;
+        session.sync_from_text(&text);
+        let pos = session.pos;
+        // 打得慢才打对的字词：同一位置停留超过阈值。
+        if pos > previous_pos {
+            let threshold = 2200.0 + self.typing.last_unit.chars().count() as f64 * 260.0;
+            let spent = now
+                .saturating_duration_since(self.typing.pos_since)
+                .as_secs_f64();
+            if spent * 1000.0 > threshold && !self.typing.last_unit.is_empty() {
+                self.typing
+                    .pending_unfamiliar
+                    .push(self.typing.last_unit.clone());
+            }
+            self.typing.pos_since = now;
+            self.typing.last_unit = session
+                .current_hint(HintMode::Shortest)
+                .map(|hint| hint.text)
+                .unwrap_or_default();
+        } else if pos < previous_pos {
+            self.typing.pos_since = now;
+            self.typing.last_unit = session
+                .current_hint(HintMode::Shortest)
+                .map(|hint| hint.text)
+                .unwrap_or_default();
+        }
+        // 打错的字词：按当前最短粒度现算。
+        let errors = session.error_units(HintMode::Shortest);
+        for word in errors {
+            if self.typing.noted_errors.insert(word.clone()) {
+                self.typing.pending_unfamiliar.push(word);
+            }
+        }
+        if session.take_just_finished() {
+            let metrics = session.metrics(now);
+            let title = self
+                .article
+                .as_ref()
+                .map(|article| article.title.clone())
+                .unwrap_or_default();
+            let article_id = self.article.as_ref().map(|article| article.id.clone());
+            if let Some(id) = article_id {
+                self.repo.update_best(&id, metrics.cpm);
+            }
+            let words = std::mem::take(&mut self.typing.pending_unfamiliar);
+            if !words.is_empty() && self.repo.add_unfamiliar(&words).is_ok() {
+                self.refresh_unfamiliar_view(window, cx);
+            }
+            self.set_status(
+                format!(
+                    "《{title}》已打完：速度 {:.1} 字/分，正确率 {:.1}%，用时 {}",
+                    metrics.cpm,
+                    metrics.accuracy * 100.0,
+                    crate::typing::format_duration(metrics.elapsed)
+                ),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn refresh_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paused = !(self.page == Page::Typing
+            && window.is_window_active()
+            && self.typing.capture_focus.is_focused(window));
+        if let Some(session) = self.session.as_mut() {
+            session.set_paused(paused, Instant::now());
+        }
+        if !paused {
+            // 焦点在别处时，延时把焦点还给录入框。
+            let capture = self.typing.capture.clone();
+            cx.defer_in(window, move |_this, window, cx| {
+                if !AnyInputState::from(capture.clone()).focus_handle(cx).is_focused(window) {
+                    capture.update(cx, |state, cx| state.focus(window, cx));
+                }
+            });
+        }
+        self.keys.set_active(!paused);
+        cx.notify();
+    }
+
+    pub fn drain_key_presses(&mut self, cx: &mut Context<Self>) {
+        let presses = self.keys.take();
+        if presses.is_empty() {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        for press in presses {
+            session.note_key(classify(press.vk, press.shortcut), now);
+        }
+        cx.notify();
+    }
+
+    pub fn refresh_unfamiliar_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self
+            .repo
+            .items()
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
+            .map(|article| article.content.clone())
+            .unwrap_or_default();
+        self.unfamiliar_view
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+
+    // ---------------------------------------------------------------- 事件动作
+
+    fn on_page_button(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match label {
+            "导入文章" => self.pick_import(cx),
+            "恢复内置" => {
+                let added = self.repo.restore_seeds();
+                self.set_status(
+                    if added == 0 {
+                        "内置文章都在，没有需要恢复的".to_string()
+                    } else {
+                        format!("已恢复 {added} 篇内置文章")
+                    },
+                    cx,
+                );
+            }
+            "撤销操作" => match self.repo.undo_delete() {
+                Ok(Some(title)) => {
+                    self.set_status(format!("已恢复《{title}》"), cx);
+                    cx.notify();
+                }
+                Ok(None) => self.set_status("没有可撤销的操作", cx),
+                Err(error) => self.set_error(format!("撤销失败：{error}"), cx),
+            },
+            "导出" => self.export_editor(cx),
+            "填充到目标字词" => self.fill_target_words(window, cx),
+            "清空" => {
+                if self.editor.is_empty(cx) {
+                    self.set_status("编辑器已经是空的", cx);
+                } else {
+                    self.open_confirm(
+                        "清空文章编辑",
+                        "确定要清空「文章编辑」里的标题与内容吗？",
+                        ConfirmAction::ClearArticleEditor,
+                        cx,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pick_import(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(SharedString::from("选择要导入的文章 (.txt / .md)")),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                this.update_in(cx, |this, window, cx| this.import_paths(paths, window, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn import_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut imported = 0usize;
+        let mut skipped = 0usize;
+        let mut last_id = None;
+        for path in paths {
+            let is_text = path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("txt")
+                    || ext.eq_ignore_ascii_case("md")
+                    || ext.eq_ignore_ascii_case("markdown")
+            });
+            if !is_text {
+                skipped += 1;
+                continue;
+            }
+            match self.repo.import_file(&path) {
+                Ok(id) => {
+                    imported += 1;
+                    last_id = Some(id);
+                }
+                Err(error) => {
+                    skipped += 1;
+                    self.set_error(format!("导入 {} 失败：{error}", path.display()), cx);
+                }
+            }
+        }
+        if let Some(id) = last_id {
+            if let Some(article) = self.repo.get(&id).cloned() {
+                self.editor.load(&article, window, cx);
+            }
+        }
+        if imported > 0 {
+            self.set_status(
+                format!(
+                    "已导入 {imported} 篇{}",
+                    if skipped > 0 {
+                        format!("，跳过 {skipped} 个文件")
+                    } else {
+                        String::new()
+                    }
+                ),
+                cx,
+            );
+        } else if skipped > 0 {
+            self.set_error("没有导入任何文章：只支持纯文本 (.txt) 与 Markdown (.md) 文件", cx);
+        }
+        cx.notify();
+    }
+
+    fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.editor.title_text(cx);
+        let content = self.editor.content_text(cx);
+        if title.is_empty() {
+            self.set_error("保存失败：文章标题不能为空", cx);
+            return;
+        }
+        if content.trim().is_empty() {
+            self.set_error("保存失败：文章内容不能为空", cx);
+            return;
+        }
+        let except = self.editor.loaded_id.clone();
+        if self.repo.title_exists(&title, except.as_deref()) {
+            self.open_confirm(
+                "文章已存在",
+                format!("已经有一篇叫「{title}」的文章，要覆盖它吗？"),
+                ConfirmAction::OverwriteArticle,
+                cx,
+            );
+            return;
+        }
+        self.apply_save_editor(window, cx);
+    }
+
+    pub fn apply_save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.editor.title_text(cx);
+        let content = self.editor.content_text(cx);
+        match self.repo.save_by_title(&title, &content) {
+            Ok(id) => {
+                self.editor.loaded_id = Some(id.clone());
+                if let Some(article) = self.repo.get(&id).cloned() {
+                    self.editor.load(&article, window, cx);
+                }
+                self.set_status(format!("已保存《{title}》"), cx);
+                cx.notify();
+            }
+            Err(error) => self.set_error(format!("保存失败：{error}"), cx),
+        }
+    }
+
+    fn export_editor(&mut self, cx: &mut Context<Self>) {
+        let title = self.editor.title_text(cx);
+        let content = self.editor.content_text(cx);
+        if content.trim().is_empty() {
+            self.set_error("导出失败：文章内容为空", cx);
+            return;
+        }
+        let suggested = format!("{}.txt", if title.is_empty() { "文章" } else { &title });
+        let directory = self.paths.articles.clone();
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| match receiver.await {
+            Ok(Ok(Some(path))) => match std::fs::write(&path, content.as_bytes()) {
+                Ok(()) => this
+                    .update(cx, |this: &mut AppView, cx| {
+                        this.set_status(format!("已导出到 {}", path.display()), cx);
+                    })
+                    .ok(),
+                Err(error) => this
+                    .update(cx, |this: &mut AppView, cx| {
+                        this.set_error(format!("导出失败：{error}"), cx);
+                    })
+                    .ok(),
+            },
+            Ok(Ok(None)) => None,
+            Ok(Err(error)) => this
+                .update(cx, |this: &mut AppView, cx| {
+                    this.set_error(format!("打开保存对话框失败：{error}"), cx);
+                })
+                .ok(),
+            Err(_) => None,
+        })
+        .detach();
+    }
+
+    fn fill_target_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let content = if !self.editor.content_text(cx).trim().is_empty() {
+            self.editor.content_text(cx)
+        } else {
+            self.article
+                .as_ref()
+                .map(|article| article.content.clone())
+                .unwrap_or_default()
+        };
+        if content.trim().is_empty() {
+            self.set_error("没有可填充的内容", cx);
+            return;
+        }
+        let words = Article::new("tmp", content, crate::article::ArticleSource::Imported)
+            .practice_units(true, 200)
+            .join(" ");
+        self.ai
+            .units
+            .update(cx, |state, cx| state.set_value(words, window, cx));
+        self.set_status("已填充到「目标字词」", cx);
+    }
+
+    pub fn open_confirm(
+        &mut self,
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        action: ConfirmAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog = Some(DialogState::Confirm {
+            title: title.into(),
+            message: message.into(),
+            action,
+        });
+        cx.notify();
+    }
+
+    pub fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.notify();
+    }
+
+    pub fn confirm_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog.take() else {
+            return;
+        };
+        match dialog {
+            DialogState::RenameArticle { id, input } => {
+                let title = input.read(cx).value().to_string();
+                match self.repo.rename(&id, &title) {
+                    Ok(()) => {
+                        self.set_status(format!("已重命名为《{}》", title.trim()), cx);
+                        if self.editor.loaded_id.as_deref() == Some(id.as_str())
+                            && let Some(article) = self.repo.get(&id).cloned()
+                        {
+                            self.editor.load(&article, window, cx);
+                        }
+                        if self.article.as_ref().is_some_and(|a| a.id == id)
+                            && let Some(article) = self.repo.get(&id).cloned()
+                        {
+                            self.article = Some(article);
+                        }
+                    }
+                    Err(error) => self.set_error(format!("重命名失败：{error}"), cx),
+                }
+            }
+            DialogState::RenameProvider { old_name, input } => {
+                let new_name = input.read(cx).value().to_string().trim().to_string();
+                if new_name.is_empty() {
+                    self.set_error("配置名称不能为空", cx);
+                } else if self.config.ai.iter().any(|p| p.name == new_name) {
+                    self.set_error("已经有同名配置", cx);
+                } else if let Some(provider) = self.config.ai.iter_mut().find(|p| p.name == old_name) {
+                    provider.name = new_name.clone();
+                    self.sync_ai_providers(cx);
+                    self.save_config(cx);
+                    self.set_status(format!("配置已重命名为「{new_name}」"), cx);
+                }
+            }
+            DialogState::Confirm { action, .. } => match action {
+                ConfirmAction::OverwriteArticle => self.apply_save_editor(window, cx),
+                ConfirmAction::ClearArticleEditor => {
+                    self.editor.clear(window, cx);
+                    self.set_status("已清空文章编辑", cx);
+                }
+            },
+        }
+        cx.notify();
+    }
+
+    pub fn confirm_enabled(&self, cx: &App) -> bool {
+        match &self.dialog {
+            Some(DialogState::RenameArticle { id, input }) => {
+                let title = input.read(cx).value().to_string();
+                let title = title.trim();
+                !title.is_empty() && !self.repo.title_exists(title, Some(id))
+            }
+            Some(DialogState::RenameProvider { old_name, input }) => {
+                let name = input.read(cx).value().to_string();
+                let name = name.trim();
+                !name.is_empty()
+                    && (name == old_name || !self.config.ai.iter().any(|p| p.name == name))
+            }
+            Some(DialogState::Confirm { .. }) => true,
+            None => false,
+        }
+    }
+
+    pub fn sync_ai_providers(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<String> = self.config.ai.iter().map(|p| p.name.clone()).collect();
+        let ai = &mut self.ai;
+        ai.provider_names = names.clone();
+        ai.provider.update(cx, |select, cx| {
+            select.set_options(names.iter().map(|s| s.as_str()), cx);
+        });
+        if !names.is_empty() && !names.contains(&self.config.ui.ai_provider) {
+            self.config.ui.ai_provider = names[0].clone();
+            self.ai
+                .provider
+                .update(cx, |select, cx| select.set_selected(0, cx));
+        }
+    }
+
+    pub fn begin_add_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.pending_ai.is_some() {
+            self.set_status("先把正在填写的那条配置处理完", cx);
+            return;
+        }
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("配置名称"));
+        let base_url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("接口地址，例如 https://api.deepseek.com/v1")
+                .clean_on_escape()
+        });
+        let api_key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("API Key")
+                .masked(true)
+                .clean_on_escape()
+        });
+        self.settings.pending_ai = Some(PendingAi {
+            name,
+            base_url,
+            api_key,
+        });
+        cx.notify();
+    }
+
+    pub fn cancel_add_ai(&mut self, cx: &mut Context<Self>) {
+        self.settings.pending_ai = None;
+        cx.notify();
+    }
+
+    pub fn test_and_add_ai(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = &self.settings.pending_ai else {
+            return;
+        };
+        let name = pending.name.read(cx).value().to_string().trim().to_string();
+        let base_url = pending.base_url.read(cx).value().to_string().trim().to_string();
+        let api_key = pending.api_key.read(cx).value().to_string().trim().to_string();
+        if name.is_empty() || base_url.is_empty() || api_key.is_empty() {
+            self.set_error("配置名称、接口地址与 API Key 都不能为空", cx);
+            return;
+        }
+        if self.config.ai.iter().any(|p| p.name == name) {
+            self.set_error(format!("已经有同名配置：{name}"), cx);
+            return;
+        }
+        let provider = AiProvider {
+            name,
+            base_url,
+            api_key,
+        };
+        self.settings.testing_ai = true;
+        self.set_status("正在测试接口…", cx);
+        let test = provider.clone();
+        self.run_background(
+            cx,
+            move || crate::ai::test_connection(&test),
+            move |this, result, _window, cx| {
+                this.settings.testing_ai = false;
+                match result {
+                    Ok(message) => {
+                        this.config.upsert_ai(provider.clone());
+                        if this.config.ui.ai_provider.is_empty() {
+                            this.config.ui.ai_provider = provider.name.clone();
+                        }
+                        this.settings.pending_ai = None;
+                        this.sync_ai_providers(cx);
+                        this.save_config(cx);
+                        this.set_status(format!("「{}」已添加：{message}", provider.name), cx);
+                    }
+                    Err(error) => {
+                        this.set_error(format!("测试失败：{error}"), cx);
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn remove_ai(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.config.ai.retain(|provider| provider.name != name);
+        if self.config.ui.ai_provider == name {
+            self.config.ui.ai_provider.clear();
+        }
+        self.sync_ai_providers(cx);
+        self.save_config(cx);
+        self.set_status(format!("已删除配置「{name}」"), cx);
+    }
+
+    pub fn rename_ai(&mut self, old_name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("新的配置名称");
+            state.set_value(old_name, window, cx);
+            state
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.dialog = Some(DialogState::RenameProvider {
+            old_name: old_name.to_string(),
+            input,
+        });
+        cx.notify();
+    }
+
+    pub fn rename_article_dialog(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.repo.get(id).map(|a| a.title.clone()).unwrap_or_default();
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("文章名称");
+            state.set_value(current, window, cx);
+            state
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.dialog = Some(DialogState::RenameArticle {
+            id: id.to_string(),
+            input,
+        });
+        cx.notify();
+    }
+
+    pub fn duplicate_article(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.repo.duplicate(id) {
+            Ok(_) => self.set_status("已复制文章", cx),
+            Err(error) => self.set_error(format!("复制失败：{error}"), cx),
+        }
+    }
+
+    pub fn delete_article(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.repo.delete(id) {
+            Ok(()) => self.set_status("已删除文章，可用「撤销操作」恢复", cx),
+            Err(error) => self.set_error(format!("删除失败：{error}"), cx),
+        }
+    }
+
+    pub fn export_article(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(article) = self.repo.get(id).cloned() else {
+            return;
+        };
+        let directory = self.paths.articles.clone();
+        let suggested = format!("{}.txt", article.title);
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                match std::fs::write(&path, article.content.as_bytes()) {
+                    Ok(()) => this
+                        .update(cx, |this: &mut AppView, cx| {
+                            this.set_status(format!("已导出到 {}", path.display()), cx);
+                        })
+                        .ok(),
+                    Err(error) => this
+                        .update(cx, |this: &mut AppView, cx| {
+                            this.set_error(format!("导出失败：{error}"), cx);
+                        })
+                        .ok(),
+                }
+            } else {
+                None
+            }
+        })
+        .detach();
+    }
+
+    pub fn edit_article_in_editor(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(article) = self.repo.get(id).cloned() {
+            self.editor.load(&article, window, cx);
+            self.article_sections.select(1, cx);
+            self.set_status(format!("已载入《{}》到文章编辑", article.title), cx);
+        }
+    }
+
+    pub fn fill_article_to_target(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(article) = self.repo.get(id) else {
+            return;
+        };
+        let words = article.practice_units(true, 200).join(" ");
+        self.ai
+            .units
+            .update(cx, |state, cx| state.set_value(words, window, cx));
+        self.set_status(format!("已将《{}》填充到目标字词", article.title), cx);
+    }
+
+
+    // ---------------------------------------------------------------- 渲染
+
+    fn top_bar(&self) -> AnyElement {
+        let palette = self.palette;
+        h_flex()
+            .id("top-bar")
+            .h(px(layout::TOP_BAR_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .px(px(16.))
+            .border_b_1()
+            .border_color(palette.border)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.nav_switch.clone())
+                    .child(self.left_toggle.clone()),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.right_toggle.clone())
+                    .child(self.theme_switch.clone()),
+            )
+            .into_any_element()
+    }
+
+    fn status_bar(&self) -> AnyElement {
+        let palette = self.palette;
+        let dict = match &self.dict_status {
+            DictStatus::None => "未加载码表".to_string(),
+            DictStatus::Loading(path) => format!("正在加载 {path}"),
+            DictStatus::Ready(stats) => {
+                format!("{} · {} 条 · 最长 {} 码", stats.name, stats.entries, stats.max_code_len)
+            }
+            DictStatus::Failed(_) => "码表加载失败".to_string(),
+        };
+        let count = self.repo.items().len();
+        let color = if self.status_error {
+            palette.wrong
+        } else {
+            palette.status_text
+        };
+        div()
+            .h(px(layout::STATUS_BAR_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(16.))
+            .text_xs()
+            .text_color(color)
+            .border_t_1()
+            .border_color(palette.border)
+            .child(div().truncate().child(self.status.clone()))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml(px(12.))
+                    .gap(px(16.))
+                    .text_color(palette.status_text)
+                    .child(div().child(dict))
+                    .child(div().child(format!("共 {count} 篇"))),
+            )
+            .into_any_element()
+    }
+
+    fn dialog_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(dialog) = &self.dialog else {
+            return div().into_any_element();
+        };
+        let palette = self.palette;
+        let (title, body, input, enabled) = match dialog {
+            DialogState::RenameArticle { id, input } => {
+                let valid = {
+                    let value = input.read(cx).value().to_string();
+                    let value = value.trim().to_string();
+                    !value.is_empty() && !self.repo.title_exists(&value, Some(id))
+                };
+                ("重命名文章", None, Some(input.clone()), valid)
+            }
+            DialogState::RenameProvider { old_name, input } => {
+                let value = input.read(cx).value().to_string();
+                let value = value.trim().to_string();
+                let valid = !value.is_empty()
+                    && (value == *old_name
+                        || !self.config.ai.iter().any(|provider| provider.name == value));
+                ("重命名 AI 配置", None, Some(input.clone()), valid)
+            }
+            DialogState::Confirm { title, message, .. } => {
+                (title.as_ref(), Some(message.clone()), None, true)
+            }
+        };
+        let danger = matches!(self.dialog, Some(DialogState::Confirm { action: ConfirmAction::ClearArticleEditor, .. }));
+        let confirm_label = "确定";
+        div()
+            .id("dialog-overlay")
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::hsla(0., 0., 0., 0.45))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                v_flex()
+                    .w(px(420.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.body)
+                    .p(px(20.))
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .child(title.to_string()),
+                    )
+                    .when_some(body, |this, message| {
+                        this.child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .child(message.to_string()),
+                        )
+                    })
+                    .when_some(input, |this, input| {
+                        this.child(gpui_kit::component::input::Input::new(&input))
+                    })
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .id("dialog-cancel")
+                                    .h(px(28.))
+                                    .px(px(14.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(palette.text)
+                                    .cursor_pointer()
+                                    .hover(|this| this.bg(palette.muted_bg))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_dialog(cx);
+                                    }))
+                                    .child("取消"),
+                            )
+                            .child({
+                                let label = confirm_label;
+                                div()
+                                    .id("dialog-confirm")
+                                    .h(px(28.))
+                                    .px(px(14.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(if danger { palette.wrong } else { palette.accent })
+                                    .bg(if danger {
+                                        palette.wrong.opacity(0.15)
+                                    } else {
+                                        palette.accent.opacity(0.15)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(if danger { palette.wrong } else { palette.accent })
+                                    .when(!enabled, |this| this.opacity(0.45))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if this.confirm_enabled(cx) {
+                                            this.confirm_dialog(window, cx);
+                                        }
+                                    }))
+                                    .child(label)
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.titlebar.sync(window, self.config.ui.theme.is_dark());
+        // 记账：按键、计时、自动滚动。都在画之前做完，这一帧的数字才是新的。
+        self.drain_key_presses(cx);
+        if self.session.as_ref().is_some_and(|session| session.is_counting()) {
+            self.now = Instant::now();
+        }
+        let content = match self.page {
+            Page::Typing => typing_page(self, window, cx),
+            Page::Articles => articles_page(self, window, cx),
+            Page::Settings => settings_page(self, window, cx),
+        };
+        let palette = self.palette;
+        let mica = self.mica();
+        let dialog = if self.dialog.is_some() {
+            self.dialog_overlay(cx)
+        } else {
+            div().into_any_element()
+        };
+
+        div()
+            .relative()
+            .size_full()
+            .when(!mica, |this| this.bg(palette.panel))
+            .child(
+                v_flex()
+                    .size_full()
+                    .child(self.top_bar())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .bg(palette.body)
+                            .child(content),
+                    )
+                    .child(self.status_bar()),
+            )
+            .child(dialog)
+    }
+}
+
+/// 文章页 / 设置页上那些触发统一动作的普通按钮。
+fn page_button(
+    cx: &mut Context<AppView>,
+    label: &'static str,
+    weak: WeakEntity<AppView>,
+) -> Entity<GradientButton> {
+    cx.new(|_| {
+        GradientButton::new().label(label).on_click(move |_, window, cx| {
+            weak.update(cx, |this, cx| this.on_page_button(label, window, cx))
+                .ok();
+        })
+    })
+}
+
+pub fn row_menu(
+    id: String,
+    menu: PopupMenu,
+    weak: WeakEntity<AppView>,
+    danger: Hsla,
+) -> PopupMenu {
+    let view_edit = weak.clone();
+    let view_copy = weak.clone();
+    let view_rename = weak.clone();
+    let view_export = weak.clone();
+    let view_fill = weak.clone();
+    let view_delete = weak.clone();
+    let id_edit = id.clone();
+    let id_copy = id.clone();
+    let id_rename = id.clone();
+    let id_export = id.clone();
+    let id_fill = id.clone();
+    let id_delete = id.clone();
+    menu.item(PopupMenuItem::new("编辑").on_click(move |_, window, cx| {
+        view_edit
+            .update(cx, |this, cx| this.edit_article_in_editor(&id_edit, window, cx))
+            .ok();
+    }))
+    .item(PopupMenuItem::new("复制").on_click(move |_, _, cx| {
+        view_copy
+            .update(cx, |this, cx| this.duplicate_article(&id_copy, cx))
+            .ok();
+    }))
+    .item(PopupMenuItem::new("重命名").on_click(move |_, window, cx| {
+        view_rename
+            .update(cx, |this, cx| this.rename_article_dialog(&id_rename, window, cx))
+            .ok();
+    }))
+    .item(PopupMenuItem::new("导出").on_click(move |_, _, cx| {
+        view_export
+            .update(cx, |this, cx| this.export_article(&id_export, cx))
+            .ok();
+    }))
+    .item(
+        PopupMenuItem::new("填充到目标字词").on_click(move |_, window, cx| {
+            view_fill
+                .update(cx, |this, cx| {
+                    this.fill_article_to_target(&id_fill, window, cx)
+                })
+                .ok();
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::element(move |_, _| div().text_color(danger).child("删除文章"))
+            .on_click(move |_, _, cx| {
+                view_delete
+                    .update(cx, |this, cx| this.delete_article(&id_delete, cx))
+                    .ok();
+            }),
+    )
+}
+
+
+/// 只读的单行输入框：能选中、能复制，但不能改。
+fn readonly_field(
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+    value: String,
+    placeholder: &'static str,
+) -> Entity<InputState> {
+    cx.new(move |cx| {
+        let mut state = InputState::new(window, cx).placeholder(placeholder);
+        state.set_value(value, window, cx);
+        state
+    })
+}

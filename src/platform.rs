@@ -1,0 +1,652 @@
+//! Windows 平台层面的窗口外观与输入。
+//!
+//! - 标题栏 (DWM 非客户区) 的深色 / 浅色：GPUI 只在创建窗口与系统主题变化时通知
+//!   DWM (`configure_dwm_dark_mode`)，所以系统是浅色而应用被设成深色时，窗口边框
+//!   仍是浅色的。这里自己调一次 `DwmSetWindowAttribute`，让非客户区跟着应用主题走。
+//! - 输入法是不是正在「预编辑」([`ime_composing`])：这一条 GPUI 没有暴露给应用层，
+//!   只能自己问一次输入法 (见该函数的说明)。
+//! - **真实按键** ([`KeyListener`])：底层键盘钩子 (`WH_KEYBOARD_LL`) 拿到的物理按键，
+//!   与输入法无关 —— 输入法在预编辑里吃掉的编码键 (五笔 / 拼音的码键) 只能从这里拿到
+//!   (见该类型的说明)。
+
+use std::collections::VecDeque;
+use std::mem::size_of;
+use std::path::PathBuf;
+use std::ptr;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui_kit::{Window, WindowAppearance, WindowBackgroundAppearance};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// `DWMWA_USE_IMMERSIVE_DARK_MODE` 在 Windows 10 2004 (build 19041) 起是 20，
+/// 更老的 build 用 19。
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
+
+/// `GCS_COMPSTR`：向输入法要「组合字符串」，也就是还没上屏的预编辑文本。
+const GCS_COMPSTR: u32 = 0x0008;
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        attribute: u32,
+        value: *const core::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    /// 拿真实的系统 build 号 (`GetVersionExW` 在没写 manifest 时会撒谎)。
+    fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+}
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    fn ImmGetContext(hwnd: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn ImmReleaseContext(hwnd: *mut core::ffi::c_void, himc: *mut core::ffi::c_void) -> i32;
+    /// 返回字节数 (UTF-16，所以一个字 2 字节)；负数表示出错。
+    fn ImmGetCompositionStringW(
+        himc: *mut core::ffi::c_void,
+        index: u32,
+        buffer: *mut core::ffi::c_void,
+        length: u32,
+    ) -> i32;
+}
+
+/// 窗口的 HWND。
+///
+/// `Window` 自己也有个同名的 `window_handle` (返回 gpui 的 `AnyWindowHandle`)，
+/// 所以要显式走 `HasWindowHandle` 这个 trait。
+fn hwnd_of(window: &Window) -> Option<*mut core::ffi::c_void> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return None;
+    };
+    Some(win32.hwnd.get() as *mut core::ffi::c_void)
+}
+
+/// 输入法是不是正处在「预编辑」状态 —— 候选还没上屏，录入框里显示的是输入法的
+/// 组合串 (如 `jin`)，按空格或数字才把它变成真正的字。
+///
+/// **这件事 GPUI 0.7.1 没有暴露给应用层**：`InputBaseState::ime_marked_range` 是
+/// 私有的，`InputEvent` 也只有 Change / PressEnter / Focus / Blur，预编辑期间平台
+/// 只让录入框 `notify` 一次 (见 gpui-base 的 `replace_and_mark_text_in_range`，
+/// **不发 Change**)，所以既没有事件可挂、也问不到状态。GPUI 自己收预编辑文本用的是
+/// `WM_IME_COMPOSITION` + `ImmGetCompositionStringW` (gpui-pre-windows 的
+/// `handle_ime_composition`)，这里就用同一对接口自己问输入法一次：组合字符串非空
+/// 就是还在预编辑。
+///
+/// 调用方每帧问一次 ([`crate::app`] 的 `render`)，只用来决定录入区那截淡色「待打字」
+/// 画不画。查询很便宜，而且**必须与窗口在同一个线程上** —— 本项目里渲染就在主线程，
+/// 与窗口的消息循环同线程。
+pub fn ime_composing(window: &Window) -> bool {
+    let Some(hwnd) = hwnd_of(window) else {
+        return false;
+    };
+    unsafe {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_null() {
+            return false;
+        }
+        let bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, ptr::null_mut(), 0);
+        ImmReleaseContext(hwnd, himc);
+        bytes > 0
+    }
+}
+
+// -------------------------------------------------------------- 真实按键
+
+/// 一次真实按键：虚拟键码 + 事件当时是不是按着 Ctrl / Win。
+///
+/// **为什么不用 GPUI 的键盘事件**：输入法在预编辑期间会把按键吃掉，那时窗口收到的是
+/// `WM_KEYDOWN` + `VK_PROCESSKEY` (0xE5)，GPUI 用它去查 `MapVirtualKeyW` 得到 0，
+/// 于是这个事件连应用层的 `observe_keystrokes` 都到不了 —— 中文输入法下打字、击键数
+/// 一个都不动就是这个原因 (用户实测)。这里改用**底层键盘钩子**
+/// (`WH_KEYBOARD_LL`)：内核把每一下物理按键都送过来，输入法碰不到，五笔 / 拼音的
+/// 每一个码键都在。钩子**只监听、不拦截** —— 每次都原样交给 `CallNextHookEx`。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RawKey {
+    /// Windows 虚拟键码 (`VK_*`)。
+    pub vk: u16,
+    /// 这一下按着 Ctrl 或 Win —— 那是快捷键，不输入文字。
+    pub shortcut: bool,
+}
+
+/// `WH_KEYBOARD_LL`：底层键盘钩子。
+const WH_KEYBOARD_LL: i32 = 13;
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_SYSKEYDOWN: u32 = 0x0104;
+
+const VK_CONTROL: u16 = 0x11;
+const VK_LCONTROL: u16 = 0xA2;
+const VK_RCONTROL: u16 = 0xA3;
+const VK_LWIN: u16 = 0x5B;
+const VK_RWIN: u16 = 0x5C;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SetWindowsHookExW(
+        id: i32,
+        procedure: Option<unsafe extern "system" fn(i32, usize, isize) -> isize>,
+        instance: *mut core::ffi::c_void,
+        thread: u32,
+    ) -> *mut core::ffi::c_void;
+    fn UnhookWindowsHookEx(hook: *mut core::ffi::c_void) -> i32;
+    fn CallNextHookEx(hook: *mut core::ffi::c_void, code: i32, wparam: usize, lparam: isize)
+        -> isize;
+    fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
+    fn GetAsyncKeyState(vk: i32) -> i16;
+}
+
+/// `KBDLLHOOKSTRUCT`：钩子回调给的那一条按键 (24 字节)。
+#[repr(C)]
+struct KbdLlHookStruct {
+    vk_code: u32,
+    scan_code: u32,
+    flags: u32,
+    time: u32,
+    extra: usize,
+}
+
+/// 钩子回调与 `take` 之间传递的那点状态 (回调是自由函数，挂不到实例上)。
+#[derive(Default)]
+struct KeyState {
+    /// 现在是不是「在打」：不是就整条丢掉，连队列都不进 (见 [`KeyListener::set_active`])。
+    active: bool,
+    ctrl: bool,
+    win: bool,
+    pending: VecDeque<RawKey>,
+}
+
+static KEYS: Mutex<KeyState> = Mutex::new(KeyState {
+    active: false,
+    ctrl: false,
+    win: false,
+    pending: VecDeque::new(),
+});
+
+fn key_state() -> std::sync::MutexGuard<'static, KeyState> {
+    // 钩子回调里不能 panic (跨 FFI 边界 panic 会直接终止进程)；真被毒了也照常取用，
+    // 宁可少记几下也不要整个程序挂掉。
+    KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 收真实按键的底层键盘钩子 + 待取走的按键。
+///
+/// 钩子是**全局**的 (装钩子时线程 id 传 0)：别的程序的按键也会经过这里，靠
+/// [`Self::set_active`] 挡住 —— 不在「在打」状态时回调直接把事件丢掉，一条都不记。
+pub struct KeyListener {
+    /// 钩子句柄；`None` = 没装上，从此不收按键 (击键账一直是 0)。
+    hook: Option<*mut core::ffi::c_void>,
+}
+
+impl KeyListener {
+    /// 装上底层键盘钩子。
+    ///
+    /// 失败不报错也不 panic —— 那时击键账一直是 0，不该为此让程序起不来。
+    pub fn new() -> Self {
+        let hook = unsafe {
+            SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(keyboard_hook),
+                GetModuleHandleW(ptr::null()),
+                0,
+            )
+        };
+        if hook.is_null() {
+            return Self { hook: None };
+        }
+        // 装钩子的时候可能已经按着 Ctrl / Win (比如用快捷键切过来)，先照实际状态起个头。
+        let mut state = key_state();
+        state.ctrl = pressed(VK_CONTROL) || pressed(VK_LCONTROL) || pressed(VK_RCONTROL);
+        state.win = pressed(VK_LWIN) || pressed(VK_RWIN);
+        Self { hook: Some(hook) }
+    }
+
+    /// 打开 / 关上「收按键」。
+    ///
+    /// 由 `TyperApp::refresh_activity` 跟着计时那条链路一起拨 (窗口在前台 && 在打字页
+    /// && 焦点在录入框)，所以设置页上的输入、切到别的程序之后的按键都不进队列。
+    pub fn set_active(&self, active: bool) {
+        if self.hook.is_none() {
+            return;
+        }
+        let mut state = key_state();
+        state.active = active;
+        // 关掉时把已经收进来的也倒掉：那是切走之前那一瞬间的按键，不该算进下一轮。
+        // 打开时不清 —— 那可能是刚刚丢掉焦点又补回来，队列里是这轮该记的键。
+        if !active {
+            state.pending.clear();
+        }
+    }
+
+    /// 取走这一拍收到的按键 (取一次就清空)。
+    pub fn take(&self) -> Vec<RawKey> {
+        if self.hook.is_none() {
+            return Vec::new();
+        }
+        key_state().pending.drain(..).collect()
+    }
+}
+
+impl Drop for KeyListener {
+    fn drop(&mut self) {
+        if let Some(hook) = self.hook {
+            unsafe { UnhookWindowsHookEx(hook) };
+        }
+    }
+}
+
+/// 钩子回调：`code >= 0` 才是真事件 (`HC_ACTION`)。**只记不看** —— 记完原样交给
+/// 下一个钩子，从不返回非零去吞掉按键。
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code >= 0 && lparam != 0 {
+        // SAFETY: 系统给的 lparam 一定指向一个 KBDLLHOOKSTRUCT。
+        let key = unsafe { &*(lparam as *const KbdLlHookStruct) };
+        let down = wparam as u32 == WM_KEYDOWN || wparam as u32 == WM_SYSKEYDOWN;
+        record_key(key.vk_code as u16, down);
+    }
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// 记一下这一下按键：修饰键只更新状态，其余按下的键进队列 (且只在「在打」时)。
+fn record_key(vk: u16, down: bool) {
+    let mut state = key_state();
+    match vk {
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => state.ctrl = down,
+        VK_LWIN | VK_RWIN => state.win = down,
+        _ => {
+            if down && state.active {
+                let shortcut = state.ctrl || state.win;
+                state.pending.push_back(RawKey { vk, shortcut });
+            }
+        }
+    }
+}
+
+/// 这个键现在按着吗 (`GetAsyncKeyState` 的高位)。
+fn pressed(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+/// 窗口标题：程序名 + 一个英文空格 + 版本号 (2026-10 用户要求)。
+///
+/// 版本取 `Cargo.toml` 的 `version` (编译期注入 [`env!`] 的 `CARGO_PKG_VERSION`)，
+/// 展示时**末位为 0 则省略** (1.17.0 → `v1.17`)，与 README 的版本写法一致。
+/// 抓图脚本 (`utils/preview.py`) 按程序名前缀找窗口，版本号怎么变都不影响它。
+pub fn window_title() -> String {
+    format!("智能跟打器 v{}", display_version(env!("CARGO_PKG_VERSION")))
+}
+
+/// 版本号的展示写法：末位是 0 就省掉那一位 (1.17.0 → 1.17、1.0.0 → 1.0)，
+/// 不是 0 则整段保留 (1.17.1 → 1.17.1)。输入按 Cargo 的三段式
+/// `major.minor.patch` 来。
+fn display_version(version: &str) -> &str {
+    version.strip_suffix(".0").unwrap_or(version)
+}
+
+// -------------------------------------------------------------- 顶栏背景材质 (Mica)
+
+// 工具条那一条 (客户区最上面 `TOOLBAR_HEIGHT` 那 50 逻辑像素) 不铺自己的底色，
+// 透出 DWM 画在窗口背后的系统材质 Mica —— 与 Windows 11 自己的标题栏是同一种材质
+// (2026-10 用户要求，做法与实测见 docs/ui.md 的「顶栏的背景材质」)。系统不支持时
+// (见 [`mica_supported`]) 整条链路不启用，顶栏照旧铺面板色。
+
+/// `DWMWA_SYSTEMBACKDROP_TYPE`：系统背景材质，Windows 11 22H2 (build 22621) 起才有。
+const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+/// `DWMSBT_MAINWINDOW`：Mica —— 采样桌面壁纸的那一种系统材质。
+const DWMSBT_MAINWINDOW: i32 = 2;
+
+/// Mica 的系统门槛。`DWMWA_SYSTEMBACKDROP_TYPE` 到 Windows 11 22H2 才有，21H2 与
+/// Windows 10 一律当成不支持 (顶栏铺回面板色，不会留下一个透出桌面的窗口)。
+const MICA_MIN_BUILD: u32 = 22621;
+
+/// `RtlGetVersion` 的载荷 (`OSVERSIONINFOW` + `szCSDVersion[128]`)。
+#[repr(C)]
+struct OsVersionInfoW {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    csd_version: [u16; 128],
+}
+
+/// Mica 实际挂上了没有 —— **界面只认这一个** (由 [`apply_mica`] 在窗口建好后写)。
+///
+/// 与 [`mica_supported`] 分开是因为「系统版本够」不等于「DWM 真的收下了属性」：
+/// 只有真挂上了，窗口才可以是非不透明的 (非不透明 = GPUI 按全透明清屏，顶栏那一块
+/// 就靠材质填上；属性没挂上还留着透明窗口，透出来的就是桌面本身)。
+static MICA_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 系统支不支持 Mica (只看系统版本)。
+pub fn mica_supported() -> bool {
+    windows_build() >= MICA_MIN_BUILD
+}
+
+/// 顶栏现在是不是透明的 Mica：工具条与窗口根元素都按它决定铺不铺底。
+pub fn mica_active() -> bool {
+    MICA_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// 真实系统 build 号；问不到就当不支持。
+fn windows_build() -> u32 {
+    let mut info = OsVersionInfoW {
+        size: size_of::<OsVersionInfoW>() as u32,
+        major: 0,
+        minor: 0,
+        build: 0,
+        platform: 0,
+        csd_version: [0; 128],
+    };
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status < 0 { 0 } else { info.build }
+}
+
+/// 设一个整型 DWM 属性，返回是否成功。
+fn dwm_set_int(hwnd: *mut core::ffi::c_void, attribute: u32, value: i32) -> bool {
+    let call = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            (&value as *const i32).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    call >= 0
+}
+
+/// 给窗口挂上 DWM 的系统背景材质 (Mica)，顶栏那一条就靠它透出来。
+///
+/// 只有一步：`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW)`。
+/// GPUI 在窗口创建时已经跟着 `WindowOptions::window_background` 调过一次同样的话
+/// (gpui-pre-windows 的 `set_background_appearance`，取 `MicaBackdrop` 时走的就是
+/// 这条路)，这里再调一次是为了**拿到返回值**：失败就把窗口背景改回不透明 ——
+/// 非不透明的窗口会按全透明清屏，材质没挂上透出来的就是桌面本身，比没效果更糟。
+///
+/// 参考实现里还有两步 (Qt 那套，见 `qt-windows-mica` 技能)：
+/// `DwmExtendFrameIntoClientArea` 与 `SetWindowCompositionAttribute`
+/// 的 `ACCENT_ENABLE_HOSTBACKDROP`，说是少了它们客户区会是一片纯黑。**这里不需要**
+/// —— GPUI 的窗口本来就是 DirectComposition + 预乘 alpha 的交换链，实测把这两步补
+/// 上 (两次调用都成功) 画面逐像素不变。
+///
+/// 返回是否真的挂上了；结果同时写进 [`mica_active`]。
+pub fn apply_mica(window: &Window) -> bool {
+    let applied = mica_supported()
+        && hwnd_of(window)
+            .is_some_and(|hwnd| dwm_set_int(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW));
+    if !applied {
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+    }
+    MICA_ACTIVE.store(applied, Ordering::Relaxed);
+    applied
+}
+
+// -------------------------------------------------------------- 文件对话框
+
+// `OPENFILENAMEW` 的 `Flags` 用到的几个 (commdlg.h)。
+/// 选中的文件必须存在。
+const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+/// 输入的路径必须存在。
+const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+/// 不改程序当前的工作目录 (用户在对话框里换目录不该影响我们)。
+const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+/// 用资源管理器风格的新式对话框 (带文件类型下拉框的那一版)。
+const OFN_EXPLORER: u32 = 0x0008_0000;
+
+/// `COINIT_APARTMENTTHREADED`：对话框内部要用 shell 的 COM 组件，线程得先初始化
+/// 成单线程套间。
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+
+/// `OPENFILENAMEW` 的字段顺序照 `commdlg.h` 抄 (64 位下按 MSVC 的对齐规则排)：
+/// 少一个字段或者顺序错了，`lStructSize` 就不是 Windows 认的那个尺寸，它会按别的
+/// 版式去读后面的字段 —— 于是拿指针当字符串解引用，直接崩 (实测漏了 `lpstrFileTitle`
+/// 与 `nMaxFileTitle` 时进程以 0xC0000005 挂掉)。
+#[repr(C)]
+struct OpenFileNameW {
+    struct_size: u32,
+    owner: *mut core::ffi::c_void,
+    instance: *mut core::ffi::c_void,
+    filter: *const u16,
+    custom_filter: *mut u16,
+    max_custom_filter: u32,
+    filter_index: u32,
+    file: *mut u16,
+    max_file: u32,
+    /// 只要文件名的缓冲区 (我们不用，但字段必须在)。
+    file_title: *mut u16,
+    max_file_title: u32,
+    initial_dir: *const u16,
+    title: *const u16,
+    flags: u32,
+    file_offset: u16,
+    file_extension: u16,
+    default_ext: *const u16,
+    custom_data: isize,
+    hook: *mut core::ffi::c_void,
+    template_name: *const u16,
+    reserved: *mut core::ffi::c_void,
+    reserved_size: u32,
+    flags_ex: u32,
+}
+
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    /// 返回 0 表示用户取消或者出错。
+    fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *mut core::ffi::c_void, coinit: u32) -> i32;
+    fn CoUninitialize();
+}
+
+/// 对话框回填文件名用的缓冲区 (字符数)：`OFN_EXPLORER` 下放得下长路径。
+const DIALOG_PATH_CHARS: usize = 32_768;
+
+/// 文件类型下拉框里的四类，写法是 Windows 要的 `名称\0通配符\0…\0\0`。
+///
+/// 前三类是 Rime 的三种文件；`.txt` 通用码表是 README 里承诺过的能力，也放进来
+/// —— 下拉框只留三类的话，手上有散表的人就再也选不到它了。
+pub fn dict_file_filter() -> String {
+    let pairs = [
+        ("Rime 码表 (*.dict.yaml)", "*.dict.yaml"),
+        ("Rime 方案 (*.schema.yaml)", "*.schema.yaml"),
+        ("方案压缩包 (*.zip)", "*.zip"),
+        ("通用码表 (*.txt)", "*.txt"),
+    ];
+    let mut out = String::new();
+    for (label, pattern) in pairs {
+        out.push_str(label);
+        out.push('\0');
+        out.push_str(pattern);
+        out.push('\0');
+    }
+    // 结尾的第二个 NUL：Windows 靠它认「类型列表到此为止」。
+    out.push('\0');
+    out
+}
+
+/// 主窗口的 HWND 数值：文件对话框在专用线程上弹，跨线程只传这个数。
+pub fn window_handle_id(window: &Window) -> Option<isize> {
+    hwnd_of(window).map(|hwnd| hwnd as isize)
+}
+
+/// 弹标准的 Windows「打开」对话框 (带文件类型下拉框)，返回选中的文件。
+///
+/// **阻塞**，而且会跑自己的模态消息循环 —— 所以必须在**专用线程**上调用：在 GPUI
+/// 的主线程上直接弹，窗口消息会在我们处理一次点击的过程中被重入派发 (上游 gpui
+/// 的文件对话框同样把对话框放到别的线程，见 `gpui-pre-windows` 的
+/// `dialog::show_dialog`)。跨线程只传主窗口的 HWND 数值 ([`window_handle_id`])。
+///
+/// 用户取消返回 `None`；这里不报错 —— 取消与失败都不值得打扰用户。
+pub fn open_dict_dialog(owner: isize) -> Option<PathBuf> {
+    // 对话框要用 shell 的 COM 组件：先把这个线程初始化成 STA，函数结束配对反初始化
+    // (`CoInitializeEx` 返回「已经初始化过」也算成功，照样要配对)。
+    let coinit = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+
+    let filter = to_wide(&dict_file_filter());
+    let title = to_wide("选择 Rime 码表、方案或方案压缩包");
+    let mut buffer = vec![0u16; DIALOG_PATH_CHARS];
+    let mut ofn = OpenFileNameW {
+        struct_size: size_of::<OpenFileNameW>() as u32,
+        owner: owner as *mut core::ffi::c_void,
+        instance: ptr::null_mut(),
+        filter: filter.as_ptr(),
+        custom_filter: ptr::null_mut(),
+        max_custom_filter: 0,
+        // 默认选中第一类：Rime 码表。
+        filter_index: 1,
+        file: buffer.as_mut_ptr(),
+        max_file: DIALOG_PATH_CHARS as u32,
+        file_title: ptr::null_mut(),
+        max_file_title: 0,
+        initial_dir: ptr::null(),
+        title: title.as_ptr(),
+        flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        file_offset: 0,
+        file_extension: 0,
+        default_ext: ptr::null(),
+        custom_data: 0,
+        hook: ptr::null_mut(),
+        template_name: ptr::null(),
+        reserved: ptr::null_mut(),
+        reserved_size: 0,
+        flags_ex: 0,
+    };
+    let picked = unsafe { GetOpenFileNameW(&mut ofn) } != 0;
+    if coinit >= 0 {
+        unsafe { CoUninitialize() };
+    }
+    if !picked {
+        return None;
+    }
+    path_from_wide(&buffer)
+}
+
+/// Rust 字符串 → UTF-16 + 结尾 NUL (Windows 的宽字符 API 都要这个形状)。
+fn to_wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// 对话框写回的文件名缓冲区 → 路径 (取到第一个 NUL 为止)。
+fn path_from_wide(buffer: &[u16]) -> Option<PathBuf> {
+    let end = buffer.iter().position(|c| *c == 0)?;
+    if end == 0 {
+        return None;
+    }
+    Some(PathBuf::from(String::from_utf16_lossy(&buffer[..end])))
+}
+
+/// 取窗口的 HWND 并设置非客户区外观，返回是否成功。
+fn set_dark_titlebar(window: &Window, dark: bool) -> bool {
+    let Some(hwnd) = hwnd_of(window) else {
+        return false;
+    };
+    let value: i32 = i32::from(dark);
+    let call = |attribute: u32| unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            (&value as *const i32).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    let mut result = call(DWMWA_USE_IMMERSIVE_DARK_MODE);
+    if result < 0 {
+        result = call(DWMWA_USE_IMMERSIVE_DARK_MODE_OLD);
+    }
+    result >= 0
+}
+
+/// 标题栏外观缓存：记住已经应用过的值，避免每帧都去调 DWM。
+#[derive(Default)]
+pub struct TitlebarAppearance {
+    /// 缓存必须连当时的系统外观一起记：系统主题一变，GPUI 会把非客户区改回系统
+    /// 那一套；此时应用主题与目标 dark 都没变，只比 dark 就再也不会纠正。
+    applied: Option<(bool, WindowAppearance)>,
+}
+
+impl TitlebarAppearance {
+    /// 与目标主题不一致时才调用 DWM (每个窗口在 `render` 里调一次)。
+    pub fn sync(&mut self, window: &Window, dark: bool) {
+        let system = window.appearance();
+        if self.applied == Some((dark, system)) {
+            return;
+        }
+        if set_dark_titlebar(window, dark) {
+            self.applied = Some((dark, system));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_version_drops_a_trailing_zero() {
+        assert_eq!(display_version("1.17.0"), "1.17");
+        assert_eq!(display_version("1.17.1"), "1.17.1", "末位不是 0 就整段保留");
+        assert_eq!(display_version("1.0.0"), "1.0", "只省最后一位的 0，不连省两位");
+        assert_eq!(display_version("2.0.0"), "2.0");
+    }
+
+    #[test]
+    fn window_title_is_name_a_space_and_the_display_version() {
+        let title = window_title();
+        // 恰好一个英文空格隔开程序名与版本号 (多一个空格就会落进 version 里)。
+        let (name, version) = title.split_once(' ').expect("标题要有程序名与版本号两段");
+        assert_eq!(name, "智能跟打器");
+        assert_eq!(
+            version,
+            format!("v{}", display_version(env!("CARGO_PKG_VERSION"))),
+        );
+    }
+
+    /// 文件类型下拉框的筛子按 Windows 要的形状给：四组「名称 + 通配符」，
+    /// 最后是双 NUL (末尾那个空串)。
+    #[test]
+    fn dialog_filter_lists_the_three_kinds_plus_plain_tables() {
+        let filter = dict_file_filter();
+        let parts: Vec<&str> = filter.split('\0').collect();
+        assert_eq!(parts.len(), 4 * 2 + 2, "四组 + 结尾双 NUL 切出的两个空串");
+        assert_eq!(parts[0], "Rime 码表 (*.dict.yaml)");
+        assert_eq!(parts[1], "*.dict.yaml");
+        assert_eq!(parts[2], "Rime 方案 (*.schema.yaml)");
+        assert_eq!(parts[3], "*.schema.yaml");
+        assert_eq!(parts[4], "方案压缩包 (*.zip)");
+        assert_eq!(parts[5], "*.zip");
+        assert_eq!(parts[6], "通用码表 (*.txt)");
+        assert_eq!(parts[7], "*.txt");
+        assert_eq!((parts[8], parts[9]), ("", ""), "结尾必须是双 NUL");
+    }
+
+    /// `OPENFILENAMEW` 的字节布局钉死在 64 位的 152 字节上：字段顺序、字段个数或者
+    /// 对齐错一个，`lStructSize` 就不是 Windows 认的尺寸，它会按老版式去读后面的字段
+    /// (实测漏掉 `file_title` / `max_file_title` 那两个字段时，进程一弹对话框就
+    /// 0xC0000005)，所以这里按偏移量逐个验一遍 —— 光比大小不够，两个字段互换大小不变。
+    #[test]
+    fn the_dialog_struct_matches_the_win32_layout() {
+        assert_eq!(size_of::<OpenFileNameW>(), 152, "commdlg.h 的 OPENFILENAMEW");
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, owner), 8);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, filter), 24);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, filter_index), 44);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, file), 48);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, max_file), 56);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, file_title), 64);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, max_file_title), 72);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, initial_dir), 80);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, title), 88);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, flags), 96);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, file_offset), 100);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, default_ext), 104);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, custom_data), 112);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, reserved), 136);
+        assert_eq!(std::mem::offset_of!(OpenFileNameW, flags_ex), 148);
+    }
+}

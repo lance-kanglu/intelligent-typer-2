@@ -1,0 +1,912 @@
+//! 练习文章的模型、统计、导入与磁盘仓库。
+//!
+//! 每篇文章一份 JSON，存在 `%APPDATA%\intelligent-typer-2\articles\<id>.json`。
+//! 「不熟字词」是一篇特殊文章：由跟打过程中打错或打得慢的字词累积而成，删掉之后
+//! 只要再出现新的不熟字词就会自动重建。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::config::Paths;
+use crate::rime::decode_text;
+
+pub mod chars;
+mod seed;
+
+pub use chars::Composition;
+pub use seed::SEED_ARTICLES;
+
+/// 「不熟字词」这篇特殊文章的标题。
+pub const UNFAMILIAR_TITLE: &str = "不熟字词";
+
+/// 文章来源。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArticleSource {
+    Builtin,
+    Imported,
+    Ai,
+    Dict,
+    /// 历次不熟字词累积而成。
+    Unfamiliar,
+}
+
+impl ArticleSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            ArticleSource::Builtin => "内置",
+            ArticleSource::Imported => "导入",
+            ArticleSource::Ai => "AI 生成",
+            ArticleSource::Dict => "码表",
+            ArticleSource::Unfamiliar => "不熟字词",
+        }
+    }
+}
+
+/// 一篇练习文章。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Article {
+    pub id: String,
+    pub title: String,
+    /// 正文，按 `\n` 分段。
+    pub content: String,
+    pub source: ArticleSource,
+    /// Unix 时间戳 (秒)。
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub modified_at: u64,
+    /// 完整打完一次的最佳速度 (字/分)；没有完整打完过就是 `None`。
+    #[serde(default)]
+    pub best_cpm: Option<f32>,
+}
+
+impl Article {
+    pub fn new(title: impl Into<String>, content: impl Into<String>, source: ArticleSource) -> Self {
+        let content = normalise_content(&content.into());
+        let now = now_secs();
+        Self {
+            id: String::new(),
+            title: title.into(),
+            content,
+            source,
+            created_at: now,
+            modified_at: now,
+            best_cpm: None,
+        }
+    }
+
+    pub fn is_unfamiliar(&self) -> bool {
+        self.source == ArticleSource::Unfamiliar
+    }
+
+    /// 逐行拆分 (去掉行尾空白)，供引擎与渲染使用。
+    pub fn lines(&self) -> Vec<String> {
+        self.content
+            .split('\n')
+            .map(|line| line.trim_end().to_string())
+            .collect()
+    }
+
+    /// 字符数：**空格、回车都算**。
+    pub fn char_count(&self) -> usize {
+        self.content.chars().count()
+    }
+
+    /// 字词数：中文记字 (汉字 / 假名 / 谚文各算一个)，西文记词 (连续的字母数字
+    /// 算一个词)，空白与标点不算。
+    pub fn word_count(&self) -> usize {
+        let mut count = 0usize;
+        let mut in_word = false;
+        for ch in self.content.chars() {
+            if crate::rime::analysis::is_han_kana_hangul(ch) {
+                count += 1;
+                in_word = false;
+            } else if ch.is_alphanumeric() {
+                if !in_word {
+                    count += 1;
+                    in_word = true;
+                }
+            } else if ch == '\'' || ch == '-' {
+                // 撇号与连字符是西文单词的一部分：`it's` / `well-known` 算一个词。
+            } else {
+                in_word = false;
+            }
+        }
+        count
+    }
+
+    /// 段数：非空行的行数。
+    pub fn paragraph_count(&self) -> usize {
+        self.lines().iter().filter(|line| !line.is_empty()).count()
+    }
+
+    /// 成分统计 (一级字表 / 二级字表 / 其他)。
+    pub fn composition(&self) -> Composition {
+        chars::composition(&self.content)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.content.trim().is_empty()
+    }
+
+    /// 修改时间的展示写法：`2026-10-21 20:30`。
+    pub fn modified_display(&self) -> String {
+        format_time(self.modified_at)
+    }
+
+    /// 最佳记录的展示写法：`123.4 字/分`，没有记录就是 `—`。
+    pub fn best_display(&self) -> String {
+        match self.best_cpm {
+            Some(cpm) if cpm > 0.0 => format!("{cpm:.1} 字/分"),
+            _ => "—".into(),
+        }
+    }
+
+    /// 「不熟字词」里以空白分隔的字词。
+    pub fn unfamiliar_words(&self) -> Vec<String> {
+        self.content
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// 从文章提取练习单元，「AI 生成」的「分词」按钮在用。
+    pub fn practice_units(&self, keep_phrases: bool, limit: usize) -> Vec<String> {
+        if keep_phrases {
+            self.phrase_units(limit)
+        } else {
+            self.char_frequency(crate::rime::analysis::is_han_kana_hangul, limit)
+                .into_iter()
+                .map(|(ch, _)| ch.to_string())
+                .collect()
+        }
+    }
+
+    pub fn char_frequency(
+        &self,
+        keep: impl Fn(char) -> bool,
+        limit: usize,
+    ) -> Vec<(char, usize)> {
+        let mut map: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
+        for ch in self.content.chars() {
+            if ch.is_whitespace() || !keep(ch) {
+                continue;
+            }
+            *map.entry(ch).or_insert(0) += 1;
+        }
+        let mut list: Vec<(char, usize)> = map.into_iter().collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        list.truncate(limit);
+        list
+    }
+
+    /// 中文文章判定：非空白字符里汉字 (含假名与谚文) 占到两成以上。
+    pub fn is_chinese(&self) -> bool {
+        const HAN_RATIO_PERCENT: usize = 20;
+        let mut total = 0usize;
+        let mut han = 0usize;
+        for ch in self.content.chars() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            total += 1;
+            if crate::rime::analysis::is_han_kana_hangul(ch) {
+                han += 1;
+            }
+        }
+        total > 0 && han * 100 >= total * HAN_RATIO_PERCENT
+    }
+
+    /// 词表：中文文章走分词，其余按标点与空白机械切分。
+    pub fn phrase_units(&self, limit: usize) -> Vec<String> {
+        let tokens: Vec<String> = if self.is_chinese() {
+            crate::cn_seg::segment(&self.content)
+                .into_iter()
+                .filter(|token| is_practice_word(token))
+                .collect()
+        } else {
+            split_on_punctuation(&self.content)
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        tokens
+            .into_iter()
+            .filter(|token| (2..=8).contains(&token.chars().count()))
+            .filter(|token| seen.insert(token.clone()))
+            .take(limit)
+            .collect()
+    }
+}
+
+/// 文章仓库：内存里保存全部文章，落盘为一篇一个 JSON 文件。
+#[derive(Clone, Debug)]
+pub struct ArticleRepo {
+    dir: PathBuf,
+    items: Vec<Article>,
+    /// 最近一次被删除的文章，供「撤销操作」恢复。
+    last_deleted: Option<Article>,
+}
+
+impl ArticleRepo {
+    pub fn load(paths: &Paths) -> Self {
+        let mut repo = Self {
+            dir: paths.articles.clone(),
+            items: Vec::new(),
+            last_deleted: None,
+        };
+        repo.reload();
+        if repo.items.is_empty() && !paths.seed.join(".seeded").exists() {
+            repo.install_seeds();
+            let _ = fs::write(paths.seed.join(".seeded"), b"1");
+            repo.reload();
+        }
+        repo.sort_items();
+        repo
+    }
+
+    pub fn items(&self) -> &[Article] {
+        &self.items
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Article> {
+        self.items.iter().find(|article| article.id == id)
+    }
+
+    pub fn position(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|article| article.id == id)
+    }
+
+    pub fn title_exists(&self, title: &str, except_id: Option<&str>) -> bool {
+        self.items
+            .iter()
+            .any(|article| article.title == title && Some(article.id.as_str()) != except_id)
+    }
+
+    pub fn reload(&mut self) {
+        self.items.clear();
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Ok(mut article) = serde_json::from_str::<Article>(&text) {
+                if article.id.is_empty() {
+                    article.id = file_stem(&path);
+                }
+                self.items.push(article);
+            }
+        }
+    }
+
+    fn sort_items(&mut self) {
+        self.items.sort_by(|a, b| {
+            b.modified_at
+                .cmp(&a.modified_at)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| a.title.cmp(&b.title))
+        });
+    }
+
+    /// 新增或更新一篇文章，返回其 id。修改时间自动刷新。
+    pub fn save(&mut self, mut article: Article) -> Result<String> {
+        fs::create_dir_all(&self.dir)
+            .with_context(|| format!("创建文章目录失败: {}", self.dir.display()))?;
+        if article.id.is_empty() {
+            article.id = make_id(&article.title, self.items.iter().map(|a| a.id.as_str()));
+            article.created_at = now_secs();
+        }
+        article.modified_at = now_secs();
+        let path = self.dir.join(format!("{}.json", article.id));
+        let text = serde_json::to_string_pretty(&article)?;
+        fs::write(&path, text).with_context(|| format!("写入文章失败: {}", path.display()))?;
+        let id = article.id.clone();
+        match self.items.iter_mut().find(|slot| slot.id == id) {
+            Some(slot) => *slot = article,
+            None => self.items.push(article),
+        }
+        self.sort_items();
+        Ok(id)
+    }
+
+    /// 按标题保存：标题已存在时覆盖那篇 (「保存」的覆盖确认之后走这里)。
+    pub fn save_by_title(&mut self, title: &str, content: &str) -> Result<String> {
+        let existing = self
+            .items
+            .iter()
+            .find(|article| article.title == title)
+            .cloned();
+        let mut article = Article::new(title, content, ArticleSource::Imported);
+        if let Some(old) = existing {
+            article.id = old.id;
+            article.created_at = old.created_at;
+            article.best_cpm = old.best_cpm;
+            article.source = old.source;
+        }
+        self.save(article)
+    }
+
+    pub fn rename(&mut self, id: &str, title: &str) -> Result<()> {
+        let title = title.trim();
+        if title.is_empty() {
+            bail!("文章名称不能为空");
+        }
+        if self.title_exists(title, Some(id)) {
+            bail!("已经有同名文章：{title}");
+        }
+        let mut article = self
+            .get(id)
+            .cloned()
+            .with_context(|| format!("找不到文章 {id}"))?;
+        article.title = title.to_string();
+        self.save(article)?;
+        Ok(())
+    }
+
+    /// 复制一篇文章，标题加「副本」后缀并保证不重名。
+    pub fn duplicate(&mut self, id: &str) -> Result<String> {
+        let article = self
+            .get(id)
+            .cloned()
+            .with_context(|| format!("找不到文章 {id}"))?;
+        let base = format!("{} 副本", article.title);
+        let mut title = base.clone();
+        let mut index = 2;
+        while self.title_exists(&title, None) {
+            title = format!("{base} {index}");
+            index += 1;
+        }
+        let mut copy = Article::new(title, article.content.clone(), article.source);
+        copy.best_cpm = None;
+        self.save(copy)
+    }
+
+    pub fn delete(&mut self, id: &str) -> Result<()> {
+        let path = self.dir.join(format!("{id}.json"));
+        if path.exists() {
+            fs::remove_file(&path).with_context(|| format!("删除文章失败: {}", path.display()))?;
+        }
+        if let Some(index) = self.items.iter().position(|article| article.id == id) {
+            self.last_deleted = Some(self.items.remove(index));
+        }
+        Ok(())
+    }
+
+    /// 撤销最近一次删除，返回被恢复的文章标题。
+    pub fn undo_delete(&mut self) -> Result<Option<String>> {
+        let Some(article) = self.last_deleted.take() else {
+            return Ok(None);
+        };
+        let title = article.title.clone();
+        self.save(article)?;
+        Ok(Some(title))
+    }
+
+    /// 记录一次完整打完的最佳速度 (只在更大时更新)。
+    pub fn update_best(&mut self, id: &str, cpm: f32) -> bool {
+        let Some(article) = self.get(id).cloned() else {
+            return false;
+        };
+        if !cpm.is_finite() || cpm <= 0.0 {
+            return false;
+        }
+        if article.best_cpm.is_some_and(|best| best >= cpm) {
+            return false;
+        }
+        let mut article = article;
+        article.best_cpm = Some(cpm);
+        // 最佳记录不该把文章顶到列表最前面：保留原来的修改时间。
+        let path = self.dir.join(format!("{}.json", article.id));
+        if let Ok(text) = serde_json::to_string_pretty(&article) {
+            let _ = fs::write(&path, text);
+        }
+        if let Some(slot) = self.items.iter_mut().find(|slot| slot.id == id) {
+            *slot = article;
+        }
+        true
+    }
+
+    /// 从本地文件导入一篇文章 (.txt / .md)。Markdown 的格式字符会被移除。
+    pub fn import_file(&mut self, path: &Path) -> Result<String> {
+        let raw = fs::read(path).with_context(|| format!("读取文件失败: {}", path.display()))?;
+        let text = decode_text(&raw);
+        let is_markdown = path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+        });
+        let text = if is_markdown {
+            markdown_to_text(&text)
+        } else {
+            text
+        };
+        let content = normalise_content(&text);
+        if content.trim().is_empty() {
+            bail!("文件 {} 中没有可用文字", path.display());
+        }
+        let title = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "未命名".into());
+        let (content, _truncated) = cap_content(&content, IMPORT_CHAR_CAP);
+        let mut article = Article::new(title, content, ArticleSource::Imported);
+        // 导入同名时自动加序号，别悄悄覆盖已有文章。
+        let base = article.title.clone();
+        let mut index = 2;
+        while self.title_exists(&article.title, None) {
+            article.title = format!("{base} ({index})");
+            index += 1;
+        }
+        self.save(article)
+    }
+
+    pub fn install_seeds(&mut self) {
+        let now = now_secs();
+        for (index, (title, _tags, content)) in SEED_ARTICLES.iter().enumerate() {
+            let mut article = Article::new(*title, *content, ArticleSource::Builtin);
+            article.created_at = now.saturating_sub(index as u64);
+            let _ = self.save(article);
+        }
+    }
+
+    /// 把缺的内置示例补回来，返回补了几篇。
+    pub fn restore_seeds(&mut self) -> usize {
+        let now = now_secs();
+        let mut added = 0usize;
+        for (title, _tags, content) in SEED_ARTICLES.iter() {
+            let exists = self
+                .items
+                .iter()
+                .any(|article| article.source == ArticleSource::Builtin && article.title == *title);
+            if exists {
+                continue;
+            }
+            let mut article = Article::new(*title, *content, ArticleSource::Builtin);
+            article.created_at = now.saturating_sub(added as u64);
+            if self.save(article).is_ok() {
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// 累积不熟字词：没有那篇特殊文章时自动重建，已有则去重追加。
+    ///
+    /// 返回是否真的写入了新词。
+    pub fn add_unfamiliar(&mut self, words: &[String]) -> Result<bool> {
+        let incoming: Vec<&String> = words
+            .iter()
+            .filter(|word| !word.trim().is_empty())
+            .collect();
+        if incoming.is_empty() {
+            return Ok(false);
+        }
+        let existing = self
+            .items
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
+            .cloned();
+        let mut article = match existing {
+            Some(mut article) => {
+                article.source = ArticleSource::Unfamiliar;
+                article
+            }
+            None => Article::new(UNFAMILIAR_TITLE, "", ArticleSource::Unfamiliar),
+        };
+        let mut known: HashSet<String> = article.unfamiliar_words().into_iter().collect();
+        let mut changed = false;
+        for word in incoming {
+            let word = word.trim().to_string();
+            if known.insert(word.clone()) {
+                if !article.content.is_empty() {
+                    article.content.push(' ');
+                }
+                article.content.push_str(&word);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save(article)?;
+        }
+        Ok(changed)
+    }
+
+    /// 「不熟字词」那篇文章的 id (没有就是 `None`)。
+    pub fn unfamiliar_id(&self) -> Option<String> {
+        self.items
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
+            .map(|article| article.id.clone())
+    }
+}
+
+/// 导入文章的字数上限 (按非空白字符计)。
+pub const IMPORT_CHAR_CAP: usize = 5000;
+
+/// 把正文裁到至多 `cap` 个非空白字符，返回裁剪结果与「是否裁过」。
+pub fn cap_content(content: &str, cap: usize) -> (String, bool) {
+    let mut kept = String::new();
+    let mut counted = 0usize;
+    for ch in content.chars() {
+        if !ch.is_whitespace() {
+            if counted == cap {
+                return (kept, true);
+            }
+            counted += 1;
+        }
+        kept.push(ch);
+    }
+    (kept, false)
+}
+
+/// 规整正文：统一换行、去掉行尾空白与首尾空行。
+pub fn normalise_content(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|line| line.trim_end().to_string())
+        .collect();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+/// 把 Markdown 转成纯文本：删掉格式字符，保留文字内容。
+pub fn markdown_to_text(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_code_fence = false;
+    for line in text.replace("\r\n", "\n").split('\n') {
+        let trimmed = line.trim_start();
+        // 代码围栏：去掉围栏那一行本身，围栏里的内容原样保留。
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code_fence = !in_code_fence;
+            continue;
+        }
+        if in_code_fence {
+            out.push(line.to_string());
+            continue;
+        }
+        let line = line.to_string();
+        let without_indent = line.trim_start();
+        let line = if without_indent.starts_with('#')
+            || without_indent.starts_with('>')
+            || without_indent.starts_with("- ")
+            || without_indent.starts_with("* ")
+            || without_indent.starts_with("+ ")
+            || is_horizontal_rule(without_indent)
+            || is_ordered_list_item(without_indent)
+        {
+            strip_block_marker(&line)
+        } else {
+            line
+        };
+        out.push(strip_inline_markdown(&line));
+    }
+    out.join("\n")
+}
+
+fn is_horizontal_rule(line: &str) -> bool {
+    let compact: String = line.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact.len() >= 3
+        && (compact.chars().all(|ch| ch == '-')
+            || compact.chars().all(|ch| ch == '*')
+            || compact.chars().all(|ch| ch == '_'))
+}
+
+fn is_ordered_list_item(line: &str) -> bool {
+    let Some((head, _rest)) = line.split_once(|ch: char| ch == '.' || ch == ')') else {
+        return false;
+    };
+    !head.is_empty() && head.chars().all(|ch| ch.is_ascii_digit())
+}
+
+fn strip_block_marker(line: &str) -> String {
+    let indent_len = line.len() - line.trim_start().len();
+    let indent = &line[..indent_len];
+    let trimmed = line.trim_start();
+    if is_horizontal_rule(trimmed) {
+        return String::new();
+    }
+    let mut rest = trimmed;
+    // 引用可以嵌套 (`> >`)，列表可以带多个前缀。
+    loop {
+        let before = rest;
+        rest = rest
+            .strip_prefix('>')
+            .map(str::trim_start)
+            .unwrap_or(rest);
+        for marker in ["- ", "* ", "+ "] {
+            if let Some(stripped) = rest.strip_prefix(marker) {
+                rest = stripped;
+                break;
+            }
+        }
+        if is_ordered_list_item(rest)
+            && let Some((_head, tail)) = rest.split_once(|ch: char| ch == '.' || ch == ')')
+        {
+            rest = tail.trim_start();
+        }
+        if rest.starts_with('#') {
+            rest = rest.trim_start_matches('#').trim_start();
+        }
+        if rest == before {
+            break;
+        }
+    }
+    format!("{indent}{rest}")
+}
+
+fn strip_inline_markdown(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        match chars[i] {
+            '!' => {
+                // 图片：![alt](url) 只留 alt；没有 alt 就整段丢掉。
+                if chars.get(i + 1) == Some(&'[')
+                    && let Some((alt, next)) = read_bracketed(&chars, i + 1)
+                {
+                    out.push_str(&alt);
+                    i = skip_parens(&chars, next);
+                    continue;
+                }
+                i += 1;
+            }
+            '[' => {
+                if let Some((label, next)) = read_bracketed(&chars, i) {
+                    out.push_str(&label);
+                    i = skip_parens(&chars, next);
+                    continue;
+                }
+                i += 1;
+            }
+            '`' => {
+                // 行内代码：去掉一对反引号，内容保留。
+                let ticks = chars[i..].iter().take_while(|ch| **ch == '`').count();
+                if let Some(end) = find_backticks(&chars, i + ticks, ticks) {
+                    out.extend(&chars[i + ticks..end]);
+                    i = end + ticks;
+                    continue;
+                }
+                i += ticks;
+            }
+            '*' | '_' | '~' => {
+                // 强调标记直接去掉；连续多个 (如 **bold**) 一次处理掉。
+                let mark = chars[i];
+                let run = chars[i..].iter().take_while(|ch| **ch == mark).count();
+                // 下划线在单词内部 (snake_case) 不是标记，保留。
+                let inside_word = mark == '_'
+                    && i > 0
+                    && chars[i - 1].is_alphanumeric()
+                    && chars.get(i + run).is_some_and(|ch| ch.is_alphanumeric());
+                if !inside_word {
+                    i += run;
+                    continue;
+                }
+                out.push(chars[i]);
+                i += 1;
+            }
+            '\\' => {
+                if let Some(next) = chars.get(i + 1) {
+                    out.push(*next);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            '<' => {
+                // 简单的 HTML 标签：整段丢掉；不是标签就保留。
+                if let Some(end) = chars[i..].iter().position(|ch| *ch == '>') {
+                    let tag: String = chars[i + 1..i + end].iter().collect();
+                    if tag
+                        .trim_start_matches('/')
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| ch.is_ascii_alphabetic())
+                    {
+                        i += end + 1;
+                        continue;
+                    }
+                }
+                out.push('<');
+                i += 1;
+            }
+            '|' => {
+                // 表格的分隔竖线换成空格。
+                out.push(' ');
+                i += 1;
+            }
+            ch => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    // 表格的分隔行 `:---: | ---` 清成空行。
+    let compact: String = out.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if !compact.is_empty()
+        && compact
+            .chars()
+            .all(|ch| ch == '-' || ch == ':' || ch == '|' || ch == '=')
+    {
+        return String::new();
+    }
+    out
+}
+
+fn read_bracketed(chars: &[char], open: usize) -> Option<(String, usize)> {
+    if chars.get(open) != Some(&'[') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (offset, ch) in chars[open..].iter().enumerate() {
+        match ch {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    let inner: String = chars[open + 1..open + offset].iter().collect();
+                    return Some((inner, open + offset + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `next` 指向 `(url)` 的左括号时跳过整段，返回右括号之后的位置。
+fn skip_parens(chars: &[char], next: usize) -> usize {
+    if chars.get(next) != Some(&'(') {
+        return next;
+    }
+    let mut depth = 0usize;
+    for (offset, ch) in chars[next..].iter().enumerate() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return next + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    chars.len()
+}
+
+fn find_backticks(chars: &[char], from: usize, count: usize) -> Option<usize> {
+    let mut i = from;
+    while i + count <= chars.len() {
+        if chars[i..i + count].iter().all(|ch| *ch == '`') {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_practice_word(token: &str) -> bool {
+    !token.is_empty()
+        && token.chars().all(|ch| {
+            crate::rime::analysis::is_han_kana_hangul(ch)
+                || ch.is_ascii_alphanumeric()
+                || ch == '\''
+                || ch == '-'
+        })
+}
+
+fn split_on_punctuation(content: &str) -> Vec<String> {
+    content
+        .split(|ch: char| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '，' | '。' | '、' | '；' | '：' | '？' | '！' | '“' | '”'
+                        | '（' | '）' | ',' | '.' | ';' | ':' | '?' | '!' | '"' | '(' | ')'
+                )
+        })
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn format_time(secs: u64) -> String {
+    if secs == 0 {
+        return "-".into();
+    }
+    use chrono::{Local, TimeZone as _};
+    match Local.timestamp_opt(secs as i64, 0) {
+        chrono::LocalResult::Single(time) => time.format("%Y-%m-%d %H:%M").to_string(),
+        _ => "-".into(),
+    }
+}
+
+fn make_id<'a>(title: &str, existing: impl Iterator<Item = &'a str>) -> String {
+    let mut slug: String = title
+        .chars()
+        .filter(|ch| !matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .filter(|ch| !ch.is_control())
+        .collect();
+    slug = slug.trim().to_string();
+    if slug.is_empty() {
+        slug = "article".into();
+    }
+    if slug.chars().count() > 24 {
+        slug = slug.chars().take(24).collect();
+    }
+    let taken: Vec<&str> = existing.collect();
+    let base = format!("{slug}-{}", now_secs());
+    if !taken.contains(&base.as_str()) {
+        return base;
+    }
+    for index in 1..1000 {
+        let candidate = format!("{base}-{index}");
+        if !taken.contains(&candidate.as_str()) {
+            return candidate;
+        }
+    }
+    base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_count_includes_spaces_and_newlines() {
+        let article = Article::new("t", "ab c\n\n丁", ArticleSource::Imported);
+        assert_eq!(article.content, "ab c\n\n丁");
+        assert_eq!(article.char_count(), 6);
+    }
+
+    #[test]
+    fn word_count_counts_han_chars_and_latin_words() {
+        let article = Article::new("t", "你好 world it's 2026 年", ArticleSource::Imported);
+        assert_eq!(article.word_count(), 6);
+    }
+
+    #[test]
+    fn paragraph_count_ignores_blank_lines() {
+        let article = Article::new("t", "第一段\n\n第二段\n第三段", ArticleSource::Imported);
+        assert_eq!(article.paragraph_count(), 3);
+    }
+
+    #[test]
+    fn markdown_formatting_is_removed() {
+        let source = "# 标题\n\n这是 **粗体** 与 [链接](https://example.com)，还有 `代码`。\n\n- 列表项\n> 引用\n\n![图](a.png)\n";
+        let text = markdown_to_text(source);
+        assert_eq!(
+            text.trim(),
+            "标题\n\n这是 粗体 与 链接，还有 代码。\n\n列表项\n引用\n\n图"
+        );
+    }
+}

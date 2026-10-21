@@ -1,0 +1,417 @@
+//! 应用配置、数据目录与界面选项。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// 路径在输入框与 `config.json` 里的写法：跟着平台的本地分隔符走。
+#[cfg(windows)]
+pub fn native_path(path: &Path) -> String {
+    path.display().to_string().replace('/', "\\")
+}
+
+#[cfg(not(windows))]
+pub fn native_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// 应用的数据目录布局。
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// `%APPDATA%\intelligent-typer-2`
+    pub root: PathBuf,
+    pub articles: PathBuf,
+    pub config: PathBuf,
+    pub seed: PathBuf,
+    pub schemas: PathBuf,
+}
+
+impl Paths {
+    pub fn resolve() -> Result<Self> {
+        let root = dirs::data_dir()
+            .map(|p| p.join("intelligent-typer-2"))
+            .unwrap_or_else(|| PathBuf::from(".").join("data"));
+        let articles = root.join("articles");
+        let seed = root.join("seed");
+        let schemas = root.join("schemas");
+        for dir in [&root, &articles, &seed, &schemas] {
+            fs::create_dir_all(dir)
+                .with_context(|| format!("创建目录失败: {}", dir.display()))?;
+        }
+        Ok(Self {
+            config: root.join("config.json"),
+            root,
+            articles,
+            seed,
+            schemas,
+        })
+    }
+}
+
+/// 界面深浅色：顶栏右侧的「浅色 / 深色」按钮组。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    Light,
+    #[default]
+    Dark,
+}
+
+impl AppTheme {
+    pub fn all() -> [AppTheme; 2] {
+        [AppTheme::Light, AppTheme::Dark]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AppTheme::Light => "浅色",
+            AppTheme::Dark => "深色",
+        }
+    }
+
+    pub fn is_dark(self) -> bool {
+        matches!(self, AppTheme::Dark)
+    }
+
+    pub fn to_component(self) -> gpui_kit::component::ThemeMode {
+        match self {
+            AppTheme::Light => gpui_kit::component::ThemeMode::Light,
+            AppTheme::Dark => gpui_kit::component::ThemeMode::Dark,
+        }
+    }
+}
+
+/// 打字区 (文章与录入框) 的字号档位：设置页「打字」里的下拉菜单。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontTier {
+    /// 小：对应 `text_sm()`。
+    Small,
+    /// 标准 (默认)：对应 `text_base()`。
+    #[default]
+    Base,
+    /// 较大：对应 `text_lg()`。
+    Large,
+    /// 大：对应 `text_xl()`。
+    ExtraLarge,
+}
+
+impl FontTier {
+    pub fn all() -> [FontTier; 4] {
+        [
+            FontTier::Small,
+            FontTier::Base,
+            FontTier::Large,
+            FontTier::ExtraLarge,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FontTier::Small => "小",
+            FontTier::Base => "标准",
+            FontTier::Large => "较大",
+            FontTier::ExtraLarge => "大",
+        }
+    }
+
+    /// 实际字号 (逻辑像素)。与 gpui-component 的 text_sm / text_base / text_lg /
+    /// text_xl 一一对应，文章区与录入框共用这一个值。
+    pub fn px(self) -> f32 {
+        match self {
+            FontTier::Small => 14.0,
+            FontTier::Base => 16.0,
+            FontTier::Large => 18.0,
+            FontTier::ExtraLarge => 20.0,
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::all().into_iter().find(|tier| tier.label() == label)
+    }
+}
+
+/// OpenAI 兼容接口的一份配置 (设置页「AI 配置」里的一条)。
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AiProvider {
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+}
+
+impl std::fmt::Debug for AiProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiProvider")
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[已隐藏]")
+            .finish()
+    }
+}
+
+impl AiProvider {
+    /// 拼接 chat/completions 端点，兼容用户填写带或不带 `/v1` 的根地址。
+    pub fn chat_endpoint(&self) -> String {
+        let base = self.base_url.trim().trim_end_matches('/');
+        if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        }
+    }
+
+    pub fn models_endpoint(&self) -> String {
+        let base = self.base_url.trim().trim_end_matches('/');
+        let base = base.strip_suffix("/chat/completions").unwrap_or(base);
+        format!("{base}/models")
+    }
+}
+
+/// 生成文章的覆盖要求。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverageMode {
+    Exact,
+    #[default]
+    Preferred,
+    Loose,
+}
+
+impl CoverageMode {
+    pub fn all() -> [CoverageMode; 3] {
+        [
+            CoverageMode::Exact,
+            CoverageMode::Preferred,
+            CoverageMode::Loose,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverageMode::Exact => "完全",
+            CoverageMode::Preferred => "尽可能",
+            CoverageMode::Loose => "宽松",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::all().into_iter().find(|m| m.label() == label)
+    }
+
+    /// 提示词里对覆盖程度的说明。
+    pub fn instruction(self) -> &'static str {
+        match self {
+            CoverageMode::Exact => "必须用上目标字词里的每一个字词，一个都不能少，为此可以牺牲句子的自然度。",
+            CoverageMode::Preferred => "要尽量用上目标字词里的每一项，实在放不进去的可以放弃少数几项。",
+            CoverageMode::Loose => "可以用多少用多少，优先保证文章通顺、有意义。",
+        }
+    }
+}
+
+/// 思考强度：发给接口的 `reasoning_effort` 或显式关闭思考模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    Off,
+    #[default]
+    Default,
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub fn all() -> [ReasoningEffort; 5] {
+        [
+            ReasoningEffort::Off,
+            ReasoningEffort::Default,
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReasoningEffort::Off => "关闭",
+            ReasoningEffort::Default => "默认",
+            ReasoningEffort::Low => "低",
+            ReasoningEffort::Medium => "中",
+            ReasoningEffort::High => "高",
+        }
+    }
+
+    pub fn value(self) -> Option<&'static str> {
+        match self {
+            ReasoningEffort::Off | ReasoningEffort::Default => None,
+            ReasoningEffort::Low => Some("low"),
+            ReasoningEffort::Medium => Some("medium"),
+            ReasoningEffort::High => Some("high"),
+        }
+    }
+
+    pub fn thinking_off(self) -> bool {
+        matches!(self, ReasoningEffort::Off)
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::all().into_iter().find(|e| e.label() == label)
+    }
+}
+
+/// 界面外观配置。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub theme: AppTheme,
+    /// 打字区字号档位 (文章区与录入框同步)。
+    pub font_tier: FontTier,
+    /// 打字页左栏是否显示。
+    pub show_left_panel: bool,
+    /// 打字页右栏是否显示。
+    pub show_right_panel: bool,
+    /// 「AI 生成」里上次选中的配置名与模型。
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub ai_manual_model: bool,
+    pub coverage: CoverageMode,
+    pub effort: ReasoningEffort,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            theme: AppTheme::Dark,
+            font_tier: FontTier::default(),
+            show_left_panel: true,
+            show_right_panel: true,
+            ai_provider: String::new(),
+            ai_model: "deepseek-chat".into(),
+            ai_manual_model: false,
+            coverage: CoverageMode::default(),
+            effort: ReasoningEffort::default(),
+        }
+    }
+}
+
+/// 全部持久化配置。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub dict_path: String,
+    pub ui: UiConfig,
+    pub ai: Vec<AiProvider>,
+    /// 上次打开的文章 id。
+    pub last_article: String,
+}
+
+impl Config {
+    pub fn load(paths: &Paths) -> (Self, Option<String>) {
+        let Ok(text) = fs::read_to_string(&paths.config) else {
+            return (Self::default(), None);
+        };
+        match serde_json::from_str::<Self>(&text) {
+            Ok(config) => (config, None),
+            Err(_) => {
+                let bak = paths.config.with_extension("json.bak");
+                let message = match fs::copy(&paths.config, &bak) {
+                    Ok(_) => format!(
+                        "config.json 解析失败，本次按默认配置运行；原文件已备份到 {}",
+                        bak.display()
+                    ),
+                    Err(_) => "config.json 解析失败，本次按默认配置运行".into(),
+                };
+                (Self::default(), Some(message))
+            }
+        }
+    }
+
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        let text = serde_json::to_string_pretty(self)?;
+        fs::write(&paths.config, text)
+            .with_context(|| format!("写入配置失败: {}", paths.config.display()))?;
+        Ok(())
+    }
+
+    /// 当前配置指向的码表文件：配置里的路径存在就直接用，否则按小狼毫的设定推导。
+    pub fn resolve_dict_path(&self) -> Option<PathBuf> {
+        let configured = PathBuf::from(self.dict_path.trim());
+        if configured.is_file() {
+            return Some(configured);
+        }
+        Self::guess_dict_path()
+    }
+
+    pub fn guess_dict_path() -> Option<PathBuf> {
+        let rime = dirs::data_dir()?.join("Rime");
+        Self::dict_path_from_rime(&rime).or_else(|| crate::rime::schema::largest_dict_in_dir(&rime))
+    }
+
+    fn dict_path_from_rime(rime: &Path) -> Option<PathBuf> {
+        let custom = crate::rime::schema::read_text(&rime.join("default.custom.yaml"))?;
+        let name = crate::rime::schema::first_schema_id(&custom)?;
+        crate::rime::schema::dict_path_for_schema(&rime.join(format!("{name}.schema.yaml")))
+    }
+
+    /// 按名字找一份 AI 配置。
+    pub fn ai_provider(&self, name: &str) -> Option<&AiProvider> {
+        self.ai.iter().find(|provider| provider.name == name)
+    }
+
+    /// 新增或更新一份 AI 配置。
+    pub fn upsert_ai(&mut self, provider: AiProvider) -> bool {
+        match self.ai.iter_mut().find(|p| p.name == provider.name) {
+            Some(slot) => {
+                let changed =
+                    slot.base_url != provider.base_url || slot.api_key != provider.api_key;
+                *slot = provider;
+                changed
+            }
+            None => {
+                self.ai.push(provider);
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_tiers_map_to_text_sizes() {
+        assert_eq!(FontTier::Small.px(), 14.0);
+        assert_eq!(FontTier::Base.px(), 16.0);
+        assert_eq!(FontTier::Large.px(), 18.0);
+        assert_eq!(FontTier::ExtraLarge.px(), 20.0);
+    }
+
+    #[test]
+    fn chat_endpoint_is_normalised() {
+        let provider = AiProvider {
+            name: "x".into(),
+            base_url: "https://api.deepseek.com/v1/".into(),
+            api_key: String::new(),
+        };
+        assert_eq!(
+            provider.chat_endpoint(),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        assert_eq!(
+            provider.models_endpoint(),
+            "https://api.deepseek.com/v1/models"
+        );
+    }
+
+    #[test]
+    fn native_path_uses_platform_separator() {
+        let path = Path::new("a").join("b");
+        #[cfg(windows)]
+        assert_eq!(native_path(&path), "a\\b");
+        #[cfg(not(windows))]
+        assert_eq!(native_path(&path), "a/b");
+    }
+}

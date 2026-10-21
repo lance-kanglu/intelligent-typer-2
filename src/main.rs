@@ -1,0 +1,65 @@
+//! 智能跟打器 v2：由 Rime 码表驱动的打字练习程序。
+//!
+//! 模块划分：
+//! - [`rime`]：Rime / 通用码表的读取与索引
+//! - [`typing`]：跟打状态机、按键分类与统计
+//! - [`article`]：练习文章的导入、统计、持久化与「不熟字词」
+//! - [`cn_seg`]：中文分词，供「分词」按钮使用
+//! - [`ai`]：调用 OpenAI 兼容接口生成练习文章
+//! - [`config`]：配置、数据目录与 AI 配置
+//! - [`app`] / [`pages`] / [`theme`]：GPUI 界面
+
+// Windows 下不弹出附带的控制台窗口 (仅 release 时生效)。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod ai;
+mod app;
+mod article;
+mod cn_seg;
+mod config;
+mod icon_toggle;
+mod pages;
+mod platform;
+mod rime;
+mod theme;
+mod typing;
+mod ui;
+
+use gpui_kit::*;
+
+fn main() {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+
+            let mut want = size(px(1280.), px(800.));
+            if let Some(display) = cx.primary_display() {
+                let area = display.visible_bounds();
+                want.width = want.width.min(area.size.width - px(16.));
+                want.height = want.height.min(area.size.height - px(48.));
+            }
+            let bounds = Bounds::centered(None, want, cx);
+            let window_background = if platform::mica_supported() {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::default()
+            };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(960.), px(620.))),
+                window_background,
+                titlebar: Some(TitlebarOptions {
+                    title: Some(platform::window_title().into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                // 挂材质要排在界面之前：主题同步要按 mica_active 决定根表面透不透明。
+                platform::apply_mica(window);
+                cx.new(|cx| app::AppView::new(window, cx))
+            })
+            .expect("打开主窗口失败");
+        });
+}

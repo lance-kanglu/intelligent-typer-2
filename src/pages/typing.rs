@@ -1,0 +1,574 @@
+//! 「打字」页：左信息栏、中间文章与录入区、右实时数据。
+
+use std::ops::Range;
+
+use gpui_kit::component::input::Editor;
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::{AppView, ScrollKey};
+use crate::pages::Page;
+use crate::theme::Palette;
+use crate::typing::HintMode;
+use crate::ui::layout;
+
+pub fn typing_page(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+    app.follow_article_scroll(window);
+    app.ensure_capture_scroll(window, cx);
+    let palette = app.palette;
+    let left = app.config.ui.show_left_panel;
+    let right = app.config.ui.show_right_panel;
+
+    let mut page = h_flex().size_full().min_h(px(0.));
+    if left {
+        page = page.child(left_column(app, window, cx));
+    }
+    page = page.child(center_column(app, window, cx));
+    if right {
+        page = page.child(right_column(app, cx));
+    }
+    page.into_any_element()
+}
+
+// ---------------------------------------------------------------- 左栏
+
+fn left_column(app: &AppView, _window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+    let palette = app.palette;
+    v_flex()
+        .id("typing-left")
+        .w(px(layout::LEFT_PANEL_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .bg(palette.nav)
+        .border_r_1()
+        .border_color(palette.border)
+        .child(article_info_section(app, palette))
+        .child(prompt_section(app, cx))
+        .child(unfamiliar_section(app, cx))
+        .into_any_element()
+}
+
+fn panel_title(text: &'static str, palette: Palette) -> AnyElement {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.muted)
+        .child(text)
+        .into_any_element()
+}
+
+fn info_row(
+    label: &'static str,
+    value: String,
+    palette: Palette,
+    wrap: bool,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .items_start()
+        .justify_between()
+        .gap(px(8.))
+        .text_xs()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(palette.muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_right()
+                .when(!wrap, |this| this.truncate())
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text)
+                .child(value),
+        )
+        .into_any_element()
+}
+
+fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
+    let Some(article) = &app.article else {
+        return v_flex()
+            .w_full()
+            .px(px(12.))
+            .py(px(12.))
+            .gap(px(6.))
+            .child(panel_title("文章信息", palette))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("还没有载入文章"),
+            )
+            .into_any_element();
+    };
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(12.))
+        .py(px(12.))
+        .gap(px(6.))
+        .child(panel_title("文章信息", palette))
+        .child(info_row("标题", article.title.clone(), palette, false))
+        .child(info_row(
+            "字符数",
+            format!("{}", article.char_count()),
+            palette,
+            false,
+        ))
+        .child(info_row(
+            "字词数",
+            format!("{}", article.word_count()),
+            palette,
+            false,
+        ))
+        .child(info_row(
+            "段数",
+            format!("{}", article.paragraph_count()),
+            palette,
+            false,
+        ))
+        .child(info_row(
+            "成分",
+            article.composition().display(),
+            palette,
+            true,
+        ))
+        .into_any_element()
+}
+
+fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
+    let palette = app.palette;
+    let hint = app
+        .session
+        .as_ref()
+        .and_then(|session| session.current_hint(HintMode::Shortest));
+    let current = hint
+        .as_ref()
+        .map(|hint| hint.text.clone())
+        .unwrap_or_else(|| "—".into());
+    let codes = hint
+        .as_ref()
+        .map(|hint| hint.codes.join(" "))
+        .unwrap_or_default();
+    let others = hint
+        .as_ref()
+        .map(|hint| hint.others.join(" "))
+        .unwrap_or_default();
+    let _ = cx;
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(palette.border)
+        .px(px(12.))
+        .py(px(12.))
+        .gap(px(6.))
+        .child(panel_title("提示信息", palette))
+        .child(
+            div()
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text)
+                .child(current),
+        )
+        .child(info_row(
+            "编码",
+            if codes.is_empty() { "—".into() } else { codes },
+            palette,
+            true,
+        ))
+        .child(info_row(
+            "重码",
+            if others.is_empty() { "—".into() } else { others },
+            palette,
+            true,
+        ))
+        .into_any_element()
+}
+
+fn unfamiliar_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
+    let palette = app.palette;
+    v_flex()
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .border_t_1()
+        .border_color(palette.border)
+        .child(
+            div()
+                .w_full()
+                .px(px(12.))
+                .pt(px(10.))
+                .pb(px(6.))
+                .child(panel_title("不熟字词", palette)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .px(px(8.))
+                .pb(px(8.))
+                .child(
+                    gpui_kit::component::input::Textarea::new(&app.unfamiliar_view)
+                        .readonly(true)
+                        .appearance(false)
+                        .bordered(false)
+                        .h_full()
+                        .text_size(px(12.))
+                        .line_height(relative(1.6))
+                        .text_color(palette.text),
+                ),
+        )
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- 中间
+
+fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+    let palette = app.palette;
+    let viewport_h = window.viewport_size().height.as_f32();
+    let input_h = (viewport_h * 0.34).clamp(150., 320.);
+    v_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
+        .child(article_panel(app, window, cx))
+        .child(input_panel(app, palette, input_h, cx))
+        .into_any_element()
+}
+
+fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>) -> AnyElement {
+    let palette = app.palette;
+    let Some((article, session)) = app.article.as_ref().zip(app.session.as_ref()) else {
+        return v_flex()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .items_center()
+            .justify_center()
+            .bg(palette.panel)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette.muted)
+                    .child("到「文章」页导入、生成或选择一篇文章，然后回到这里开始打字"),
+            )
+            .into_any_element();
+    };
+    let _ = article;
+    let unit_len = session
+        .current_hint(HintMode::Shortest)
+        .map(|hint| hint.char_len())
+        .unwrap_or(1);
+    div()
+        .relative()
+        .flex_1()
+        .min_h(px(0.))
+        .w_full()
+        .bg(palette.panel)
+        .child(
+            div()
+                .id("article-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&app.typing.article_scroll)
+                .px(px(layout::ARTICLE_PAD_X))
+                .py(px(layout::ARTICLE_PAD_Y))
+                .child(article_text(app, session, &palette, unit_len)),
+        )
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::vertical(&app.typing.article_scroll)
+                    .id("article-scrollbar")
+                    .viewport_from_layout(),
+            ),
+        )
+        .into_any_element()
+}
+
+fn article_text(
+    app: &AppView,
+    session: &crate::typing::Session,
+    palette: &Palette,
+    unit_len: usize,
+) -> AnyElement {
+    let size = app.font_size();
+    let text = session.text.clone();
+    let byte_of = &session.byte_of;
+    let finished = session.is_finished();
+    let unit = session.pos..(session.pos + unit_len).min(session.target.len());
+    let style_of = |index: usize| -> HighlightStyle {
+        if !finished && unit.contains(&index) {
+            return HighlightStyle {
+                color: Some(palette.cursor_fg),
+                background_color: Some(palette.cursor_bg),
+                ..Default::default()
+            };
+        }
+        HighlightStyle {
+            color: Some(palette.article_dim),
+            ..Default::default()
+        }
+    };
+
+    let n = session.target.len();
+    let mut ranges: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let mut index = 0usize;
+    while index < n {
+        let style = style_of(index);
+        let start = byte_of[index];
+        let mut end = start + session.target[index].len_utf8();
+        let mut next = index + 1;
+        while next < n && byte_of[next] == end && style_of(next) == style {
+            end += session.target[next].len_utf8();
+            next += 1;
+        }
+        ranges.push((start..end, style));
+        index = next;
+    }
+
+    let base = TextStyle {
+        color: palette.article_dim,
+        font_family: crate::theme::primary_font().into(),
+        font_fallbacks: Some(crate::theme::font_fallbacks()),
+        font_size: px(size).into(),
+        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
+        ..Default::default()
+    };
+    div()
+        .w_full()
+        .text_size(px(size))
+        .line_height(relative(layout::ARTICLE_LINE_HEIGHT))
+        .child(StyledText::new(text).with_default_highlights(&base, ranges))
+        .into_any_element()
+}
+
+fn input_panel(
+    app: &AppView,
+    palette: Palette,
+    height: f32,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
+    let size = app.font_size();
+    let _ = cx;
+    div()
+        .id("input-panel")
+        .relative()
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .border_t_1()
+        .border_color(palette.border)
+        .bg(palette.panel)
+        .pl(px(layout::CAPTURE_PAD_X))
+        .pr(px(layout::CAPTURE_PAD_RIGHT))
+        .pt(px(layout::CAPTURE_PAD_Y))
+        .pb(px(layout::CAPTURE_PAD_Y))
+        .child(
+            Editor::new(&app.typing.capture)
+                .appearance(false)
+                .bordered(false)
+                .h_full()
+                .font(crate::theme::font_chain())
+                .text_size(px(size))
+                .line_height(relative(layout::ARTICLE_LINE_HEIGHT))
+                .text_color(palette.input_text),
+        )
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- 右栏
+
+fn right_column(app: &AppView, cx: &App) -> AnyElement {
+    let palette = app.palette;
+    let metrics = app
+        .session
+        .as_ref()
+        .map(|session| session.metrics(app.now));
+    let hint = app
+        .session
+        .as_ref()
+        .and_then(|session| session.current_hint(HintMode::Shortest));
+    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    if let Some(m) = metrics {
+        rows.push(("速度", format!("{:.1} 字/分", m.cpm)));
+        rows.push(("击键", format!("{:.1} 键/分", m.kpm)));
+        rows.push(("码长", format!("{:.2}", m.code_len)));
+        rows.push(("正确率", format!("{:.1}%", m.accuracy * 100.0)));
+        rows.push(("正确次数", format!("{}", m.correct_chars)));
+        rows.push(("错误率", format!("{:.1}%", m.error_rate * 100.0)));
+        rows.push(("错误次数", format!("{}", m.error_keys)));
+        rows.push(("退格", format!("{}", m.backspaces)));
+        rows.push(("总击键", format!("{}", m.keystrokes)));
+        rows.push(("用时", crate::typing::format_duration(m.elapsed)));
+        rows.push(("进度", format!("{:.1}%", m.progress * 100.0)));
+    }
+    let _ = (hint, cx);
+    v_flex()
+        .id("typing-right")
+        .w(px(layout::RIGHT_PANEL_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .bg(palette.nav)
+        .border_l_1()
+        .border_color(palette.border)
+        .px(px(12.))
+        .py(px(12.))
+        .gap(px(8.))
+        .child(panel_title("实时数据", palette))
+        .when(rows.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("开始打字后这里显示统计数据"),
+            )
+        })
+        .children(rows.into_iter().map(|(label, value)| {
+            h_flex()
+                .w_full()
+                .justify_between()
+                .text_sm()
+                .child(div().text_color(palette.muted).child(label))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(palette.text)
+                        .child(value),
+                )
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- 自动滚动与超量滚动
+
+impl AppView {
+    /// 当前单元不在视口里时，滚最小的一段让它完整显示。
+    pub fn follow_article_scroll(&mut self, window: &Window) {
+        if self.page != Page::Typing {
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        if session.pos >= session.target.len() {
+            return;
+        }
+        let unit_len = session
+            .current_hint(HintMode::Shortest)
+            .map(|hint| hint.char_len())
+            .unwrap_or(1);
+        let last = (session.pos + unit_len - 1).min(session.target.len() - 1);
+        let (byte_first, byte_last) = (session.byte_of[session.pos], session.byte_of[last]);
+        let font_size = self.font_size();
+        let container = self.typing.article_scroll.bounds();
+        let viewport_h = container.size.height.as_f32();
+        let wrap_width = container.size.width.as_f32() - layout::ARTICLE_PAD_X * 2.0;
+        let key = ScrollKey {
+            pos: session.pos,
+            unit_len,
+            font_size,
+            viewport_h,
+            wrap_width,
+        };
+        if self.typing.scroll_key == Some(key) || viewport_h <= 0.0 || wrap_width <= 0.0 {
+            return;
+        }
+        let text = session.text.clone();
+        if self.typing.row_text != text
+            || (self.typing.row_font - font_size).abs() > f32::EPSILON
+            || (self.typing.row_width - wrap_width).abs() > 0.5
+        {
+            let Some(table) = shape_row_table(window, &text, font_size, wrap_width) else {
+                return;
+            };
+            self.typing.row_text = text;
+            self.typing.row_font = font_size;
+            self.typing.row_width = wrap_width;
+            self.typing.row_table = table;
+        }
+        let Some((row_first, row_last)) = self.typing.row_table.rows_of(byte_first, byte_last) else {
+            return;
+        };
+        let line_h = self.typing.row_table.line_height;
+        let unit_top = layout::ARTICLE_PAD_Y + row_first as f32 * line_h;
+        let unit_bottom = layout::ARTICLE_PAD_Y + (row_last as f32 + 1.0) * line_h;
+        let offset_y = self.typing.article_scroll.offset().y.as_f32();
+        let max_scroll = self.typing.article_scroll.max_offset().y.as_f32();
+        if let Some(next) = layout::follow_scroll_offset(
+            unit_top,
+            unit_bottom,
+            offset_y,
+            viewport_h,
+            max_scroll,
+        ) {
+            self.typing.article_scroll.set_offset(point(px(0.), px(next)));
+        }
+        self.typing.scroll_key = Some(key);
+    }
+
+    /// 录入区只要内容超过一行就开启超量滚动：把末行顶到第一行。
+    pub fn ensure_capture_scroll(&mut self, window: &mut Window, cx: &mut Context<AppView>) {
+        let state = self.typing.capture.read(cx);
+        let viewport = state.input_bounds().size.height.as_f32();
+        let line_h = state.line_height().map(|h| h.as_f32()).unwrap_or(0.0);
+        let rows = layout::capture_overscroll_rows(viewport, line_h);
+        drop(state);
+        if rows != self.typing.overscroll_rows {
+            self.typing.overscroll_rows = rows;
+            let capture = self.typing.capture.clone();
+            capture.update(cx, |state, cx| {
+                state.set_scroll_beyond_last_line(Some(rows), window, cx)
+            });
+        }
+    }
+}
+
+fn shape_row_table(
+    window: &Window,
+    text: &str,
+    font_size: f32,
+    wrap_width: f32,
+) -> Option<layout::RowTable> {
+    let style = TextStyle {
+        font_family: crate::theme::primary_font().into(),
+        font_fallbacks: Some(crate::theme::font_fallbacks()),
+        font_size: px(font_size).into(),
+        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
+        ..Default::default()
+    };
+    let size = style.font_size.to_pixels(window.rem_size());
+    let line_height = window
+        .pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()))
+        .as_f32();
+    let runs = [style.to_run(text.len())];
+    let lines = window
+        .text_system()
+        .shape_text(text.into(), size, &runs, Some(px(wrap_width)), None)
+        .ok()?;
+
+    let mut line_start = 0usize;
+    let mut paragraphs = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let len = line.len();
+        let row_starts: Vec<usize> = line
+            .wrap_boundaries()
+            .iter()
+            .map(|boundary| line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+            .collect();
+        paragraphs.push((line_start, len, row_starts));
+        line_start += len + 1;
+    }
+    Some(layout::RowTable {
+        paragraphs,
+        line_height,
+    })
+}
