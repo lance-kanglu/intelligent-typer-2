@@ -1374,6 +1374,7 @@ impl AppView {
         action: ConfirmAction,
         cx: &mut Context<Self>,
     ) {
+        self.dialog_sub = None;
         self.dialog = Some(DialogState::Confirm {
             title: title.into(),
             message: message.into(),
