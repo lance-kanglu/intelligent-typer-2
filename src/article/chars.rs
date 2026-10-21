@@ -20,15 +20,6 @@ pub enum CharLevel {
     Other,
 }
 
-impl CharLevel {
-    pub fn label(self) -> &'static str {
-        match self {
-            CharLevel::Level1 => "一级",
-            CharLevel::Level2 => "二级",
-            CharLevel::Other => "其他",
-        }
-    }
-}
 
 pub fn level_of(ch: char) -> CharLevel {
     if LEVEL1.contains(ch) {
@@ -99,8 +90,8 @@ mod tests {
 
     #[test]
     fn composition_skips_whitespace_and_classifies() {
-        // 的 (一级) + 亍 (二级) + 一 (一级) + 标点 (其他)。
-        let c = composition("的 亍一，");
+        // 的 (一级) + 乂 (二级) + 一 (一级) + 标点 (其他)。
+        let c = composition("的 乂一，");
         assert_eq!(c.level1, 2);
         assert_eq!(c.level2, 1);
         assert_eq!(c.other, 1);

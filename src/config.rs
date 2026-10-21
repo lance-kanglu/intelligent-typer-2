@@ -60,17 +60,6 @@ pub enum AppTheme {
 }
 
 impl AppTheme {
-    pub fn all() -> [AppTheme; 2] {
-        [AppTheme::Light, AppTheme::Dark]
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            AppTheme::Light => "浅色",
-            AppTheme::Dark => "深色",
-        }
-    }
-
     pub fn is_dark(self) -> bool {
         matches!(self, AppTheme::Dark)
     }
@@ -83,14 +72,15 @@ impl AppTheme {
     }
 }
 
+
 /// 打字区 (文章与录入框) 的字号档位：设置页「打字」里的下拉菜单。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FontTier {
-    /// 小：对应 `text_sm()`。
-    Small,
-    /// 标准 (默认)：对应 `text_base()`。
+    /// 小 (默认)：对应 `text_sm()`。
     #[default]
+    Small,
+    /// 标准：对应 `text_base()`。
     Base,
     /// 较大：对应 `text_lg()`。
     Large,
@@ -329,6 +319,8 @@ impl Config {
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
+        fs::create_dir_all(&paths.root)
+            .with_context(|| format!("创建配置目录失败: {}", paths.root.display()))?;
         let text = serde_json::to_string_pretty(self)?;
         fs::write(&paths.config, text)
             .with_context(|| format!("写入配置失败: {}", paths.config.display()))?;

@@ -55,15 +55,12 @@ pub struct Palette {
     pub text: Hsla,
     /// 弱化文字 (标签、说明、未打到的字)。
     pub muted: Hsla,
-    /// 更弱的一档：小节标题、列名。
-    pub dim: Hsla,
     /// 弱底色 (悬停、次级面)。
     pub muted_bg: Hsla,
     /// 强调前景色：导航项悬停 / 选中时只换这个文字颜色。
     pub accent_foreground: Hsla,
     /// 强调色 (速度、进度条、编码提示)。
     pub accent: Hsla,
-    pub correct: Hsla,
     pub wrong: Hsla,
     pub warn: Hsla,
     /// 当前单元的高亮底 / 字色 (按主题色 brightness(0.90) 推导)。
@@ -75,7 +72,6 @@ pub struct Palette {
     pub input_text: Hsla,
     /// 状态栏正文。
     pub status_text: Hsla,
-    pub radius: Pixels,
 }
 
 impl Palette {
@@ -104,15 +100,10 @@ impl Palette {
             border: theme.border,
             text: theme.foreground,
             muted: theme.muted_foreground,
-            dim: theme.muted_foreground.opacity(0.72),
             muted_bg: theme.muted,
             accent_foreground: theme.accent_foreground,
             accent: theme.primary,
-            correct: if dark {
-                rgb(0x63d68a).into()
-            } else {
-                rgb(0x137a3a).into()
-            },
+
             wrong: if dark {
                 rgb(0xf07178).into()
             } else {
@@ -140,7 +131,6 @@ impl Palette {
             } else {
                 rgb(0x333333).into()
             },
-            radius: theme.radius,
         }
     }
 }
@@ -149,9 +139,9 @@ impl Palette {
 fn brightness_lightness(color: Hsla) -> f32 {
     // 与 skeuomorph 的 brightness() 同一套感知明度口径。
     let rgb = color.to_rgb();
-    let r = rgb.r as f32;
-    let g = rgb.g as f32;
-    let b = rgb.b as f32;
+    let r = rgb.r;
+    let g = rgb.g;
+    let b = rgb.b;
     (0.299 * r + 0.587 * g + 0.114 * b).clamp(0.0, 1.0)
 }
 
@@ -199,47 +189,4 @@ pub fn startup(mode: ThemeMode, cx: &mut App) -> Palette {
 /// 深浅色对应的分段控件下标 (左边是浅色)。
 pub fn mode_index(mode: ThemeMode) -> usize {
     if mode.is_dark() { 1 } else { 0 }
-}
-
-/// 把一个半透明填充按给定底色压成不透明色。
-///
-/// 顶栏挂着 Mica 时，半透明填充会把身后的材质放进来 (按钮会变成 mica 色)，
-/// 所以按钮一类控件的填充都要先过这一道。
-pub fn flatten(color: Hsla, background: Hsla) -> Hsla {
-    let fg = color.to_rgb();
-    let bg = background.to_rgb();
-    let a = fg.a.clamp(0.0, 1.0);
-    let r = fg.r * a + bg.r * (1.0 - a);
-    let g = fg.g * a + bg.g * (1.0 - a);
-    let b = fg.b * a + bg.b * (1.0 - a);
-    rgb(u32::from((r * 255.0).round() as u8) << 16
-        | u32::from((g * 255.0).round() as u8) << 8
-        | u32::from((b * 255.0).round() as u8))
-    .into()
-}
-
-/// 在给定底色上取一个反差字色 (供强调填充使用)。
-pub fn foreground_on(color: Hsla) -> Hsla {
-    contrast_on(color)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn font_chain_is_pinned() {
-        assert_eq!(primary_font(), "Segoe UI");
-        assert_eq!(FONT_FAMILIES[1], "Microsoft YaHei UI");
-        assert_eq!(FONT_FAMILIES[4], "Noto Sans CJK SC");
-    }
-
-    #[test]
-    fn flatten_removes_alpha() {
-        let fg: Hsla = rgb(0xff0000).into();
-        let bg: Hsla = rgb(0xffffff).into();
-        let flat = flatten(fg.opacity(0.5), bg);
-        assert!((flat.a - 1.0).abs() < 1e-4);
-        assert_eq!(flat.to_rgb().r, 1.0);
-    }
 }

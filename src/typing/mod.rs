@@ -6,6 +6,6 @@ pub mod keys;
 pub mod stats;
 
 pub use activity::pause_and_refocus;
-pub use engine::{CharState, HintMode, Session};
+pub use engine::{HintMode, Session};
 pub use keys::{KeyKind, classify};
 pub use stats::format_duration;

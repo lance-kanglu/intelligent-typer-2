@@ -33,7 +33,7 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
 
-            let mut want = size(px(1280.), px(800.));
+            let mut want = size(px(1200.), px(675.));
             if let Some(display) = cx.primary_display() {
                 let area = display.visible_bounds();
                 want.width = want.width.min(area.size.width - px(16.));

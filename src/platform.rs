@@ -24,9 +24,6 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
 
-/// `GCS_COMPSTR`：向输入法要「组合字符串」，也就是还没上屏的预编辑文本。
-const GCS_COMPSTR: u32 = 0x0008;
-
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     fn DwmSetWindowAttribute(
@@ -43,18 +40,6 @@ unsafe extern "system" {
     fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
 }
 
-#[link(name = "imm32")]
-unsafe extern "system" {
-    fn ImmGetContext(hwnd: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
-    fn ImmReleaseContext(hwnd: *mut core::ffi::c_void, himc: *mut core::ffi::c_void) -> i32;
-    /// 返回字节数 (UTF-16，所以一个字 2 字节)；负数表示出错。
-    fn ImmGetCompositionStringW(
-        himc: *mut core::ffi::c_void,
-        index: u32,
-        buffer: *mut core::ffi::c_void,
-        length: u32,
-    ) -> i32;
-}
 
 /// 窗口的 HWND。
 ///
@@ -66,35 +51,6 @@ fn hwnd_of(window: &Window) -> Option<*mut core::ffi::c_void> {
         return None;
     };
     Some(win32.hwnd.get() as *mut core::ffi::c_void)
-}
-
-/// 输入法是不是正处在「预编辑」状态 —— 候选还没上屏，录入框里显示的是输入法的
-/// 组合串 (如 `jin`)，按空格或数字才把它变成真正的字。
-///
-/// **这件事 GPUI 0.7.1 没有暴露给应用层**：`InputBaseState::ime_marked_range` 是
-/// 私有的，`InputEvent` 也只有 Change / PressEnter / Focus / Blur，预编辑期间平台
-/// 只让录入框 `notify` 一次 (见 gpui-base 的 `replace_and_mark_text_in_range`，
-/// **不发 Change**)，所以既没有事件可挂、也问不到状态。GPUI 自己收预编辑文本用的是
-/// `WM_IME_COMPOSITION` + `ImmGetCompositionStringW` (gpui-pre-windows 的
-/// `handle_ime_composition`)，这里就用同一对接口自己问输入法一次：组合字符串非空
-/// 就是还在预编辑。
-///
-/// 调用方每帧问一次 ([`crate::app`] 的 `render`)，只用来决定录入区那截淡色「待打字」
-/// 画不画。查询很便宜，而且**必须与窗口在同一个线程上** —— 本项目里渲染就在主线程，
-/// 与窗口的消息循环同线程。
-pub fn ime_composing(window: &Window) -> bool {
-    let Some(hwnd) = hwnd_of(window) else {
-        return false;
-    };
-    unsafe {
-        let himc = ImmGetContext(hwnd);
-        if himc.is_null() {
-            return false;
-        }
-        let bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, ptr::null_mut(), 0);
-        ImmReleaseContext(hwnd, himc);
-        bytes > 0
-    }
 }
 
 // -------------------------------------------------------------- 真实按键
@@ -469,11 +425,6 @@ pub fn dict_file_filter() -> String {
     // 结尾的第二个 NUL：Windows 靠它认「类型列表到此为止」。
     out.push('\0');
     out
-}
-
-/// 主窗口的 HWND 数值：文件对话框在专用线程上弹，跨线程只传这个数。
-pub fn window_handle_id(window: &Window) -> Option<isize> {
-    hwnd_of(window).map(|hwnd| hwnd as isize)
 }
 
 /// 弹标准的 Windows「打开」对话框 (带文件类型下拉框)，返回选中的文件。

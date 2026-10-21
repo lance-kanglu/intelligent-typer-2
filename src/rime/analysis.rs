@@ -9,46 +9,6 @@
 
 use super::dict::RimeDict;
 
-/// 码长档位数：1 到 10 码各一档，最后一档是「11 码及以上」。
-pub const CODE_LEN_SLOTS: usize = 11;
-
-/// 码长分布：下标 `i` 是 `i + 1` 码的词条数，最后一档是 11 码及以上。
-pub type CodeLenCounts = [usize; CODE_LEN_SLOTS];
-
-/// 把实际码长归到**分布**的档位：1 到 10 码各自一档，11 码及以上都归最后一档。
-///
-/// 只服务于 [`code_len_counts`]；「定码分析」用的是一丝不差的码长 (见 [`analyse`])。
-fn slot_of(code_len: usize) -> usize {
-    code_len.clamp(1, CODE_LEN_SLOTS) - 1
-}
-
-/// 档位的名字：单码、双码、三码……十码、十一码及以上。
-pub fn slot_label(slot: usize) -> &'static str {
-    const LABELS: [&str; CODE_LEN_SLOTS] = [
-        "单码",
-        "双码",
-        "三码",
-        "四码",
-        "五码",
-        "六码",
-        "七码",
-        "八码",
-        "九码",
-        "十码",
-        "十一码及以上",
-    ];
-    LABELS[slot.min(CODE_LEN_SLOTS - 1)]
-}
-
-/// 当前码表的码长分布。
-pub fn code_len_counts(dict: &RimeDict) -> CodeLenCounts {
-    let mut counts = [0usize; CODE_LEN_SLOTS];
-    for code in dict.codes() {
-        counts[slot_of(code.chars().count())] += dict.lookup(code).len();
-    }
-    counts
-}
-
 /// 词条的字形分类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryShape {
@@ -70,19 +30,6 @@ impl EntryShape {
         EntryShape::Long,
         EntryShape::NonHan,
     ];
-
-    /// 分类个数，用来开定长数组。
-    pub const COUNT: usize = Self::ALL.len();
-
-    /// 在 [`EntryShape::ALL`] 里的下标，也是计数组的下标。
-    pub fn index(self) -> usize {
-        match self {
-            EntryShape::Single => 0,
-            EntryShape::Double => 1,
-            EntryShape::Long => 2,
-            EntryShape::NonHan => 3,
-        }
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -123,50 +70,6 @@ pub fn entry_shape(text: &str) -> EntryShape {
         2 => EntryShape::Double,
         _ => EntryShape::Long,
     }
-}
-
-/// 某一码长下的分析结果。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeLenReport {
-    /// 分析的码长：**正好**这么多码，不与更长的码合并。
-    pub code_len: usize,
-    /// 各类词条数，下标是 [`EntryShape::index`]。
-    pub counts: [usize; EntryShape::COUNT],
-}
-
-impl CodeLenReport {
-    /// 某一类的词条数。
-    pub fn count(&self, shape: EntryShape) -> usize {
-        self.counts[shape.index()]
-    }
-
-    /// 这个码长下的词条总数 (各类之和)。
-    pub fn total(&self) -> usize {
-        self.counts.iter().sum()
-    }
-}
-
-/// 报告里那个码长的名字：1 到 10 码沿用码长分布那一套 (单码、双码……十码)，
-/// 10 码以上写不出汉字数词，就直接写「12 码」—— 与用户填进输入框的数字一致。
-pub fn code_len_label(code_len: usize) -> String {
-    if (1..CODE_LEN_SLOTS).contains(&code_len) {
-        slot_label(code_len - 1).to_string()
-    } else {
-        format!("{code_len} 码")
-    }
-}
-
-/// 数一数正好是这个码长的词条里，各类各有多少条。
-///
-/// 「定码分析」不设上限：填几就数几码，12 码只数 12 码，不会把更长的并进来。
-pub fn analyse(dict: &RimeDict, code_len: usize) -> CodeLenReport {
-    let mut counts = [0usize; EntryShape::COUNT];
-    for code in codes_of_len(dict, code_len) {
-        for text in dict.lookup(code) {
-            counts[entry_shape(text).index()] += 1;
-        }
-    }
-    CodeLenReport { code_len, counts }
 }
 
 /// 正好是这个码长的词条里，属于某一类的全部词条。
@@ -242,30 +145,6 @@ pub fn pack_articles(entries: &[String], limit: usize, separator: &str) -> Vec<S
     articles
 }
 
-/// 解析「生成」输入框里的字数上限：留空与 0 都按完整生成一篇处理 (即 `0`)，
-/// 写了别的就按数字来；不是数字 (负数、小数、文字) 返回 `None`，由调用方提示。
-pub fn parse_limit(text: &str) -> Option<usize> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Some(0);
-    }
-    text.parse::<usize>().ok()
-}
-
-/// 一篇生成文章的篇名：只有一篇时就是基础名，拼成多篇时在末尾加 (第几篇/共几篇)。
-///
-/// 括号里的序号按**「共几篇」的位数补前导 0**，斜线前后两截一样宽：(01/27)、
-/// (001/200) —— 一列篇名排下来时数字对得齐。
-pub fn article_title(base: &str, index: usize, count: usize) -> String {
-    if count <= 1 {
-        base.to_string()
-    } else {
-        let width = count.ilog10() as usize + 1;
-        format!("{base} ({:0width$}/{count})", index + 1)
-    }
-}
-
-
 /// 码表情况：单码到九码各多少条，第十格是「其他」(十码及以上)。
 ///
 /// 「其他」单独一档是因为界面上只列单码到九码；词条仍按去重后的口径统计。
@@ -290,56 +169,8 @@ pub fn bucket_label(slot: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rime::dict::parse_rime_dict_yaml;
-    use std::path::PathBuf;
 
-    /// 用 `编码 -> 文字` 的一串记录造一张小码表。
-    fn dict_of(rows: &[(&str, &str)]) -> RimeDict {
-        let mut body = String::from("---\nname: t\ncolumns:\n  - code\n  - text\n...\n");
-        for (code, text) in rows {
-            body.push_str(&format!("{code}\t{text}\n"));
-        }
-        RimeDict::from_entries("t".into(), PathBuf::from("t"), parse_rime_dict_yaml(&body))
-            .expect("建表成功")
-    }
 
-    #[test]
-    fn slot_labels_cover_one_to_ten_and_the_open_top_slot() {
-        assert_eq!(slot_of(1), 0);
-        assert_eq!(slot_of(10), 9);
-        assert_eq!(slot_of(11), 10);
-        assert_eq!(slot_of(30), 10, "更高的码长也归最后一档");
-        assert_eq!(slot_label(slot_of(1)), "单码");
-        assert_eq!(slot_label(slot_of(2)), "双码");
-        assert_eq!(slot_label(slot_of(10)), "十码");
-        assert_eq!(slot_label(slot_of(11)), "十一码及以上");
-        assert_eq!(slot_label(99), "十一码及以上", "越界的档位收进最后一档");
-    }
-
-    /// 码长分布：1 到 10 码各一档，11 码及以上合成最后一档；同码同字只算一条。
-    #[test]
-    fn code_len_counts_fold_the_top_end_into_the_last_slot() {
-        let dict = dict_of(&[
-            ("a", "工"),
-            ("a", "工"), // 同码同字，去重后只算一条
-            ("a", "乙"),
-            ("ab", "工期"),
-            ("ab", "工"),  // 同码不同字，两条都算
-            ("abc", "共产党"),
-            ("abcdefghijk", "长"),
-            ("abcdefghijkl", "长"),
-        ]);
-        let counts = code_len_counts(&dict);
-        assert_eq!(counts[0], 2, "单码两条 (重复的那条去掉)");
-        assert_eq!(counts[1], 2, "双码两条");
-        assert_eq!(counts[2], 1, "三码一条");
-        assert_eq!(counts[9], 0, "十码没有");
-        assert_eq!(counts[10], 2, "11 码与 12 码合成「十一码及以上」一档");
-        let total: usize = counts.iter().sum();
-        assert_eq!(total, 7);
-    }
-
-    /// 字形分类：汉字、假名与谚文都算「纯汉字」这一边，混进别的字符算非汉字。
     #[test]
     fn entry_shape_tells_han_kana_hangul_from_the_rest() {
         assert_eq!(entry_shape("工"), EntryShape::Single);
@@ -358,73 +189,6 @@ mod tests {
     }
 
     /// 定码分析只看正好这么多码，四类各归各的；取词条与计数是同一套口径。
-    #[test]
-    fn analyse_counts_each_shape_of_one_code_length() {
-        let dict = dict_of(&[
-            ("ab", "工"),
-            ("ac", "工a"),
-            ("ad", "工期"),
-            ("ae", "工期长"),
-            ("af", "ABC"),
-            ("abc", "工"), // 三码的，不该进双码这一档
-        ]);
-        let report = analyse(&dict, 2);
-        assert_eq!(report.code_len, 2);
-        assert_eq!(report.count(EntryShape::Single), 1);
-        assert_eq!(report.count(EntryShape::Double), 1);
-        assert_eq!(report.count(EntryShape::Long), 1);
-        assert_eq!(report.count(EntryShape::NonHan), 2);
-        assert_eq!(report.total(), 5);
-        assert_eq!(
-            entries_of(&dict, 2, EntryShape::NonHan),
-            vec!["工a".to_string(), "ABC".to_string()],
-            "按编码字典序，计数与取词条对得上"
-        );
-        assert_eq!(entries_of(&dict, 2, EntryShape::Long), vec!["工期长"]);
-        assert_eq!(
-            entries_of(&dict, 3, EntryShape::Single),
-            vec!["工".to_string()],
-            "三码那一档里也有一个单字"
-        );
-    }
-
-    /// 「定码分析」不设上限也不合并档位：填 12 就数 12 码，不会把 11 码与 13 码并进来。
-    #[test]
-    fn analyse_counts_exactly_one_code_length() {
-        let dict = dict_of(&[
-            ("abcdefghijk", "工"),    // 11 码
-            ("abcdefghijkl", "工期"), // 12 码
-            ("abcdefghijklm", "abc"), // 13 码
-        ]);
-        let eleven = analyse(&dict, 11);
-        assert_eq!(eleven.code_len, 11);
-        assert_eq!(eleven.count(EntryShape::Single), 1);
-        assert_eq!(eleven.total(), 1, "12 码起的不算进 11 码");
-
-        let twelve = analyse(&dict, 12);
-        assert_eq!(twelve.count(EntryShape::Double), 1);
-        assert_eq!(twelve.total(), 1, "11 码与 13 码都不算进 12 码");
-        assert_eq!(entries_of(&dict, 12, EntryShape::Double), vec!["工期"]);
-
-        let thirteen = analyse(&dict, 13);
-        assert_eq!(thirteen.count(EntryShape::NonHan), 1);
-        // 码表里没有的码长就是 0 条，不是把更长的并进来。
-        assert_eq!(analyse(&dict, 14).total(), 0);
-    }
-
-    /// 报告里的码长名沿用分布那一套；10 码以上写数字，与输入框里填的一样。
-    #[test]
-    fn report_labels_reuse_the_distribution_names() {
-        assert_eq!(code_len_label(1), "单码");
-        assert_eq!(code_len_label(2), "双码");
-        assert_eq!(code_len_label(4), "四码");
-        assert_eq!(code_len_label(10), "十码");
-        assert_eq!(code_len_label(11), "11 码", "11 码是正好 11 码，不是「及以上」");
-        assert_eq!(code_len_label(12), "12 码");
-    }
-
-    /// 拼合：顺序原样；上限内尽量装满，装不下就起下一篇，全部词条都要覆盖到；
-    /// 单条超上限的独占一篇；分隔符只放同一篇内的两条之间。
     #[test]
     fn pack_articles_covers_every_entry_within_the_limit() {
         let entries: Vec<String> = ["工期", "工", "共产党", "工期长", "乙"]
@@ -513,50 +277,4 @@ mod tests {
         assert_eq!(article.char_count(), 3);
     }
 
-    /// 字数上限：留空与 0 都是完整生成一篇，别的按数字来，不是数字返回 `None`。
-    #[test]
-    fn limit_parsing_treats_blank_as_complete_generation() {
-        assert_eq!(parse_limit(""), Some(0));
-        assert_eq!(parse_limit("   "), Some(0));
-        assert_eq!(parse_limit(" 300 "), Some(300));
-        assert_eq!(parse_limit("0"), Some(0));
-        assert_eq!(parse_limit("abc"), None);
-        assert_eq!(parse_limit("-1"), None);
-        assert_eq!(parse_limit("1.5"), None);
-    }
-
-    /// 篇名：一篇就是基础名；多篇才带 (第几篇/共几篇)，序号按总数位数补前导 0。
-    #[test]
-    fn article_titles_only_number_the_multiple_pieces() {
-        assert_eq!(article_title("四码单字词条", 0, 1), "四码单字词条");
-        assert_eq!(article_title("四码单字词条", 0, 3), "四码单字词条 (1/3)");
-        assert_eq!(article_title("四码单字词条", 2, 3), "四码单字词条 (3/3)");
-        // 总数是两位数，序号也补成两位；斜线前后一样宽。
-        assert_eq!(
-            article_title("四码单字词条", 0, 27),
-            "四码单字词条 (01/27)"
-        );
-        assert_eq!(
-            article_title("四码单字词条", 8, 27),
-            "四码单字词条 (09/27)"
-        );
-        assert_eq!(
-            article_title("四码单字词条", 26, 27),
-            "四码单字词条 (27/27)"
-        );
-        // 三位数、以及恰好落在进位边界上的总数 (10、100)。
-        assert_eq!(
-            article_title("四码单字词条", 0, 200),
-            "四码单字词条 (001/200)"
-        );
-        assert_eq!(
-            article_title("四码单字词条", 199, 200),
-            "四码单字词条 (200/200)"
-        );
-        assert_eq!(article_title("四码单字词条", 0, 10), "四码单字词条 (01/10)");
-        assert_eq!(
-            article_title("四码单字词条", 0, 100),
-            "四码单字词条 (001/100)"
-        );
-    }
 }

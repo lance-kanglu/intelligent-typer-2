@@ -31,19 +31,6 @@ pub enum HintMode {
     Longest,
 }
 
-impl HintMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            HintMode::Shortest => "最短",
-            HintMode::Longest => "最长",
-        }
-    }
-
-    pub fn all() -> [HintMode; 2] {
-        [HintMode::Shortest, HintMode::Longest]
-    }
-}
-
 /// 当前位置的练习单元与它的编码提示。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hint {
@@ -438,13 +425,6 @@ impl Session {
         self.maybe_finish(now);
     }
 
-    /// 取走「该补进录入框的空白」(没有就是空串)。
-    ///
-    /// 由界面插到录入框的光标处 (`TextareaState::insert`)，**取一次就清空** ——
-    /// 不然同一段空白会被反复插进去。下一次 [`Self::sync_from_text`] 会重新算。
-    pub fn take_pending_auto_space(&mut self) -> String {
-        std::mem::take(&mut self.auto_fill)
-    }
 
     /// 界面旁听到一下真实按键，记进账里 (只监听、不拦截，见 [`crate::typing::keys`])。
     ///
@@ -476,10 +456,19 @@ impl Session {
 
     /// 打开 / 关闭「自动空格」。
     ///
-    /// 只改规则本身，不重算状态 —— 调用方 (工具条上的开关) 紧接着再
-    /// [`Self::sync_from_text`] 一次，界面立刻按新规则刷新。
+    /// 只改规则本身，不重算状态 —— 调用方紧接着再 [`Self::sync_from_text`] 一次。
+    /// v2 的界面没有这个开关，保留它只为让引擎自身的规则测试能覆盖两条路径。
+    #[cfg(test)]
     pub fn set_auto_space(&mut self, on: bool) {
         self.auto_space = on;
+    }
+
+    /// 取走「该补进录入框的空白」(没有就是空串)。
+    ///
+    /// v2 的界面没有「自动空格」开关，这个方法只给引擎自身的规则测试用。
+    #[cfg(test)]
+    pub fn take_pending_auto_space(&mut self) -> String {
+        std::mem::take(&mut self.auto_fill)
     }
 
     /// 暂停或恢复计时。

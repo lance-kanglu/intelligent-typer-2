@@ -1,10 +1,6 @@
 //! 「文章」页：文章列表、文章编辑、AI 生成与码表生成。
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,6 +8,7 @@ use gpui_kit::*;
 use crate::app::{AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleSource, UNFAMILIAR_TITLE};
 use crate::pages::{Nav, field_column, page_body, page_nav, section};
+use crate::ui::widgets::TextField;
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
 
@@ -37,8 +34,8 @@ pub fn articles_page(app: &mut AppView, _window: &mut Window, cx: &mut Context<A
         [
             article_list_section(app, cx),
             article_editor_section(app, palette, cx),
-            ai_section(app, palette, cx),
-            dict_section(app, palette, cx),
+            ai_section(app, palette),
+            dict_section(app, palette),
         ],
     ))
     .into_any_element()
@@ -226,14 +223,14 @@ fn article_editor_section(
             .mt(px(8.))
             .gap(px(4.))
             .child(label("文章标题", palette))
-            .child(Input::new(&app.editor.title)),
+            .child(app.editor.title.field.clone()),
     )
     .child(
         v_flex()
             .w_full()
             .gap(px(4.))
             .child(label("文章内容", palette))
-            .child(Textarea::new(&app.editor.content).h(px(220.))),
+            .child(app.editor.content.field.clone()),
     )
     .child(
         v_flex()
@@ -304,7 +301,7 @@ fn label(text: &'static str, palette: Palette) -> AnyElement {
 
 // ---------------------------------------------------------------- AI 生成
 
-fn ai_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+fn ai_section(app: &AppView, palette: Palette) -> AnyElement {
     let no_provider = app.ai.provider_names.is_empty();
     section(
         "AI 生成",
@@ -339,31 +336,11 @@ fn ai_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> Any
                     .child(
                         div()
                             .when(!app.ai.manual_model, |this| this.child(app.ai.model.clone()))
-                            .when(app.ai.manual_model, |this| this.child(Input::new(&app.ai.model_input))),
+                            .when(app.ai.manual_model, |this| {
+                                this.child(app.ai.model_input.field.clone())
+                            }),
                     )
-                    .child(
-                        Checkbox::new("ai-manual-model")
-                            .checked(app.ai.manual_model)
-                            .label("手动输入模型名称")
-                            .on_click(cx.listener(|this, checked, window, cx| {
-                        this.ai.manual_model = *checked;
-                        this.config.ui.ai_manual_model = *checked;
-                        if *checked {
-                            let value = this
-                                .ai
-                                .model
-                                .read(cx)
-                                .selected_label()
-                                .map(|label| label.to_string())
-                                .unwrap_or_default();
-                            this.ai
-                                .model_input
-                                .update(cx, |state, cx| state.set_value(value, window, cx));
-                        }
-                        this.save_config(cx);
-                        cx.notify();
-                    })),
-                    ),
+                    .child(app.ai.manual_check.clone()),
             ),
     ))
     .child(
@@ -371,30 +348,15 @@ fn ai_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> Any
             .w_full()
             .gap(px(4.))
             .child(label("目标字词", palette))
-            .child(Textarea::new(&app.ai.units).h(px(80.))),
+            .child(app.ai.units.field.clone()),
     )
     .child(
         h_flex()
             .w_full()
             .items_center()
             .gap(px(12.))
-            .child(
-                Button::new("ai-tokenize")
-                    .small()
-                    .label("分词")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.tokenize_units(window, cx)
-                    })),
-            )
-            .child(
-                Checkbox::new("ai-keep-phrases")
-                    .checked(app.ai.keep_phrases)
-                    .label("保持整词")
-                    .on_click(cx.listener(|this, checked, _, cx| {
-                        this.ai.keep_phrases = *checked;
-                        cx.notify();
-                    })),
-            ),
+            .child(app.ai.tokenize_button.clone())
+            .child(app.ai.keep_check.clone()),
     )
     .child(
         h_flex()
@@ -408,14 +370,14 @@ fn ai_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> Any
             .w_full()
             .gap(px(4.))
             .child(label("主题", palette))
-            .child(Input::new(&app.ai.topic)),
+            .child(app.ai.topic.field.clone()),
     )
     .child(
         v_flex()
             .w_full()
             .gap(px(4.))
             .child(label("提示词", palette))
-            .child(Textarea::new(&app.ai.prompt).h(px(120.))),
+            .child(app.ai.prompt.field.clone()),
     )
     .child(
         h_flex()
@@ -432,7 +394,7 @@ fn ai_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> Any
 
 // ---------------------------------------------------------------- 码表生成
 
-fn dict_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
     let buckets = app
         .dict
         .as_ref()
@@ -466,7 +428,7 @@ fn dict_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
                     rows.push(
                         h_flex()
                             .w_full()
-                            .gap(px(24.))
+                            .gap(px(64.))
                             .child(bucket_row(
                                 analysis::bucket_label(chunk),
                                 *left,
@@ -492,7 +454,7 @@ fn dict_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
                 h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(Input::new(&app.dict_panel.code_len).w(px(140.)))
+                    .child(div().w(px(160.)).child(app.dict_panel.code_len.field.clone()))
                     .child(app.analyze_button.clone()),
             )
             .when_some(app.dict_panel.error.clone(), |this, error| {
@@ -509,7 +471,7 @@ fn dict_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
                     .text_color(palette.text)
                     .child(format!("分析结果 ({} 码)", code_len)),
             )
-            .child(analysis_table(app, palette, cx));
+            .child(analysis_table(app, palette));
     }
     blocks.into_any_element()
 }
@@ -518,7 +480,7 @@ fn bucket_row(label_text: &'static str, value: usize, palette: Palette) -> AnyEl
     h_flex()
         .flex_1()
         .min_w(px(0.))
-        .justify_between()
+        .gap(px(10.))
         .text_xs()
         .child(div().text_color(palette.muted).child(label_text))
         .child(
@@ -530,7 +492,7 @@ fn bucket_row(label_text: &'static str, value: usize, palette: Palette) -> AnyEl
         .into_any_element()
 }
 
-fn analysis_table(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+fn analysis_table(app: &AppView, palette: Palette) -> AnyElement {
     let mut table = v_flex()
         .w_full()
         .rounded(px(8.))
@@ -555,8 +517,7 @@ fn analysis_table(app: &AppView, palette: Palette, cx: &mut Context<AppView>) ->
                 .child(div().w(px(100.)).flex_shrink_0().child("拟定篇数"))
                 .child(div().w(px(64.)).flex_shrink_0().text_center().child("操作")),
         );
-    for (index, row) in app.dict_panel.rows.iter().enumerate() {
-        let row_index = index;
+    for row in app.dict_panel.rows.iter() {
         table = table.child(
             h_flex()
                 .w_full()
@@ -587,23 +548,21 @@ fn analysis_table(app: &AppView, palette: Palette, cx: &mut Context<AppView>) ->
                     div()
                         .w(px(120.))
                         .flex_shrink_0()
-                        .child(Input::new(&row.per_article).small()),
+                        .child(row.per_article.field.clone()),
                 )
                 .child(
                     div()
                         .w(px(100.))
                         .flex_shrink_0()
-                        .child(Input::new(&row.articles).small()),
+                        .child(row.articles.field.clone()),
                 )
                 .child(
-                    div().w(px(64.)).flex_shrink_0().flex().justify_center().child(
-                        Button::new(("dict-generate", row_index))
-                            .small()
-                            .label("生成")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.generate_dict_articles(row_index, cx);
-                            })),
-                    ),
+                    div()
+                        .w(px(64.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(row.generate.clone()),
                 ),
         );
     }
@@ -617,13 +576,14 @@ pub struct AnalysisRow {
     pub shape: EntryShape,
     pub entries: Vec<String>,
     pub chars: usize,
-    pub per_article: Entity<InputState>,
-    pub articles: Entity<InputState>,
+    pub per_article: TextField,
+    pub articles: TextField,
+    pub generate: Entity<gpui_kit_skeuomorph::GradientButton>,
 }
 
 impl AppView {
     pub fn tokenize_units(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.ai.units.read(cx).value().to_string();
+        let text = self.ai.units.text(cx);
         let trimmed = text.trim();
         if trimmed.is_empty() {
             self.set_status("目标字词为空，没有可分词的文字", cx);
@@ -644,14 +604,12 @@ impl AppView {
             return;
         }
         let units = units.trim().to_string();
-        self.ai
-            .units
-            .update(cx, |state, cx| state.set_value(units.clone(), window, cx));
+        self.ai.units.set(units.clone(), window, cx);
         self.set_status("已按词典分词并替换目标字词", cx);
     }
 
     pub fn analyze_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.dict_panel.code_len.read(cx).value().to_string();
+        let text = self.dict_panel.code_len.text(cx);
         let Ok(code_len) = text.trim().parse::<usize>() else {
             self.dict_panel.error = Some("请填写一个正整数码长，例如 4".into());
             self.dict_panel.rows.clear();
@@ -684,16 +642,24 @@ impl AppView {
                 .map(|article| article.chars().count())
                 .sum();
             let default_per = 500usize;
-            let default_count = chars.div_ceil(default_per).max(1).min(200);
-            let per_article = cx.new(|cx| {
-                let mut state = InputState::new(window, cx);
-                state.set_value(format!("{default_per}"), window, cx);
-                state
-            });
-            let articles = cx.new(|cx| {
-                let mut state = InputState::new(window, cx);
-                state.set_value(format!("{default_count}"), window, cx);
-                state
+            let default_count = chars.div_ceil(default_per).clamp(1, 200);
+            let per_article =
+                TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
+            let articles =
+                TextField::small(window, cx, format!("{default_count}"), "篇数");
+            let row_index = rows.len();
+            let weak = cx.entity().downgrade();
+            let generate = cx.new(|_| {
+                use gpui_kit::component::Size;
+                gpui_kit_skeuomorph::GradientButton::new()
+                    .with_size(Size::Small)
+                    .label("生成")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| {
+                            this.generate_dict_articles(row_index, cx)
+                        })
+                        .ok();
+                    })
             });
             rows.push(AnalysisRow {
                 shape,
@@ -701,6 +667,7 @@ impl AppView {
                 chars,
                 per_article,
                 articles,
+                generate,
             });
         }
         if rows.is_empty() {
@@ -720,8 +687,8 @@ impl AppView {
         let Some(row) = self.dict_panel.rows.get(row_index) else {
             return;
         };
-        let per_text = row.per_article.read(cx).value().to_string();
-        let count_text = row.articles.read(cx).value().to_string();
+        let per_text = row.per_article.text(cx);
+        let count_text = row.articles.text(cx);
         let per = per_text.trim().parse::<usize>().unwrap_or(0);
         let wanted = count_text.trim().parse::<usize>().unwrap_or(0);
         if per == 0 && wanted == 0 {
@@ -788,7 +755,7 @@ impl AppView {
             return;
         };
         let model = if self.ai.manual_model {
-            self.ai.model_input.read(cx).value().to_string()
+            self.ai.model_input.text(cx)
         } else {
             self.ai
                 .model
@@ -797,7 +764,7 @@ impl AppView {
                 .map(|s| s.to_string())
                 .unwrap_or_default()
         };
-        let units_text = self.ai.units.read(cx).value().to_string();
+        let units_text = self.ai.units.text(cx);
         let units = crate::ai::parse_units(&units_text, self.ai.keep_phrases);
         if units.is_empty() {
             self.set_error("目标字词不能为空", cx);
@@ -808,17 +775,17 @@ impl AppView {
             .coverage
             .read(cx)
             .selected_label()
-            .and_then(|label| crate::config::CoverageMode::from_label(&label))
+            .and_then(|label| crate::config::CoverageMode::from_label(label))
             .unwrap_or_default();
         let effort = self
             .ai
             .effort
             .read(cx)
             .selected_label()
-            .and_then(|label| crate::config::ReasoningEffort::from_label(&label))
+            .and_then(|label| crate::config::ReasoningEffort::from_label(label))
             .unwrap_or_default();
-        let topic = self.ai.topic.read(cx).value().to_string();
-        let prompt = self.ai.prompt.read(cx).value().to_string();
+        let topic = self.ai.topic.text(cx);
+        let prompt = self.ai.prompt.text(cx);
         let prompt = if prompt.trim().is_empty() {
             DEFAULT_PROMPT.to_string()
         } else {
@@ -840,16 +807,8 @@ impl AppView {
                 this.ai.generating = false;
                 match result {
                     Ok(generated) => {
-                        this.editor
-                            .title
-                            .update(cx, |state, cx| {
-                                state.set_value(generated.title.clone(), window, cx)
-                            });
-                        this.editor
-                            .content
-                            .update(cx, |state, cx| {
-                                state.set_value(generated.content.clone(), window, cx)
-                            });
+                        this.editor.title.set(generated.title.clone(), window, cx);
+                        this.editor.content.set(generated.content.clone(), window, cx);
                         this.editor.loaded_id = None;
                         this.article_sections.select(1, cx);
                         this.set_status("AI 已生成文章，正文已填入「文章编辑」", cx);

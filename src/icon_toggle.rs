@@ -65,10 +65,6 @@ impl IconToggle {
         }
     }
 
-    /// 此刻是否处于「开」态。
-    pub fn is_on(&self) -> bool {
-        self.on
-    }
 
     /// 由宿主同步禁用态 (例如右栏开关在非打字页不可用)；禁用时不接鼠标事件。
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {

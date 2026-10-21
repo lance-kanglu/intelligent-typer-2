@@ -2,15 +2,12 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::config::{FontTier, native_path};
+use crate::config::native_path;
 use crate::pages::{Nav, field_column, page_body, page_nav, section};
 use crate::theme::Palette;
 
@@ -18,9 +15,11 @@ const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", 
 
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
-    pub name: Entity<InputState>,
-    pub base_url: Entity<InputState>,
-    pub api_key: Entity<InputState>,
+    pub name: crate::ui::widgets::TextField,
+    pub base_url: crate::ui::widgets::TextField,
+    pub api_key: crate::ui::widgets::TextField,
+    pub test_button: Entity<gpui_kit_skeuomorph::GradientButton>,
+    pub cancel_button: Entity<gpui_kit_skeuomorph::GradientButton>,
 }
 
 pub fn settings_page(app: &mut AppView, _window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
@@ -45,7 +44,7 @@ pub fn settings_page(app: &mut AppView, _window: &mut Window, cx: &mut Context<A
     .into_any_element()
 }
 
-fn path_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "路径",
         "配置文件与文章目录由程序维护；码表可以是 .dict.yaml、.schema.yaml、方案 .zip 或 .txt 散表",
@@ -56,14 +55,8 @@ fn path_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
         &app.settings.config_field,
         palette,
         vec![
-            path_button("cfg-open", "打开", palette, cx, {
-                let path = app.paths.config.clone();
-                move |this, _window, cx| this.open_path(path.clone(), cx)
-            }),
-            path_button("cfg-copy", "复制", palette, cx, {
-                let path = native_path(&app.paths.config);
-                move |this, _window, cx| this.copy_text(path.clone(), "配置文件路径", cx)
-            }),
+            app.settings.open_config.clone().into_any_element(),
+            app.settings.copy_config.clone().into_any_element(),
         ],
     ))
     .child(path_row(
@@ -71,14 +64,8 @@ fn path_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
         &app.settings.articles_field,
         palette,
         vec![
-            path_button("articles-open", "打开", palette, cx, {
-                let path = app.paths.articles.clone();
-                move |this, _window, cx| this.open_path(path.clone(), cx)
-            }),
-            path_button("articles-copy", "复制", palette, cx, {
-                let path = native_path(&app.paths.articles);
-                move |this, _window, cx| this.copy_text(path.clone(), "文章目录", cx)
-            }),
+            app.settings.open_articles.clone().into_any_element(),
+            app.settings.copy_articles.clone().into_any_element(),
         ],
     ))
     .child(path_row(
@@ -86,12 +73,8 @@ fn path_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
         &app.settings.dict_field,
         palette,
         vec![
-            path_button("dict-browse", "浏览", palette, cx, |this, _window, cx| {
-                this.browse_dict(cx)
-            }),
-            path_button("dict-reload", "刷新", palette, cx, |this, window, cx| {
-                this.load_dict(window, cx)
-            }),
+            app.settings.browse_dict.clone().into_any_element(),
+            app.settings.reload_dict.clone().into_any_element(),
         ],
     ))
     .into_any_element()
@@ -99,7 +82,7 @@ fn path_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> A
 
 fn path_row(
     label: &'static str,
-    state: &Entity<InputState>,
+    field: &crate::ui::widgets::TextField,
     palette: Palette,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
@@ -116,22 +99,8 @@ fn path_row(
                 .text_color(palette.text)
                 .child(label),
         )
-        .child(div().flex_1().min_w(px(0.)).child(Input::new(state).readonly(true)))
+        .child(div().flex_1().min_w(px(0.)).child(field.field.clone()))
         .child(h_flex().flex_shrink_0().items_center().gap(px(8.)).children(buttons))
-        .into_any_element()
-}
-
-fn path_button(
-    id: &'static str,
-    label: &'static str,
-    _palette: Palette,
-    cx: &mut Context<AppView>,
-    action: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
-) -> AnyElement {
-    Button::new(id)
-        .small()
-        .label(label)
-        .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
         .into_any_element()
 }
 
@@ -297,33 +266,32 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
             .items_center()
             .border_b_1()
             .border_color(palette.border)
-            .child(div().w(px(160.)).flex_shrink_0().child(Input::new(&pending.name).small()))
-            .child(div().flex_1().min_w(px(0.)).child(Input::new(&pending.base_url).small()))
-            .child(div().flex_1().min_w(px(0.)).child(Input::new(&pending.api_key).small()))
+            .child(
+                div()
+                    .w(px(160.))
+                    .flex_shrink_0()
+                    .child(pending.name.field.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(pending.base_url.field.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(pending.api_key.field.clone()),
+            )
             .child(
                 h_flex()
-                    .w(px(180.))
+                    .w(px(190.))
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(6.))
-                    .child(
-                        Button::new("ai-test-add")
-                            .small()
-                            .label(if app.settings.testing_ai {
-                                "测试中…"
-                            } else {
-                                "测试并添加"
-                            })
-                            .disabled(app.settings.testing_ai)
-                            .on_click(cx.listener(|this, _, _, cx| this.test_and_add_ai(cx))),
-                    )
-                    .child(
-                        Button::new("ai-cancel-add")
-                            .small()
-                            .label("取消")
-                            .disabled(app.settings.testing_ai)
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_add_ai(cx))),
-                    ),
+                    .child(pending.test_button.clone())
+                    .child(pending.cancel_button.clone()),
             )
             .into_any_element(),
         None => h_flex()

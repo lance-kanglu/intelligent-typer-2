@@ -9,15 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{
-    AnyInputState, EditorState, InputEvent, InputState, TextareaState,
+    AnyInputState, EditorState, InputEvent, TextareaState,
 };
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_kit_skeuomorph::{
-    GradientButton, GradientSegmented, GradientSelect, brightness,
-};
+use gpui_kit_skeuomorph::{ChoiceCheckbox, GradientButton, GradientSegmented, GradientSelect};
 
 use crate::article::{Article, ArticleRepo, UNFAMILIAR_TITLE};
 use crate::config::{AiProvider, Config, FontTier, Paths};
@@ -28,10 +26,16 @@ use crate::rime::{DictStatus, RimeDict};
 use crate::theme::{self, Palette};
 use crate::typing::{HintMode, Session, classify};
 use crate::ui::layout;
+use crate::ui::widgets::{AreaField, TextField};
 
 use crate::pages::articles::{AnalysisRow, articles_page};
 use crate::pages::settings::{PendingAi, settings_page};
 use crate::pages::typing::typing_page;
+
+/// 截图核对用的环境变量：启动时覆盖主题与字号档位、把页面滚到某一节。
+pub const THEME_ENV: &str = "ITYPER2_THEME";
+pub const FONT_ENV: &str = "ITYPER2_FONT";
+pub const SECTION_ENV: &str = "ITYPER2_SECTION";
 
 /// 一次保存文章时，标题已经存在时的确认动作。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,11 +48,11 @@ pub enum ConfirmAction {
 pub enum DialogState {
     RenameArticle {
         id: String,
-        input: Entity<InputState>,
+        input: TextField,
     },
     RenameProvider {
         old_name: String,
-        input: Entity<InputState>,
+        input: TextField,
     },
     Confirm {
         title: SharedString,
@@ -126,18 +130,16 @@ impl TypingView {
 
 /// 文章页的编辑器状态。
 pub struct ArticleEditor {
-    pub title: Entity<InputState>,
-    pub content: Entity<TextareaState>,
+    pub title: TextField,
+    pub content: AreaField,
     /// 当前编辑的是哪一篇 (只用于保存时决定是否提示覆盖)。
     pub loaded_id: Option<String>,
 }
 
 impl ArticleEditor {
     fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("文章标题"));
-        let content = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("在这里输入或粘贴文章内容")
-        });
+        let title = TextField::new(window, cx, "", "文章标题", false);
+        let content = AreaField::new(window, cx, "", "在这里输入或粘贴文章内容", 8);
         Self {
             title,
             content,
@@ -146,25 +148,23 @@ impl ArticleEditor {
     }
 
     pub fn load(&mut self, article: &Article, window: &mut Window, cx: &mut App) {
-        self.title
-            .update(cx, |state, cx| state.set_value(article.title.clone(), window, cx));
-        self.content
-            .update(cx, |state, cx| state.set_value(article.content.clone(), window, cx));
+        self.title.set(article.title.clone(), window, cx);
+        self.content.set(article.content.clone(), window, cx);
         self.loaded_id = Some(article.id.clone());
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        self.title.update(cx, |state, cx| state.set_value("", window, cx));
-        self.content.update(cx, |state, cx| state.set_value("", window, cx));
+        self.title.set("", window, cx);
+        self.content.set("", window, cx);
         self.loaded_id = None;
     }
 
     pub fn title_text(&self, cx: &App) -> String {
-        self.title.read(cx).value().to_string().trim().to_string()
+        self.title.text(cx).trim().to_string()
     }
 
     pub fn content_text(&self, cx: &App) -> String {
-        self.content.read(cx).value().to_string()
+        self.content.text(cx)
     }
 
     pub fn is_empty(&self, cx: &App) -> bool {
@@ -177,14 +177,17 @@ pub struct AiPanel {
     pub provider: Entity<GradientSelect>,
     pub provider_names: Vec<String>,
     pub model: Entity<GradientSelect>,
-    pub model_input: Entity<InputState>,
+    pub model_input: TextField,
     pub manual_model: bool,
+    pub manual_check: Entity<ChoiceCheckbox>,
     pub keep_phrases: bool,
-    pub units: Entity<TextareaState>,
+    pub keep_check: Entity<ChoiceCheckbox>,
+    pub units: AreaField,
     pub coverage: Entity<GradientSelect>,
     pub effort: Entity<GradientSelect>,
-    pub topic: Entity<InputState>,
-    pub prompt: Entity<TextareaState>,
+    pub topic: TextField,
+    pub prompt: AreaField,
+    pub tokenize_button: Entity<GradientButton>,
     pub generating: bool,
 }
 
@@ -207,13 +210,12 @@ impl AiPanel {
             let weak = weak.clone();
             cx.new(move |_| {
                 GradientSelect::new(px(220.), names_for_select.iter().map(|s| s.as_str()))
+                    .placeholder("还没有 AI 配置")
                     .selected(selected)
-                    .on_select(move |_, _, cx| {
+                    .on_select(move |index, _, cx| {
                         weak.update(cx, |this, cx| {
-                            if let Some(label) =
-                                this.ai.provider.read(cx).selected_label().cloned()
-                            {
-                                this.config.ui.ai_provider = label.to_string();
+                            if let Some(provider) = this.config.ai.get(index) {
+                                this.config.ui.ai_provider = provider.name.clone();
                                 this.save_config(cx);
                             }
                         })
@@ -227,16 +229,59 @@ impl AiPanel {
             .position(|m| *m == config.ui.ai_model)
             .unwrap_or(0);
         let model = cx.new(|_| GradientSelect::new(px(220.), models).selected(model_index));
-        let model_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("模型名称，例如 deepseek-chat")
-                .clean_on_escape()
-        });
-        if config.ui.ai_manual_model {
-            let value = config.ui.ai_model.clone();
-            model_input.update(cx, |state, cx| state.set_value(value, window, cx));
-        }
-        let units = cx.new(|cx| TextareaState::new(window, cx).placeholder("要练习的字词，空格或逗号分隔"));
+        let model_input = TextField::new(
+            window,
+            cx,
+            if config.ui.ai_manual_model {
+                config.ui.ai_model.clone()
+            } else {
+                String::new()
+            },
+            "模型名称，例如 deepseek-chat",
+            false,
+        );
+        let manual_check = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceCheckbox::new(cx)
+                    .label("手动输入模型名称")
+                    .checked(config.ui.ai_manual_model)
+                    .on_change(move |checked, cx| {
+                        weak.update(cx, |this, cx| {
+                            this.ai.manual_model = checked;
+                            this.config.ui.ai_manual_model = checked;
+                            this.save_config(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+            })
+        };
+        let keep_check = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceCheckbox::new(cx)
+                    .label("保持整词")
+                    .checked(true)
+                    .on_change(move |checked, cx| {
+                        weak.update(cx, |this, cx| {
+                            this.ai.keep_phrases = checked;
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+            })
+        };
+        let tokenize_button = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientButton::new().label("分词").on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| this.tokenize_units(window, cx))
+                        .ok();
+                })
+            })
+        };
+        let units = AreaField::new(window, cx, "", "要练习的字词，空格或逗号分隔", 4);
         let coverage = cx.new(|_| {
             GradientSelect::new(px(160.), crate::config::CoverageMode::all().map(|m| m.label()))
                 .selected(1)
@@ -245,44 +290,49 @@ impl AiPanel {
             GradientSelect::new(px(160.), crate::config::ReasoningEffort::all().map(|e| e.label()))
                 .selected(1)
         });
-        let topic = cx.new(|cx| InputState::new(window, cx).placeholder("文章主题，可留空"));
-        let prompt = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("提示词，可用 {{主题}} 这样的占位符")
-                .default_value(DEFAULT_PROMPT)
-        });
+        let topic = TextField::new(window, cx, "", "文章主题，可留空", false);
+        let prompt = AreaField::new(
+            window,
+            cx,
+            DEFAULT_PROMPT,
+            "提示词，可用 {{主题}} 这样的占位符",
+            6,
+        );
         Self {
             provider,
             provider_names,
             model,
             model_input,
             manual_model: config.ui.ai_manual_model,
+            manual_check,
             keep_phrases: true,
+            keep_check,
             units,
             coverage,
             effort,
             topic,
             prompt,
+            tokenize_button,
             generating: false,
         }
     }
 
-    pub fn sync_providers(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
-        self.provider_names = names.clone();
-        self.provider.update(cx, |select, cx| {
-            select.set_options(names.iter().map(|s| s.as_str()), cx)
-        });
-    }
 }
 
 /// 设置页的表单与挂起状态。
 pub struct SettingsPanel {
-    pub config_field: Entity<InputState>,
-    pub articles_field: Entity<InputState>,
-    pub dict_field: Entity<InputState>,
+    pub config_field: TextField,
+    pub articles_field: TextField,
+    pub dict_field: TextField,
     pub font_select: Entity<GradientSelect>,
     pub pending_ai: Option<PendingAi>,
     pub testing_ai: bool,
+    pub open_config: Entity<GradientButton>,
+    pub copy_config: Entity<GradientButton>,
+    pub open_articles: Entity<GradientButton>,
+    pub copy_articles: Entity<GradientButton>,
+    pub browse_dict: Entity<GradientButton>,
+    pub reload_dict: Entity<GradientButton>,
 }
 
 impl SettingsPanel {
@@ -293,24 +343,54 @@ impl SettingsPanel {
         config: &Config,
         weak: WeakEntity<AppView>,
     ) -> Self {
-        let config_field = readonly_field(
+        let config_field = TextField::readonly(
             window,
             cx,
             crate::config::native_path(&paths.config),
             "配置文件路径",
         );
-        let articles_field = readonly_field(
+        let articles_field = TextField::readonly(
             window,
             cx,
             crate::config::native_path(&paths.articles),
             "文章目录",
         );
-        let dict_field = readonly_field(
+        let dict_field = TextField::readonly(
             window,
             cx,
             config.dict_path.clone(),
             "Rime 码表 (*.dict.yaml / *.schema.yaml / *.zip / *.txt)",
         );
+        let open_config = {
+            let path = paths.config.clone();
+            sk_button(cx, weak.clone(), "打开", move |this, _window, cx| {
+                this.open_path(path.clone(), cx)
+            })
+        };
+        let copy_config = {
+            let path = crate::config::native_path(&paths.config);
+            sk_button(cx, weak.clone(), "复制", move |this, _window, cx| {
+                this.copy_text(path.clone(), "配置文件路径", cx)
+            })
+        };
+        let open_articles = {
+            let path = paths.articles.clone();
+            sk_button(cx, weak.clone(), "打开", move |this, _window, cx| {
+                this.open_path(path.clone(), cx)
+            })
+        };
+        let copy_articles = {
+            let path = crate::config::native_path(&paths.articles);
+            sk_button(cx, weak.clone(), "复制", move |this, _window, cx| {
+                this.copy_text(path.clone(), "文章目录", cx)
+            })
+        };
+        let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, _window, cx| {
+            this.browse_dict(cx)
+        });
+        let reload_dict = sk_button(cx, weak.clone(), "刷新", |this, window, cx| {
+            this.load_dict(window, cx)
+        });
         let initial_tier = config.ui.font_tier;
         let font_select = cx.new(move |_| {
             GradientSelect::new(px(200.), FontTier::all().map(|tier| tier.label()))
@@ -320,12 +400,9 @@ impl SettingsPanel {
                         .position(|tier| *tier == initial_tier)
                         .unwrap_or(1),
                 )
-                .on_select(move |_, _, cx| {
+                .on_select(move |index, _, cx| {
                     weak.update(cx, |this, cx| {
-                        if let Some(label) =
-                            this.settings.font_select.read(cx).selected_label().cloned()
-                            && let Some(tier) = FontTier::from_label(&label)
-                        {
+                        if let Some(tier) = FontTier::all().get(index).copied() {
                             this.config.ui.font_tier = tier;
                             this.save_config(cx);
                             cx.notify();
@@ -341,32 +418,32 @@ impl SettingsPanel {
             font_select,
             pending_ai: None,
             testing_ai: false,
+            open_config,
+            copy_config,
+            open_articles,
+            copy_articles,
+            browse_dict,
+            reload_dict,
         }
     }
 }
 
 /// 码表生成面板。
 pub struct DictPanel {
-    pub code_len: Entity<InputState>,
+    pub code_len: TextField,
     pub rows: Vec<AnalysisRow>,
     pub analyser_len: Option<usize>,
     pub error: Option<String>,
-    pub busy: bool,
 }
 
 impl DictPanel {
     fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let code_len = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("码长，例如 4")
-                .clean_on_escape()
-        });
+        let code_len = TextField::new(window, cx, "", "码长，例如 4", false);
         Self {
             code_len,
             rows: Vec::new(),
             analyser_len: None,
             error: None,
-            busy: false,
         }
     }
 }
@@ -410,6 +487,8 @@ pub struct AppView {
     pub generate_button: Entity<GradientButton>,
     pub analyze_button: Entity<GradientButton>,
     pub add_ai_button: Entity<GradientButton>,
+    pub dialog_confirm: Entity<GradientButton>,
+    pub dialog_cancel: Entity<GradientButton>,
     _tasks: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -427,9 +506,26 @@ impl AppView {
             }
         });
         let (mut config, config_warning) = Config::load(&paths);
+        // 截图核对用：只覆盖内存里的配置，不落盘。
+        if let Ok(theme) = std::env::var(THEME_ENV) {
+            config.ui.theme = if theme.trim().eq_ignore_ascii_case("light") {
+                crate::config::AppTheme::Light
+            } else {
+                crate::config::AppTheme::Dark
+            };
+        }
+        if let Ok(tier) = std::env::var(FONT_ENV)
+            && let Some(tier) = crate::config::FontTier::from_label(tier.trim())
+        {
+            config.ui.font_tier = tier;
+        }
         if let Some(path) = config.resolve_dict_path() {
             config.dict_path = crate::config::native_path(&path);
         }
+        let initial_section = std::env::var(SECTION_ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
         let palette = theme::startup(config.ui.theme.to_component(), cx);
         let repo = ArticleRepo::load(&paths);
         let weak = cx.entity().downgrade();
@@ -542,6 +638,25 @@ impl AppView {
             })
         };
 
+        let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, _window, cx| {
+            this.close_dialog(cx)
+        });
+        let dialog_confirm = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .primary()
+                    .label("确定")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |this, cx| {
+                            if this.confirm_enabled(cx) {
+                                this.confirm_dialog(window, cx);
+                            }
+                        })
+                        .ok();
+                    })
+            })
+        };
         let typing = TypingView::new(window, cx);
         let editor = ArticleEditor::new(window, cx);
         let ai = AiPanel::new(window, cx, &config, weak.clone());
@@ -566,8 +681,14 @@ impl AppView {
             theme_switch,
             left_toggle,
             right_toggle,
-            article_sections: SectionScroll::default(),
-            settings_sections: SectionScroll::default(),
+            article_sections: SectionScroll {
+                selected: initial_section,
+                ..SectionScroll::default()
+            },
+            settings_sections: SectionScroll {
+                selected: initial_section,
+                ..SectionScroll::default()
+            },
             article: None,
             session: None,
             typing,
@@ -588,6 +709,8 @@ impl AppView {
             generate_button,
             analyze_button,
             add_ai_button,
+            dialog_confirm,
+            dialog_cancel,
             _tasks: Vec::new(),
             _subs: Vec::new(),
         };
@@ -615,8 +738,17 @@ impl AppView {
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             this.refresh_activity(window, cx)
         });
+        let editor_content = this.editor.content.state.clone();
+        let editor_sub = cx.subscribe(
+            &editor_content,
+            |_this: &mut Self, _state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
         this._subs
-            .extend([capture_sub, focus_sub, blur_sub, activation_sub]);
+            .extend([capture_sub, focus_sub, blur_sub, activation_sub, editor_sub]);
 
         // 恢复上次打开的文章。
         if let Some(article) = this.repo.get(&last_article).cloned() {
@@ -631,9 +763,23 @@ impl AppView {
             this.status = SharedString::from("还没有文章：到「文章」页导入或生成一篇");
         }
 
+        let closed_sub = cx.on_window_closed(|cx, _id| cx.quit());
+        this._subs.push(closed_sub);
         this.refresh_unfamiliar_view(window, cx);
         this.start_ticker(cx);
         this.load_dict(window, cx);
+        if initial_section > 0 {
+            // 截图核对：等这一帧排完再滚，元素还没挂到树上时滚动会被丢掉。
+            cx.defer_in(window, move |this, _window, cx| {
+                this.article_sections
+                    .handle
+                    .scroll_to_top_of_item(initial_section);
+                this.settings_sections
+                    .handle
+                    .scroll_to_top_of_item(initial_section);
+                cx.notify();
+            });
+        }
         this
     }
 
@@ -667,8 +813,6 @@ impl AppView {
 
     pub fn set_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
-        self.nav_switch
-            .update(cx, |switch, cx| switch.set_selected(page.index(), cx));
         let left_disabled = !page.has_nav() && page != Page::Typing;
         self.left_toggle
             .update(cx, |toggle, cx| toggle.set_disabled(left_disabled, cx));
@@ -694,9 +838,6 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn on_system_appearance(&mut self, _appearance: WindowAppearance, _cx: &mut Context<Self>) {
-        // 用户用顶栏的「浅色 / 深色」显式选过，运行中不再跟随系统。
-    }
 
     // ---------------------------------------------------------------- 后台任务
 
@@ -783,9 +924,9 @@ impl AppView {
                     if let Some(session) = this.session.as_mut() {
                         session.attach_dict(dict);
                     }
-                    this.settings.dict_field.update(cx, |state, cx| {
-                        state.set_value(this.config.dict_path.clone(), window, cx)
-                    });
+                    this.settings
+                        .dict_field
+                        .set(this.config.dict_path.clone(), window, cx);
                     this.set_status(format!("码表已加载：{}", this.config.dict_path), cx);
                 }
                 Err(error) => {
@@ -796,9 +937,7 @@ impl AppView {
         );
         // 输入框里显示的是最终那条路径。
         let value = self.config.dict_path.clone();
-        self.settings
-            .dict_field
-            .update(cx, |state, cx| state.set_value(value, window, cx));
+        self.settings.dict_field.set(value, window, cx);
     }
 
     // ---------------------------------------------------------------- 文章与会话
@@ -817,16 +956,17 @@ impl AppView {
             state.set_value("", window, cx);
         });
         self.typing.reset_measure();
+        self.typing.last_unit = self
+            .session
+            .as_ref()
+            .and_then(|session| session.current_hint(HintMode::Shortest))
+            .map(|hint| hint.text)
+            .unwrap_or_default();
         self.refresh_activity(window, cx);
         self.set_status(format!("已载入《{}》", article.title), cx);
         cx.notify();
     }
 
-    pub fn open_article_by_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(article) = self.repo.get(id).cloned() {
-            self.open_article(article, window, cx);
-        }
-    }
 
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = self.session.as_mut() {
@@ -834,6 +974,12 @@ impl AppView {
         }
         self.typing.capture.update(cx, |state, cx| state.set_value("", window, cx));
         self.typing.reset_measure();
+        self.typing.last_unit = self
+            .session
+            .as_ref()
+            .and_then(|session| session.current_hint(HintMode::Shortest))
+            .map(|hint| hint.text)
+            .unwrap_or_default();
         self.refresh_activity(window, cx);
         self.set_status("已重来：成绩清零，回到文章开头", cx);
         cx.notify();
@@ -912,13 +1058,15 @@ impl AppView {
     }
 
     pub fn refresh_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paused = !(self.page == Page::Typing
-            && window.is_window_active()
-            && self.typing.capture_focus.is_focused(window));
+        let (paused, refocus) = crate::typing::pause_and_refocus(
+            self.page == Page::Typing,
+            window.is_window_active(),
+            self.typing.capture_focus.is_focused(window),
+        );
         if let Some(session) = self.session.as_mut() {
             session.set_paused(paused, Instant::now());
         }
-        if !paused {
+        if refocus {
             // 焦点在别处时，延时把焦点还给录入框。
             let capture = self.typing.capture.clone();
             cx.defer_in(window, move |_this, window, cx| {
@@ -1048,10 +1196,10 @@ impl AppView {
                 }
             }
         }
-        if let Some(id) = last_id {
-            if let Some(article) = self.repo.get(&id).cloned() {
-                self.editor.load(&article, window, cx);
-            }
+        if let Some(id) = last_id
+            && let Some(article) = self.repo.get(&id).cloned()
+        {
+            self.editor.load(&article, window, cx);
         }
         if imported > 0 {
             self.set_status(
@@ -1161,9 +1309,7 @@ impl AppView {
         let words = Article::new("tmp", content, crate::article::ArticleSource::Imported)
             .practice_units(true, 200)
             .join(" ");
-        self.ai
-            .units
-            .update(cx, |state, cx| state.set_value(words, window, cx));
+        self.ai.units.set(words, window, cx);
         self.set_status("已填充到「目标字词」", cx);
     }
 
@@ -1193,7 +1339,7 @@ impl AppView {
         };
         match dialog {
             DialogState::RenameArticle { id, input } => {
-                let title = input.read(cx).value().to_string();
+                let title = input.text(cx);
                 match self.repo.rename(&id, &title) {
                     Ok(()) => {
                         self.set_status(format!("已重命名为《{}》", title.trim()), cx);
@@ -1212,7 +1358,7 @@ impl AppView {
                 }
             }
             DialogState::RenameProvider { old_name, input } => {
-                let new_name = input.read(cx).value().to_string().trim().to_string();
+                let new_name = input.text(cx).trim().to_string();
                 if new_name.is_empty() {
                     self.set_error("配置名称不能为空", cx);
                 } else if self.config.ai.iter().any(|p| p.name == new_name) {
@@ -1238,12 +1384,12 @@ impl AppView {
     pub fn confirm_enabled(&self, cx: &App) -> bool {
         match &self.dialog {
             Some(DialogState::RenameArticle { id, input }) => {
-                let title = input.read(cx).value().to_string();
+                let title = input.text(cx);
                 let title = title.trim();
                 !title.is_empty() && !self.repo.title_exists(title, Some(id))
             }
             Some(DialogState::RenameProvider { old_name, input }) => {
-                let name = input.read(cx).value().to_string();
+                let name = input.text(cx);
                 let name = name.trim();
                 !name.is_empty()
                     && (name == old_name || !self.config.ai.iter().any(|p| p.name == name))
@@ -1273,22 +1419,43 @@ impl AppView {
             self.set_status("先把正在填写的那条配置处理完", cx);
             return;
         }
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("配置名称"));
-        let base_url = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("接口地址，例如 https://api.deepseek.com/v1")
-                .clean_on_escape()
-        });
-        let api_key = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("API Key")
-                .masked(true)
-                .clean_on_escape()
-        });
+        let name = TextField::small(window, cx, "", "配置名称");
+        let base_url = TextField::small(
+            window,
+            cx,
+            "",
+            "接口地址，例如 https://api.deepseek.com/v1",
+        );
+        let api_key = TextField::small(window, cx, "", "API Key");
+        let weak = cx.entity().downgrade();
+        let test_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .with_size(gpui_kit::component::Size::Small)
+                    .label("测试并添加")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.test_and_add_ai(cx)).ok();
+                    })
+            })
+        };
+        let cancel_button = {
+            let weak = weak;
+            cx.new(|_| {
+                GradientButton::new()
+                    .with_size(gpui_kit::component::Size::Small)
+                    .label("取消")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.cancel_add_ai(cx)).ok();
+                    })
+            })
+        };
         self.settings.pending_ai = Some(PendingAi {
             name,
             base_url,
             api_key,
+            test_button,
+            cancel_button,
         });
         cx.notify();
     }
@@ -1302,9 +1469,9 @@ impl AppView {
         let Some(pending) = &self.settings.pending_ai else {
             return;
         };
-        let name = pending.name.read(cx).value().to_string().trim().to_string();
-        let base_url = pending.base_url.read(cx).value().to_string().trim().to_string();
-        let api_key = pending.api_key.read(cx).value().to_string().trim().to_string();
+        let name = pending.name.text(cx).trim().to_string();
+        let base_url = pending.base_url.text(cx).trim().to_string();
+        let api_key = pending.api_key.text(cx).trim().to_string();
         if name.is_empty() || base_url.is_empty() || api_key.is_empty() {
             self.set_error("配置名称、接口地址与 API Key 都不能为空", cx);
             return;
@@ -1356,12 +1523,8 @@ impl AppView {
     }
 
     pub fn rename_ai(&mut self, old_name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("新的配置名称");
-            state.set_value(old_name, window, cx);
-            state
-        });
-        input.update(cx, |state, cx| state.focus(window, cx));
+        let input = TextField::new(window, cx, old_name, "新的配置名称", false);
+        input.focus(window, cx);
         self.dialog = Some(DialogState::RenameProvider {
             old_name: old_name.to_string(),
             input,
@@ -1376,12 +1539,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let current = self.repo.get(id).map(|a| a.title.clone()).unwrap_or_default();
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("文章名称");
-            state.set_value(current, window, cx);
-            state
-        });
-        input.update(cx, |state, cx| state.focus(window, cx));
+        let input = TextField::new(window, cx, current, "文章名称", false);
+        input.focus(window, cx);
         self.dialog = Some(DialogState::RenameArticle {
             id: id.to_string(),
             input,
@@ -1454,14 +1613,32 @@ impl AppView {
             return;
         };
         let words = article.practice_units(true, 200).join(" ");
-        self.ai
-            .units
-            .update(cx, |state, cx| state.set_value(words, window, cx));
+        self.ai.units.set(words, window, cx);
         self.set_status(format!("已将《{}》填充到目标字词", article.title), cx);
     }
 
 
     // ---------------------------------------------------------------- 渲染
+
+    fn on_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.control || keystroke.modifiers.alt || keystroke.modifiers.platform {
+            return;
+        }
+        if keystroke.key == "escape" {
+            if self.dialog.is_some() {
+                self.close_dialog(cx);
+            } else if self.page == Page::Typing {
+                self.restart(window, cx);
+            }
+            cx.stop_propagation();
+        }
+    }
 
     fn top_bar(&self) -> AnyElement {
         let palette = self.palette;
@@ -1499,9 +1676,10 @@ impl AppView {
         let dict = match &self.dict_status {
             DictStatus::None => "未加载码表".to_string(),
             DictStatus::Loading(path) => format!("正在加载 {path}"),
-            DictStatus::Ready(stats) => {
-                format!("{} · {} 条 · 最长 {} 码", stats.name, stats.entries, stats.max_code_len)
-            }
+            DictStatus::Ready(stats) => format!(
+                "{} · {} 条 · {} 字 · {} 词 · 最长 {} 码",
+                stats.name, stats.entries, stats.chars, stats.words, stats.max_code_len
+            ),
             DictStatus::Failed(_) => "码表加载失败".to_string(),
         };
         let count = self.repo.items().len();
@@ -1529,6 +1707,16 @@ impl AppView {
                     .ml(px(12.))
                     .gap(px(16.))
                     .text_color(palette.status_text)
+                    .when(
+                        self.session.as_ref().is_some_and(|session| session.is_paused()),
+                        |this| {
+                            this.child(
+                                div()
+                                    .text_color(palette.wrong)
+                                    .child("统计已暂停"),
+                            )
+                        },
+                    )
                     .child(div().child(dict))
                     .child(div().child(format!("共 {count} 篇"))),
             )
@@ -1540,17 +1728,17 @@ impl AppView {
             return div().into_any_element();
         };
         let palette = self.palette;
-        let (title, body, input, enabled) = match dialog {
+        let (title, body, input, _enabled) = match dialog {
             DialogState::RenameArticle { id, input } => {
                 let valid = {
-                    let value = input.read(cx).value().to_string();
+                    let value = input.text(cx);
                     let value = value.trim().to_string();
                     !value.is_empty() && !self.repo.title_exists(&value, Some(id))
                 };
                 ("重命名文章", None, Some(input.clone()), valid)
             }
             DialogState::RenameProvider { old_name, input } => {
-                let value = input.read(cx).value().to_string();
+                let value = input.text(cx);
                 let value = value.trim().to_string();
                 let valid = !value.is_empty()
                     && (value == *old_name
@@ -1561,8 +1749,7 @@ impl AppView {
                 (title.as_ref(), Some(message.clone()), None, true)
             }
         };
-        let danger = matches!(self.dialog, Some(DialogState::Confirm { action: ConfirmAction::ClearArticleEditor, .. }));
-        let confirm_label = "确定";
+
         div()
             .id("dialog-overlay")
             .absolute()
@@ -1596,59 +1783,15 @@ impl AppView {
                         )
                     })
                     .when_some(input, |this, input| {
-                        this.child(gpui_kit::component::input::Input::new(&input))
+                        this.child(input.field.clone())
                     })
                     .child(
                         h_flex()
                             .w_full()
                             .justify_end()
                             .gap(px(8.))
-                            .child(
-                                div()
-                                    .id("dialog-cancel")
-                                    .h(px(28.))
-                                    .px(px(14.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(palette.border)
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .text_color(palette.text)
-                                    .cursor_pointer()
-                                    .hover(|this| this.bg(palette.muted_bg))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_dialog(cx);
-                                    }))
-                                    .child("取消"),
-                            )
-                            .child({
-                                let label = confirm_label;
-                                div()
-                                    .id("dialog-confirm")
-                                    .h(px(28.))
-                                    .px(px(14.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(if danger { palette.wrong } else { palette.accent })
-                                    .bg(if danger {
-                                        palette.wrong.opacity(0.15)
-                                    } else {
-                                        palette.accent.opacity(0.15)
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .text_color(if danger { palette.wrong } else { palette.accent })
-                                    .when(!enabled, |this| this.opacity(0.45))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if this.confirm_enabled(cx) {
-                                            this.confirm_dialog(window, cx);
-                                        }
-                                    }))
-                                    .child(label)
-                            }),
+                            .child(self.dialog_cancel.clone())
+                            .child(self.dialog_confirm.clone()),
                     ),
             )
             .into_any_element()
@@ -1679,6 +1822,8 @@ impl Render for AppView {
         div()
             .relative()
             .size_full()
+            .font(crate::theme::font_chain())
+            .on_key_down(cx.listener(Self::on_key_down))
             .when(!mica, |this| this.bg(palette.panel))
             .child(
                 v_flex()
@@ -1770,17 +1915,16 @@ pub fn row_menu(
     )
 }
 
-
-/// 只读的单行输入框：能选中、能复制，但不能改。
-fn readonly_field(
-    window: &mut Window,
+/// 一枚样式库的渐变描边按钮：统一 Medium 尺寸，点击转发给视图方法。
+fn sk_button(
     cx: &mut Context<AppView>,
-    value: String,
-    placeholder: &'static str,
-) -> Entity<InputState> {
-    cx.new(move |cx| {
-        let mut state = InputState::new(window, cx).placeholder(placeholder);
-        state.set_value(value, window, cx);
-        state
+    weak: WeakEntity<AppView>,
+    label: &'static str,
+    action: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+) -> Entity<GradientButton> {
+    cx.new(move |_| {
+        GradientButton::new().label(label).on_click(move |_, window, cx| {
+            weak.update(cx, |this, cx| action(this, window, cx)).ok();
+        })
     })
 }

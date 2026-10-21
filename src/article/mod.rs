@@ -36,17 +36,6 @@ pub enum ArticleSource {
     Unfamiliar,
 }
 
-impl ArticleSource {
-    pub fn label(self) -> &'static str {
-        match self {
-            ArticleSource::Builtin => "内置",
-            ArticleSource::Imported => "导入",
-            ArticleSource::Ai => "AI 生成",
-            ArticleSource::Dict => "码表",
-            ArticleSource::Unfamiliar => "不熟字词",
-        }
-    }
-}
 
 /// 一篇练习文章。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,9 +120,6 @@ impl Article {
         chars::composition(&self.content)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.content.trim().is_empty()
-    }
 
     /// 修改时间的展示写法：`2026-10-21 20:30`。
     pub fn modified_display(&self) -> String {
@@ -257,9 +243,6 @@ impl ArticleRepo {
         self.items.iter().find(|article| article.id == id)
     }
 
-    pub fn position(&self, id: &str) -> Option<usize> {
-        self.items.iter().position(|article| article.id == id)
-    }
 
     pub fn title_exists(&self, title: &str, except_id: Option<&str>) -> bool {
         self.items
@@ -519,13 +502,6 @@ impl ArticleRepo {
         Ok(changed)
     }
 
-    /// 「不熟字词」那篇文章的 id (没有就是 `None`)。
-    pub fn unfamiliar_id(&self) -> Option<String> {
-        self.items
-            .iter()
-            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
-            .map(|article| article.id.clone())
-    }
 }
 
 /// 导入文章的字数上限 (按非空白字符计)。
@@ -606,7 +582,7 @@ fn is_horizontal_rule(line: &str) -> bool {
 }
 
 fn is_ordered_list_item(line: &str) -> bool {
-    let Some((head, _rest)) = line.split_once(|ch: char| ch == '.' || ch == ')') else {
+    let Some((head, _rest)) = line.split_once(['.', ')']) else {
         return false;
     };
     !head.is_empty() && head.chars().all(|ch| ch.is_ascii_digit())
@@ -634,7 +610,7 @@ fn strip_block_marker(line: &str) -> String {
             }
         }
         if is_ordered_list_item(rest)
-            && let Some((_head, tail)) = rest.split_once(|ch: char| ch == '.' || ch == ')')
+            && let Some((_head, tail)) = rest.split_once(['.', ')'])
         {
             rest = tail.trim_start();
         }
@@ -885,7 +861,7 @@ mod tests {
     fn char_count_includes_spaces_and_newlines() {
         let article = Article::new("t", "ab c\n\n丁", ArticleSource::Imported);
         assert_eq!(article.content, "ab c\n\n丁");
-        assert_eq!(article.char_count(), 6);
+        assert_eq!(article.char_count(), 7);
     }
 
     #[test]

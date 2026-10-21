@@ -17,13 +17,12 @@ use crate::ui::layout;
 pub fn typing_page(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
     app.follow_article_scroll(window);
     app.ensure_capture_scroll(window, cx);
-    let palette = app.palette;
     let left = app.config.ui.show_left_panel;
     let right = app.config.ui.show_right_panel;
 
     let mut page = h_flex().size_full().min_h(px(0.));
     if left {
-        page = page.child(left_column(app, window, cx));
+        page = page.child(left_column(app, cx));
     }
     page = page.child(center_column(app, window, cx));
     if right {
@@ -34,7 +33,7 @@ pub fn typing_page(app: &mut AppView, window: &mut Window, cx: &mut Context<AppV
 
 // ---------------------------------------------------------------- 左栏
 
-fn left_column(app: &AppView, _window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
+fn left_column(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     v_flex()
         .id("typing-left")
@@ -46,7 +45,7 @@ fn left_column(app: &AppView, _window: &mut Window, cx: &mut Context<AppView>) -
         .border_color(palette.border)
         .child(article_info_section(app, palette))
         .child(prompt_section(app, cx))
-        .child(unfamiliar_section(app, cx))
+        .child(unfamiliar_section(app))
         .into_any_element()
 }
 
@@ -191,7 +190,7 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn unfamiliar_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
+fn unfamiliar_section(app: &AppView) -> AnyElement {
     let palette = app.palette;
     v_flex()
         .w_full()
@@ -517,11 +516,18 @@ impl AppView {
 
     /// 录入区只要内容超过一行就开启超量滚动：把末行顶到第一行。
     pub fn ensure_capture_scroll(&mut self, window: &mut Window, cx: &mut Context<AppView>) {
-        let state = self.typing.capture.read(cx);
-        let viewport = state.input_bounds().size.height.as_f32();
-        let line_h = state.line_height().map(|h| h.as_f32()).unwrap_or(0.0);
-        let rows = layout::capture_overscroll_rows(viewport, line_h);
-        drop(state);
+        let rows = {
+            let state = self.typing.capture.read(cx);
+            // 内容还没溢出过时不凭空造出可滚的空白；一旦滚过，就补足到「末行能顶到
+            // 第一行」的行数 —— 与 v1 的口径一致。
+            if state.scroll_offset().y >= px(-0.5) {
+                0
+            } else {
+                let viewport = state.input_bounds().size.height.as_f32();
+                let line_h = state.line_height().map(|h| h.as_f32()).unwrap_or(0.0);
+                layout::capture_overscroll_rows(viewport, line_h)
+            }
+        };
         if rows != self.typing.overscroll_rows {
             self.typing.overscroll_rows = rows;
             let capture = self.typing.capture.clone();
