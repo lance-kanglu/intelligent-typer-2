@@ -197,6 +197,15 @@ pub struct AiPanel {
 
 pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
 
+/// 「模型」下拉的候选，顺序与 `AiPanel::new` 里的初始选中项一致。
+pub const AI_MODELS: [&str; 5] = [
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "gpt-4o",
+    "gpt-4o-mini",
+    "qwen-plus",
+];
+
 impl AiPanel {
     fn new(
         window: &mut Window,
@@ -227,13 +236,7 @@ impl AiPanel {
                     })
             })
         };
-        let models = [
-            "deepseek-chat",
-            "deepseek-reasoner",
-            "gpt-4o",
-            "gpt-4o-mini",
-            "qwen-plus",
-        ];
+        let models = AI_MODELS;
         let model_index = models
             .iter()
             .position(|m| *m == config.ui.ai_model)
@@ -242,6 +245,7 @@ impl AiPanel {
             let weak = weak.clone();
             cx.new(move |_| {
                 GradientSelect::new(px(220.), models)
+                    .placeholder("还没有 AI 配置")
                     .selected(model_index)
                     .on_select(move |index, _, cx| {
                         weak.update(cx, |this, cx| {
@@ -531,6 +535,7 @@ pub struct AppView {
     pub fill_button: Entity<GradientButton>,
     pub clear_button: Entity<GradientButton>,
     pub generate_button: Entity<GradientButton>,
+    pub generate_button_disabled: Entity<GradientButton>,
     pub analyze_button: Entity<GradientButton>,
     pub add_ai_button: Entity<GradientButton>,
     pub dialog_confirm: Entity<GradientButton>,
@@ -713,6 +718,8 @@ impl AppView {
                     })
             })
         };
+        let generate_button_disabled =
+            cx.new(|_| GradientButton::new().primary().label("生成").disabled(true));
         let analyze_button = {
             let weak = weak.clone();
             cx.new(|_| {
@@ -815,6 +822,7 @@ impl AppView {
             fill_button,
             clear_button,
             generate_button,
+            generate_button_disabled,
             analyze_button,
             add_ai_button,
             dialog_confirm,

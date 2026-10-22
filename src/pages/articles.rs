@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
-use crate::app::{AppView, DEFAULT_PROMPT};
+use crate::app::{AI_MODELS, AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
@@ -280,6 +280,21 @@ pub fn articles_page(
     ] {
         select.update(cx, |select, cx| select.set_width(quarter, cx));
     }
+    // AI 配置没有选中具体条目时，模型下拉回到占位文字，生成按钮切到禁用态。
+    let has_provider = app.ai.provider.read(cx).selected_label().is_some();
+    if has_provider {
+        let index = AI_MODELS
+            .iter()
+            .position(|model| *model == app.config.ui.ai_model)
+            .unwrap_or(0);
+        app.ai
+            .model
+            .update(cx, |select, cx| select.set_selected(index, cx));
+    } else {
+        app.ai
+            .model
+            .update(cx, |select, cx| select.clear_selected(cx));
+    }
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {
         let selected = app.article_sections.selected;
@@ -293,7 +308,7 @@ pub fn articles_page(
         [
             article_list_section(app, cx),
             article_editor_section(app, palette, cx),
-            ai_section(app, palette, quarter),
+            ai_section(app, palette, quarter, has_provider),
             dict_section(app, palette),
         ],
     ))
@@ -477,8 +492,8 @@ fn label(text: &'static str, palette: Palette) -> AnyElement {
 
 // ---------------------------------------------------------------- AI 生成
 
-fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
-    let no_provider = app.ai.provider_names.is_empty();
+fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bool) -> AnyElement {
+    let no_provider = !has_provider;
     let desc = if no_provider {
         "还没有 AI 配置，先到「设置 → AI 配置」新增一条"
     } else {
@@ -496,6 +511,11 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
         .when(app.ai.manual_model, |this| {
             this.child(app.ai.model_input.field.clone())
         });
+    let generate = if has_provider {
+        app.generate_button.clone()
+    } else {
+        app.generate_button_disabled.clone()
+    };
 
     section_with_desc_color("AI 生成", desc, desc_color, palette)
         .child(
@@ -580,7 +600,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
                 .items_center()
                 .gap(px(12.))
                 .mt(px(BLOCK_GAP))
-                .child(app.generate_button.clone())
+                .child(generate)
                 .when(app.ai.generating, |this| {
                     this.child(div().text_xs().text_color(palette.muted).child("正在生成…"))
                 }),
