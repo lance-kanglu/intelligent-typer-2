@@ -87,9 +87,17 @@ impl Article {
             .collect()
     }
 
-    /// 字符数：**空格、回车都算**。
+    /// 字符数：**空格、换行都算** (文章编辑里的统计口径)。
     pub fn char_count(&self) -> usize {
         self.content.chars().count()
+    }
+
+    /// 可打字符数：换行除外，空格照算 —— 与打字目标流的口径一致。
+    pub fn char_count_without_newlines(&self) -> usize {
+        self.content
+            .chars()
+            .filter(|ch| !matches!(ch, '\n' | '\r'))
+            .count()
     }
 
     /// 字词数：中文记字 (汉字 / 假名 / 谚文各算一个)，西文记词 (连续的字母数字
@@ -828,6 +836,11 @@ mod tests {
         let article = Article::new("t", "ab c\n\n丁", ArticleSource::Imported);
         assert_eq!(article.content, "ab c\n\n丁");
         assert_eq!(article.char_count(), 7);
+        assert_eq!(
+            article.char_count_without_newlines(),
+            5,
+            "只去掉换行，空格照算"
+        );
     }
 
     #[test]
