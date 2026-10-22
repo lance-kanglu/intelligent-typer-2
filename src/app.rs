@@ -1112,6 +1112,16 @@ impl AppView {
         cx.notify();
     }
 
+    /// 把某篇文章设为打字页的当前文章，并切到打字页。
+    pub fn type_article(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(article) = self.repo.get(id).cloned() else {
+            self.set_error("文章不存在，可能刚被删除", cx);
+            return;
+        };
+        self.open_article(article, window, cx);
+        self.set_page(Page::Typing, window, cx);
+    }
+
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = self.session.as_mut() {
             session.reset();
@@ -2061,19 +2071,26 @@ fn page_button(
 }
 
 pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: Hsla) -> PopupMenu {
+    let view_type = weak.clone();
     let view_edit = weak.clone();
     let view_copy = weak.clone();
     let view_rename = weak.clone();
     let view_export = weak.clone();
     let view_fill = weak.clone();
     let view_delete = weak.clone();
+    let id_type = id.clone();
     let id_edit = id.clone();
     let id_copy = id.clone();
     let id_rename = id.clone();
     let id_export = id.clone();
     let id_fill = id.clone();
     let id_delete = id.clone();
-    menu.item(PopupMenuItem::new("编辑").on_click(move |_, window, cx| {
+    menu.item(PopupMenuItem::new("打字").on_click(move |_, window, cx| {
+        view_type
+            .update(cx, |this, cx| this.type_article(&id_type, window, cx))
+            .ok();
+    }))
+    .item(PopupMenuItem::new("编辑").on_click(move |_, window, cx| {
         view_edit
             .update(cx, |this, cx| {
                 this.edit_article_in_editor(&id_edit, window, cx)
