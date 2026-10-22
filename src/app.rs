@@ -771,9 +771,12 @@ impl AppView {
         let ai = AiPanel::new(window, cx, &config, weak.clone());
         let dict_panel = DictPanel::new(window, cx);
         let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
-        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx).auto_grow(8, 20));
-        let unfamiliar_field =
-            cx.new(|cx| DoubleBorderInput::new(unfamiliar_view.clone(), window, cx));
+        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx));
+        let unfamiliar_field = cx.new(|cx| {
+            DoubleBorderInput::new(unfamiliar_view.clone(), window, cx)
+                .readonly(true)
+                .fill_height()
+        });
         let progress = cx.new(|_| ThemeProgress::new());
 
         let last_article = config.last_article.clone();

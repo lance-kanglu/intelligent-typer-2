@@ -16,7 +16,7 @@ path = "src/main.rs"
 # 唯一直接依赖的 GUI 层，带出 gpui / gpui-base / gpui-component / assets。
 gpui-kit = "0.7.3"
 # 拟物样式与组件库：渐变描边按钮、双层边框输入框、分段控件与下拉菜单。
-gpui-kit-skeuomorph = { git = "https://github.com/lance-kanglu/gpui-kit-skeuomorph.git", rev = "c005715" }
+gpui-kit-skeuomorph = { git = "https://github.com/lance-kanglu/gpui-kit-skeuomorph.git", rev = "7910fc3" }
 anyhow = "1"
 chrono = "0.4"
 dirs = "6"
