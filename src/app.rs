@@ -1061,10 +1061,6 @@ impl AppView {
 
     pub fn set_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
-        // 顶栏那对「打字 / 文章 / 设置」要跟着切：从文章列表右键「打字」进来时，
-        // 走的是 set_page 而不是按钮自己的 on_select，不同步就会停在原来那一页。
-        self.nav_switch
-            .update(cx, |switch, cx| switch.set_selected(page.index(), cx));
         let left_disabled = !page.has_nav() && page != Page::Typing;
         self.left_toggle
             .update(cx, |toggle, cx| toggle.set_disabled(left_disabled, cx));
@@ -1341,6 +1337,13 @@ impl AppView {
         };
         self.open_article(article, window, cx);
         self.set_page(Page::Typing, window, cx);
+        // 顶栏那对「打字 / 文章 / 设置」要跟着切：从文章列表右键「打字」进来时走的
+        // 是这条路，按钮自己的 on_select 不会响。**同步只能放在这里，不能放进
+        // set_page** —— 按钮派发 on_select 时它还处在自己的更新里，回调里再 update
+        // 它一次就是「更新一个正在更新的实体」，GPUI 会直接 abort。
+        self.nav_switch.update(cx, |switch, cx| {
+            switch.set_selected(Page::Typing.index(), cx)
+        });
     }
 
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
