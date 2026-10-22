@@ -30,7 +30,7 @@ use crate::ui::layout;
 use crate::ui::widgets::{AreaField, TextField};
 
 use crate::pages::articles::{AnalysisRow, ArticlesTable, articles_page};
-use crate::pages::settings::{PendingAi, settings_page};
+use crate::pages::settings::{AiConfigTable, PendingAi, settings_page};
 use crate::pages::typing::typing_page;
 
 /// 截图核对用的环境变量：启动时覆盖字号档位、把页面滚到某一节。
@@ -487,6 +487,8 @@ pub struct AppView {
     pub repo: ArticleRepo,
     /// 文章列表表格：行快照在文章库版本变化时同步。
     pub article_table: Entity<TableState<ArticlesTable>>,
+    /// AI 配置表格。
+    pub ai_table: Entity<TableState<AiConfigTable>>,
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
     pub palette: Palette,
@@ -581,6 +583,16 @@ impl AppView {
                     .row_selectable(true)
                     .col_selectable(false)
                     .sortable(true)
+                    .col_resizable(true)
+                    .col_movable(false)
+            })
+        };
+        let ai_table = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                TableState::new(AiConfigTable::new(weak), window, cx)
+                    .row_selectable(true)
+                    .col_selectable(false)
                     .col_resizable(true)
                     .col_movable(false)
             })
@@ -747,6 +759,7 @@ impl AppView {
             config,
             repo,
             article_table,
+            ai_table,
             dict: None,
             dict_status: DictStatus::None,
             palette,
@@ -1607,6 +1620,7 @@ impl AppView {
             let weak = weak;
             cx.new(|_| {
                 GradientButton::new()
+                    .with_size(gpui_kit::component::Size::Small)
                     .label("取消")
                     .on_click(move |_, _, cx| {
                         weak.update(cx, |this, cx| this.cancel_add_ai(cx)).ok();

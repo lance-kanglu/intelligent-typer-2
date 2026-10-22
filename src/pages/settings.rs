@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::AppView;
@@ -13,6 +14,9 @@ use crate::theme::Palette;
 
 const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", "AI 配置"]);
 
+/// 「AI 配置」表格的固定高度：与视频工具箱的转换输入表格一致。
+const TABLE_HEIGHT: f32 = 300.;
+
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
     pub name: crate::ui::widgets::TextField,
@@ -20,6 +24,203 @@ pub struct PendingAi {
     pub api_key: crate::ui::widgets::TextField,
     pub test_button: Entity<gpui_kit_skeuomorph::GradientButton>,
     pub cancel_button: Entity<gpui_kit_skeuomorph::GradientButton>,
+}
+
+/// 「AI 配置」表格的委托：行直接读配置与正在填写的新增行。
+pub struct AiConfigTable {
+    view: WeakEntity<AppView>,
+}
+
+impl AiConfigTable {
+    pub fn new(view: WeakEntity<AppView>) -> Self {
+        Self { view }
+    }
+}
+
+impl TableDelegate for AiConfigTable {
+    fn columns_count(&self, _: &App) -> usize {
+        4
+    }
+
+    fn rows_count(&self, cx: &App) -> usize {
+        let Some(view) = self.view.upgrade() else {
+            return 0;
+        };
+        let app = view.read(cx);
+        app.config.ai.len() + usize::from(app.settings.pending_ai.is_some())
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let column = match col_ix {
+            0 => Column::new("name", "配置名称").width(px(160.)),
+            1 => Column::new("base_url", "接口地址").width(px(320.)),
+            2 => Column::new("api_key", "API Key").width(px(290.)),
+            _ => Column::new("actions", "操作").width(px(170.)),
+        };
+        column.resizable(true).movable(false)
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(view) = self.view.upgrade() else {
+            return div().into_any_element();
+        };
+        let app = view.read(cx);
+        let theme = cx.theme();
+        if let Some(provider) = app.config.ai.get(row_ix) {
+            return match col_ix {
+                0 => div()
+                    .w_full()
+                    .truncate()
+                    .text_color(theme.foreground)
+                    .child(provider.name.clone())
+                    .into_any_element(),
+                1 => div()
+                    .w_full()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(provider.base_url.clone())
+                    .into_any_element(),
+                2 => div()
+                    .w_full()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(mask_key(&provider.api_key))
+                    .into_any_element(),
+                _ => div()
+                    .w_full()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child("右击查看")
+                    .into_any_element(),
+            };
+        }
+        let Some(pending) = app.settings.pending_ai.as_ref() else {
+            return div().into_any_element();
+        };
+        match col_ix {
+            0 => div()
+                .h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(pending.name.field.clone())
+                .into_any_element(),
+            1 => div()
+                .h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(pending.base_url.field.clone())
+                .into_any_element(),
+            2 => div()
+                .h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(pending.api_key.field.clone())
+                .into_any_element(),
+            _ => div()
+                .h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(pending.test_button.clone())
+                        .child(pending.cancel_button.clone()),
+                )
+                .into_any_element(),
+        }
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(view) = self.view.upgrade() else {
+            return menu;
+        };
+        let (provider, pending) = {
+            let app = view.read(cx);
+            (
+                app.config.ai.get(row_ix).cloned(),
+                app.settings.pending_ai.is_some(),
+            )
+        };
+        let danger = cx.theme().danger;
+        let Some(provider) = provider else {
+            if !pending {
+                return menu;
+            }
+            // 新增行还没落盘，唯一能做的就是取消。
+            let weak = self.view.clone();
+            return menu.item(PopupMenuItem::new("取消新增").on_click(move |_, _, cx| {
+                weak.update(cx, |this, cx| this.cancel_add_ai(cx)).ok();
+            }));
+        };
+
+        let key = provider.api_key.clone();
+        let name_copy = provider.name.clone();
+        let name_rename = provider.name.clone();
+        let name_delete = provider.name;
+        let weak_copy = self.view.clone();
+        let weak_rename = self.view.clone();
+        let weak_delete = self.view.clone();
+        menu.item(PopupMenuItem::new("复制").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
+            weak_copy
+                .update(cx, |this, cx| {
+                    this.set_status(format!("已复制「{}」的 API Key", name_copy), cx)
+                })
+                .ok();
+        }))
+        .item(PopupMenuItem::new("重命名").on_click(move |_, window, cx| {
+            weak_rename
+                .update(cx, |this, cx| this.rename_ai(&name_rename, window, cx))
+                .ok();
+        }))
+        .separator()
+        .item(
+            PopupMenuItem::element(move |_, _| div().text_color(danger).child("删除配置")).on_click(
+                move |_, _, cx| {
+                    weak_delete
+                        .update(cx, |this, cx| this.remove_ai(&name_delete, cx))
+                        .ok();
+                },
+            ),
+        )
+    }
+
+    fn render_empty(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .text_sm()
+            .child(Icon::new(IconName::Inbox).size_12().text_color(muted.opacity(0.6)))
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("还没有配置：点上面的「新增配置」"),
+            )
+    }
 }
 
 pub fn settings_page(
@@ -143,180 +344,10 @@ fn typing_section(app: &AppView, palette: Palette) -> AnyElement {
 
 // ---------------------------------------------------------------- AI 配置
 
-fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
-    let weak = cx.entity().downgrade();
-    let danger = palette.danger;
-    let providers = app.config.ai.clone();
-    let mut table = v_flex()
-        .w_full()
-        .mt(px(8.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(palette.border)
-        .overflow_hidden()
-        .child(
-            h_flex()
-                .w_full()
-                .h(px(34.))
-                .px(px(12.))
-                .gap(px(8.))
-                .items_center()
-                .bg(palette.muted_bg)
-                .border_b_1()
-                .border_color(palette.border)
-                .text_xs()
-                .text_color(palette.muted)
-                .child(div().w(px(160.)).flex_shrink_0().child("配置名称"))
-                .child(div().flex_1().min_w(px(0.)).child("接口地址"))
-                .child(div().flex_1().min_w(px(0.)).child("API Key"))
-                .child(div().w(px(96.)).flex_shrink_0().child("操作")),
-        );
-    for (index, provider) in providers.iter().enumerate() {
-        let name = provider.name.clone();
-        let base_url = provider.base_url.clone();
-        let key_display = mask_key(&provider.api_key);
-        let weak = weak.clone();
-        let menu_name = name.clone();
-        let menu_key = provider.api_key.clone();
-        let menu_rename = name.clone();
-        let menu_delete = name.clone();
-        let row_id = ElementId::Name(format!("ai-config-row-{index}").into());
-        table = table.child(
-            h_flex()
-                .id(row_id)
-                .w_full()
-                .h(px(40.))
-                .px(px(12.))
-                .gap(px(8.))
-                .items_center()
-                .border_b_1()
-                .border_color(palette.border)
-                .text_sm()
-                .hover(|this| this.bg(palette.muted_bg))
-                .child(
-                    div()
-                        .w(px(160.))
-                        .flex_shrink_0()
-                        .truncate()
-                        .text_color(palette.text)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(base_url),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(key_display),
-                )
-                .child(
-                    div()
-                        .w(px(96.))
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child("右击查看"),
-                )
-                .context_menu(move |menu, _window, _cx| {
-                    let weak_copy = weak.clone();
-                    let weak_rename = weak.clone();
-                    let weak_delete = weak.clone();
-                    let key = menu_key.clone();
-                    let name_copy = menu_name.clone();
-                    let name_rename = menu_rename.clone();
-                    let name_delete = menu_delete.clone();
-                    menu.item(PopupMenuItem::new("复制").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
-                        weak_copy
-                            .update(cx, |this, cx| {
-                                this.set_status(format!("已复制「{}」的 API Key", name_copy), cx)
-                            })
-                            .ok();
-                    }))
-                    .item(PopupMenuItem::new("重命名").on_click(move |_, window, cx| {
-                        weak_rename
-                            .update(cx, |this, cx| this.rename_ai(&name_rename, window, cx))
-                            .ok();
-                    }))
-                    .separator()
-                    .item(
-                        PopupMenuItem::element(move |_, _| {
-                            div().text_color(danger).child("删除配置")
-                        })
-                        .on_click(move |_, _, cx| {
-                            weak_delete
-                                .update(cx, |this, cx| this.remove_ai(&name_delete, cx))
-                                .ok();
-                        }),
-                    )
-                }),
-        );
-    }
-    table = table.child(match &app.settings.pending_ai {
-        Some(pending) => h_flex()
-            .w_full()
-            .h(px(44.))
-            .px(px(12.))
-            .gap(px(8.))
-            .items_center()
-            .border_b_1()
-            .border_color(palette.border)
-            .child(
-                div()
-                    .w(px(160.))
-                    .flex_shrink_0()
-                    .child(pending.name.field.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(pending.base_url.field.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(pending.api_key.field.clone()),
-            )
-            .child(
-                h_flex()
-                    .w(px(190.))
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(pending.test_button.clone())
-                    .child(pending.cancel_button.clone()),
-            )
-            .into_any_element(),
-        None => h_flex()
-            .w_full()
-            .h(px(36.))
-            .px(px(12.))
-            .items_center()
-            .text_xs()
-            .text_color(palette.muted)
-            .child(if providers.is_empty() {
-                "还没有配置：点下面的「新增配置」"
-            } else {
-                "右击一行可以复制 API Key、重命名或删除配置"
-            })
-            .into_any_element(),
-    });
-
+fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "AI 配置",
-        "一份配置对应一个接口地址与 API Key；「测试并添加」会先请求 /models 验证地址与密钥",
+        "一份配置对应一个接口地址与 API Key；「测试并添加」会先请求 /models 验证地址与密钥，右击一行可复制、重命名或删除",
         palette,
     )
     .child(
@@ -326,7 +357,13 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
             .mt(px(4.))
             .child(app.add_ai_button.clone()),
     )
-    .child(table)
+    .child(
+        div()
+            .w_full()
+            .h(px(TABLE_HEIGHT))
+            .mt(px(6.))
+            .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
+    )
     .into_any_element()
 }
 
