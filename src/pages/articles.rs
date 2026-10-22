@@ -5,6 +5,7 @@ use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, T
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_kit_skeuomorph::brightness;
 
 use crate::app::{AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
@@ -218,13 +219,8 @@ impl TableDelegate for ArticlesTable {
             0 => div()
                 .w_full()
                 .truncate()
-                .font_weight(if row.unfamiliar {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
                 .text_color(if row.unfamiliar {
-                    theme.primary
+                    brightness(theme.primary, 0.90)
                 } else {
                     theme.foreground
                 })
@@ -398,14 +394,13 @@ fn article_editor_section(
             .gap(px(6.))
             .child(label("文章信息", palette))
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .gap(px(24.))
+                    .gap(px(4.))
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(4.))
+                        h_flex()
+                            .w_full()
+                            .gap(px(24.))
                             .child(stat_row("字符数", &stats.char_count().to_string(), palette))
                             .child(stat_row("字词数", &stats.word_count().to_string(), palette))
                             .child(stat_row(
@@ -415,10 +410,9 @@ fn article_editor_section(
                             )),
                     )
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(4.))
+                        h_flex()
+                            .w_full()
+                            .gap(px(24.))
                             .child(stat_row(
                                 "一级字表",
                                 &format!("{:.1}%", composition.percentages().0),
@@ -459,9 +453,10 @@ fn article_editor_section(
 
 fn stat_row(label_text: &'static str, value: &str, palette: Palette) -> AnyElement {
     h_flex()
-        .w_full()
-        .justify_between()
-        .text_sm()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(10.))
+        .text_xs()
         .child(div().text_color(palette.muted).child(label_text))
         .child(
             div()
