@@ -101,6 +101,8 @@ impl TypingView {
                 .auto_close(false)
                 .smart_indent(false)
                 .searchable(false)
+                // 打字区不弹右键菜单：这是一块只用来跟打的纸，剪切 / 粘贴在这里没有意义。
+                .context_menu(false)
                 // 只要出现第二行就开超量滚动；行数按视口高在渲染时折算。
                 .scroll_beyond_last_line(Some(1))
         });
@@ -967,6 +969,18 @@ impl AppView {
             appearance_sub,
             editor_sub,
         ]);
+
+        // 录入框里的 Tab 一律丢掉：编辑器自带一条 `tab → IndentInline` 的键绑定
+        // (软制表符，默认插两个空格)，键绑定比元素上的键监听先分发，所以只能拦在
+        // 「按键拦截器」这一层 —— 它跑在键绑定之前，停止传播之后绑定拿不到这一下，
+        // 平台按键处理也按「已处理」回给系统，不会再补一个字符输入。
+        let capture_focus = this.typing.capture_focus.clone();
+        let tab_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key == "tab" && capture_focus.is_focused(window) {
+                cx.stop_propagation();
+            }
+        });
+        this._subs.push(tab_sub);
 
         // 恢复上次打开的文章。
         if let Some(article) = this.repo.get(&last_article).cloned() {

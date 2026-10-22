@@ -235,6 +235,13 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
                 .w_full()
                 .px(px(8.))
                 .pb(px(8.))
+                // 不熟字词是只读的展示框，右击不该弹出剪切 / 粘贴那一套；
+                // 输入框自带的菜单挂在它的外层元素上，只能在这一层捕获阶段拦掉。
+                .capture_any_mouse_down(|event, _, cx| {
+                    if event.button == MouseButton::Right {
+                        cx.stop_propagation();
+                    }
+                })
                 .child(app.unfamiliar_field.clone()),
         )
         .into_any_element()
