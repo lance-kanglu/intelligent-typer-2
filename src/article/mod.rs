@@ -890,6 +890,17 @@ mod tests {
         assert_eq!(repo.revision(), deleted);
     }
 
+    /// 标题查重不带例外时，正在编辑的那一篇也算「已存在」——保存按钮据此弹覆盖确认。
+    #[test]
+    fn title_exists_without_an_exception_sees_the_loaded_article() {
+        let mut repo = temp_repo("title-exists");
+        let id = repo
+            .save(Article::new("甲", "内容", ArticleSource::Imported))
+            .unwrap();
+        assert!(repo.title_exists("甲", None));
+        assert!(!repo.title_exists("甲", Some(id.as_str())));
+    }
+
     #[test]
     fn save_by_title_overwrites_and_keeps_history() {
         let mut repo = temp_repo("overwrite");

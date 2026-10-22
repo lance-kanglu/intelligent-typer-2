@@ -140,7 +140,7 @@ impl TypingView {
 pub struct ArticleEditor {
     pub title: TextField,
     pub content: AreaField,
-    /// 当前编辑的是哪一篇 (只用于保存时决定是否提示覆盖)。
+    /// 当前编辑的是哪一篇；为空表示新文章。
     pub loaded_id: Option<String>,
 }
 
@@ -1668,11 +1668,12 @@ impl AppView {
             self.set_error("保存失败：文章内容不能为空", cx);
             return;
         }
-        let except = self.editor.loaded_id.clone();
-        if self.repo.title_exists(&title, except.as_deref()) {
+        // 标题只要在文章列表里出现过就确认，正在编辑的同一篇也算 —— 避免
+        // 手滑把已有正文覆盖掉。
+        if self.repo.title_exists(&title, None) {
             self.open_confirm(
-                "文章已存在",
-                format!("已经有一篇叫「{title}」的文章，要覆盖它吗？"),
+                "覆盖保存",
+                format!("文章列表里已经有《{title}》。继续保存会覆盖那一篇的内容，确定要覆盖吗？"),
                 ConfirmAction::OverwriteArticle,
                 cx,
             );
@@ -1746,6 +1747,8 @@ impl AppView {
             return;
         }
         self.ai.units.set(content, window, cx);
+        // 和右键「编辑」滚到「文章编辑」一样，填完把「AI 生成」这一节带到眼前。
+        self.article_sections.select(2, cx);
         self.set_status("已把「文章内容」填充到「目标字词」", cx);
     }
 
@@ -2085,6 +2088,8 @@ impl AppView {
             return;
         };
         self.ai.units.set(article.content.clone(), window, cx);
+        // 和右键「编辑」滚到「文章编辑」一样，填完把「AI 生成」这一节带到眼前。
+        self.article_sections.select(2, cx);
         self.set_status(format!("已将《{}》填充到目标字词", article.title), cx);
     }
 
