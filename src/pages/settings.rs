@@ -9,7 +9,9 @@ use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::config::native_path;
-use crate::pages::{Nav, equal_column_width, field_column, page_body, page_nav, section};
+use crate::pages::{
+    BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav, section,
+};
 use crate::theme::Palette;
 
 const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", "AI 配置"]);
@@ -252,7 +254,7 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
         "配置文件与文章目录由程序维护；码表可以是 .dict.yaml、.schema.yaml、方案 .zip 或 .txt 散表",
         palette,
     )
-    .child(path_row(
+    .child(div().mt(px(BLOCK_GAP_FIRST)).child(path_row(
         "配置文件",
         &app.settings.config_field,
         palette,
@@ -260,8 +262,8 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
             app.settings.open_config.clone().into_any_element(),
             app.settings.copy_config.clone().into_any_element(),
         ],
-    ))
-    .child(path_row(
+    )))
+    .child(div().mt(px(BLOCK_GAP)).child(path_row(
         "文章目录",
         &app.settings.articles_field,
         palette,
@@ -269,8 +271,8 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
             app.settings.open_articles.clone().into_any_element(),
             app.settings.copy_articles.clone().into_any_element(),
         ],
-    ))
-    .child(path_row(
+    )))
+    .child(div().mt(px(BLOCK_GAP)).child(path_row(
         "码表文件",
         &app.settings.dict_field,
         palette,
@@ -278,7 +280,7 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
             app.settings.browse_dict.clone().into_any_element(),
             app.settings.reload_dict.clone().into_any_element(),
         ],
-    ))
+    )))
     .into_any_element()
 }
 
@@ -291,7 +293,6 @@ fn path_row(
     v_flex()
         .w_full()
         .gap(px(4.))
-        .mt(px(4.))
         .child(div().text_sm().text_color(palette.text).child(label))
         .child(
             h_flex()
@@ -319,7 +320,7 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
     .child(
         h_flex()
             .w_full()
-            .mt(px(8.))
+            .mt(px(BLOCK_GAP_FIRST))
             .child(div().w(quarter).child(field_column(
                 "字号",
                 palette,
@@ -341,14 +342,14 @@ fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>
         h_flex()
             .w_full()
             .items_center()
-            .mt(px(4.))
+            .mt(px(BLOCK_GAP_FIRST))
             .child(app.add_ai_button.clone()),
     )
     .child(
         div()
             .w_full()
             .h(px(TABLE_HEIGHT))
-            .mt(px(6.))
+            .mt(px(BLOCK_GAP))
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )
     .into_any_element()

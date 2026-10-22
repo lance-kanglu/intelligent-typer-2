@@ -9,7 +9,8 @@ use gpui_kit::*;
 use crate::app::{AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{
-    Nav, equal_column_width, field_column, page_body, page_nav, section, section_with_desc_color,
+    BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
+    section, section_with_desc_color,
 };
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
@@ -317,7 +318,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
             .id("article-table-drop")
             .w_full()
             .h(px(TABLE_HEIGHT))
-            .mt(px(8.))
+            .mt(px(BLOCK_GAP_FIRST))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);
             }))
@@ -332,7 +333,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
             .w_full()
             .items_center()
             .justify_between()
-            .mt(px(4.))
+            .mt(px(BLOCK_GAP))
             .child(
                 h_flex()
                     .items_center()
@@ -377,7 +378,7 @@ fn article_editor_section(
     .child(
         v_flex()
             .w_full()
-            .mt(px(8.))
+            .mt(px(BLOCK_GAP_FIRST))
             .gap(px(4.))
             .child(label("文章标题", palette))
             .child(app.editor.title.field.clone()),
@@ -385,6 +386,7 @@ fn article_editor_section(
     .child(
         v_flex()
             .w_full()
+            .mt(px(BLOCK_GAP))
             .gap(px(4.))
             .child(label("文章内容", palette))
             .child(app.editor.content.field.clone()),
@@ -392,6 +394,7 @@ fn article_editor_section(
     .child(
         v_flex()
             .w_full()
+            .mt(px(BLOCK_GAP))
             .gap(px(6.))
             .child(label("文章信息", palette))
             .child(
@@ -440,6 +443,7 @@ fn article_editor_section(
             .items_center()
             .justify_between()
             .gap(px(8.))
+            .mt(px(BLOCK_GAP))
             .child(
                 h_flex()
                     .items_center()
@@ -504,7 +508,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
                 .w_full()
                 .items_end()
                 .gap(px(16.))
-                .mt(px(8.))
+                .mt(px(BLOCK_GAP_FIRST))
                 .child(div().w(quarter).child(field_column(
                     "AI 配置",
                     palette,
@@ -528,6 +532,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
         .child(
             v_flex()
                 .w_full()
+                .mt(px(BLOCK_GAP))
                 .gap(px(4.))
                 .child(label("目标字词", palette))
                 .child(app.ai.units.field.clone()),
@@ -537,6 +542,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
                 .w_full()
                 .items_center()
                 .gap(px(12.))
+                .mt(px(BLOCK_GAP))
                 .child(app.ai.tokenize_button.clone())
                 .child(div().text_sm().child(app.ai.keep_check.clone())),
         )
@@ -545,6 +551,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
                 .w_full()
                 .items_end()
                 .gap(px(16.))
+                .mt(px(BLOCK_GAP))
                 .child(div().w(quarter).child(field_column(
                     "覆盖要求",
                     palette,
@@ -559,6 +566,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
         .child(
             v_flex()
                 .w_full()
+                .mt(px(BLOCK_GAP))
                 .gap(px(4.))
                 .child(label("主题", palette))
                 .child(app.ai.topic.field.clone()),
@@ -566,6 +574,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
         .child(
             v_flex()
                 .w_full()
+                .mt(px(BLOCK_GAP))
                 .gap(px(4.))
                 .child(label("提示词", palette))
                 .child(app.ai.prompt.field.clone()),
@@ -575,6 +584,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
                 .w_full()
                 .items_center()
                 .gap(px(12.))
+                .mt(px(BLOCK_GAP))
                 .child(app.generate_button.clone())
                 .when(app.ai.generating, |this| {
                     this.child(div().text_xs().text_color(palette.muted).child("正在生成…"))
@@ -603,6 +613,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
     blocks = blocks.child(
         v_flex()
             .w_full()
+            .mt(px(BLOCK_GAP_FIRST))
             .gap(px(6.))
             .child(label("码表情况", palette))
             .child(
@@ -635,6 +646,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
     blocks = blocks.child(
         v_flex()
             .w_full()
+            .mt(px(BLOCK_GAP))
             .gap(px(6.))
             .child(label("码长分析", palette))
             .child(
@@ -660,6 +672,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text)
+                    .mt(px(BLOCK_GAP))
                     .child(format!("分析结果 ({} 码)", code_len)),
             )
             .child(analysis_table(app));
@@ -690,6 +703,7 @@ fn analysis_table(app: &AppView) -> AnyElement {
     div()
         .w_full()
         .h(px(height))
+        .mt(px(BLOCK_GAP))
         .child(
             DataTable::new(&app.analysis_table)
                 .stripe(true)
