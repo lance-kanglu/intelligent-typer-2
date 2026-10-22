@@ -2046,7 +2046,6 @@ impl Render for AppView {
         div()
             .relative()
             .size_full()
-            .font(crate::theme::font_chain())
             .on_key_down(cx.listener(Self::on_key_down))
             .when(!mica, |this| this.bg(palette.panel))
             .child(

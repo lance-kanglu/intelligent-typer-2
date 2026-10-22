@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{h_flex, v_flex};
@@ -383,8 +384,6 @@ fn article_text(
 
     let base = TextStyle {
         color: palette.article_dim,
-        font_family: crate::theme::primary_font().into(),
-        font_fallbacks: Some(crate::theme::font_fallbacks()),
         font_size: px(size).into(),
         line_height: relative(layout::ARTICLE_LINE_HEIGHT),
         ..Default::default()
@@ -404,7 +403,6 @@ fn input_panel(
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let size = app.font_size();
-    let _ = cx;
     div()
         .id("input-panel")
         .relative()
@@ -426,7 +424,7 @@ fn input_panel(
                 .appearance(false)
                 .bordered(false)
                 .h_full()
-                .font(crate::theme::font_chain())
+                .font_family(cx.theme().font_family.clone())
                 .text_size(px(size))
                 .line_height(relative(layout::ARTICLE_LINE_HEIGHT))
                 .text_color(palette.input_text),
@@ -618,8 +616,6 @@ fn shape_row_table(
     wrap_width: f32,
 ) -> Option<layout::RowTable> {
     let style = TextStyle {
-        font_family: crate::theme::primary_font().into(),
-        font_fallbacks: Some(crate::theme::font_fallbacks()),
         font_size: px(font_size).into(),
         line_height: relative(layout::ARTICLE_LINE_HEIGHT),
         ..Default::default()

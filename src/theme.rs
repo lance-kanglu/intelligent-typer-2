@@ -19,34 +19,6 @@ pub const NAV_BG_DARK: u32 = 0x191919;
 /// 深色模式下主体区底色。
 pub const BODY_BG_DARK: u32 = 0x0f0f0f;
 
-/// 界面字体链：拉丁与数字走 Segoe UI，中文落到第一个装了的字体。
-pub const FONT_FAMILIES: [&str; 5] = [
-    "Segoe UI",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "Noto Sans SC",
-    "Noto Sans CJK SC",
-];
-
-/// 主字体家族名。
-pub fn primary_font() -> &'static str {
-    FONT_FAMILIES[0]
-}
-
-/// 回退列表 (主字体之后的那几个)。
-pub fn font_fallbacks() -> FontFallbacks {
-    FontFallbacks::from_fonts(FONT_FAMILIES[1..].iter().map(|s| s.to_string()).collect())
-}
-
-/// 主字体 + 回退的完整链，挂在窗口根元素与录入框上。
-pub fn font_chain() -> Font {
-    Font {
-        family: primary_font().into(),
-        fallbacks: Some(font_fallbacks()),
-        ..Default::default()
-    }
-}
-
 /// 启动主题的解析结果：深浅色跟系统走，主色取系统主题色。
 #[derive(Clone, Copy)]
 pub struct StartupTheme {
@@ -187,7 +159,6 @@ pub fn apply_mode(mode: ThemeMode, primary: Option<u32>, cx: &mut App) -> Palett
 /// 看不出高亮，也当不了主按钮的渐变描边。
 fn apply_primary(primary: Option<u32>, cx: &mut App) {
     Theme::update(cx, |theme| {
-        theme.font_family = primary_font().into();
         let accent: Hsla = match primary {
             Some(hex) => rgb(hex).into(),
             None if theme.mode.is_dark() => rgb(0x5b9cf8).into(),
