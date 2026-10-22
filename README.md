@@ -2,7 +2,7 @@
 
 由 Rime 码表驱动的中文跟打器：**读取 Rime 码表 → 实时提示当前字词编码 → 用系统输入法逐字打出 → 统计速度、正确率与不熟字词**，并提供文章管理、AI 生成与按码长拼篇三种造文章的方式。Windows 桌面应用，界面用 GPUI + GPUI Kit。
 
-> 当前版本：**v2** (版本号以 `Cargo.toml` 为准)
+> 当前版本：**v2.0.1** (版本号以 `Cargo.toml` 为准)
 
 ## 部署流程
 
@@ -30,6 +30,18 @@ cargo build --release
 # 3. 运行
 .\target\release\IntelligentTyper2.exe
 ```
+
+### 打包安装 (可选)
+
+需要分发时用 `utils` 下的三个 PowerShell 脚本：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `utils\build.ps1` | `cargo build --release`，产物归到 `dist\`，并自检 GUI 子系统与图标资源 |
+| `utils\drop.ps1` | 压缩 `Setup.7z`，用 Gen-InstallScript3 生成 `Setup.ps1` + `Setup.cmd`，放到桌面 `IntelligentTyper2\` |
+| `utils\install.ps1` | 依次执行 build → drop，并在新窗口启动 `Setup.cmd` |
+
+运行前需要 PATH 里有 `7za.exe` 与 `Gen-InstallScript3.exe`。安装后的桌面快捷方式名为「智能跟打器」。
 
 > **注意：** 首次运行会在小狼毫的用户目录 (`%APPDATA%\Rime`) 里顺着 `default.custom.yaml` 的 `schema_list` 找码表；找不到时请到「设置 → 路径 → 码表文件」手动选择。
 
@@ -105,6 +117,12 @@ cargo build --release
 - **不熟字词文章被删掉了**：下次打错或打得慢时程序会自动重建它。
 
 ## 更新说明
+
+### v2.0.1
+
+- 统一文章页与设置页的数据表格、垂直间距与 AI 生成表单布局；
+- 打字页侧栏标题与数值加粗，不熟字词改为只读且撑满高度的多行输入框，文章区与录入区之间可拖拽调整高度；
+- 去掉 exe 的控制台窗口，新增 `utils` 打包安装三脚本，桌面快捷方式名为「智能跟打器」。
 
 ### v2
 
