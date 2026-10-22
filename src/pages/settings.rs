@@ -206,23 +206,12 @@ impl TableDelegate for AiConfigTable {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
         v_flex()
             .size_full()
             .items_center()
             .justify_center()
-            .gap(px(6.))
-            .text_sm()
-            .child(
-                Icon::new(IconName::Inbox)
-                    .size_12()
-                    .text_color(muted.opacity(0.6)),
-            )
-            .child(
-                div()
-                    .text_color(muted)
-                    .child("还没有配置：点上面的「新增配置」"),
-            )
+            .text_color(cx.theme().muted_foreground.opacity(0.6))
+            .child(Icon::new(IconName::Inbox).size_12())
     }
 }
 
@@ -322,24 +311,11 @@ fn typing_section(app: &AppView, palette: Palette) -> AnyElement {
         "文章区与录入区共用这个字号，两边永远保持一致",
         palette,
     )
-    .child(
-        h_flex()
-            .w_full()
-            .gap(px(16.))
-            .mt(px(8.))
-            .child(field_column("字号", palette, app.settings.font_select.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child(format!(
-                        "当前 {} 号 ({}px)，小 / 标准 / 较大 / 大分别对应 text_sm / text_base / text_lg / text_xl",
-                        app.config.ui.font_tier.label(),
-                        app.config.ui.font_tier.px()
-                    )),
-            ),
-    )
+    .child(h_flex().w_full().mt(px(8.)).child(field_column(
+        "字号",
+        palette,
+        app.settings.font_select.clone(),
+    )))
     .into_any_element()
 }
 
