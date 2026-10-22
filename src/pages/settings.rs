@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::article::OrderMode;
-use crate::config::{AutoSpaceMode, FontTier, native_path};
+use crate::config::{AutoSpaceMode, FontTier, InputHeightMode, native_path};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav, section,
 };
@@ -245,6 +245,13 @@ pub fn settings_page(
                 .unwrap_or(0),
             &app.settings.auto_space_select,
         ),
+        (
+            InputHeightMode::all()
+                .iter()
+                .position(|mode| *mode == ui.input_height_mode)
+                .unwrap_or(0),
+            &app.settings.input_height_select,
+        ),
     ];
     for (index, select) in selections {
         select.update(cx, |select, cx| {
@@ -338,7 +345,7 @@ fn path_row(
 fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     section(
         "打字",
-        "字号是文章区与录入区共用的，文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打",
+        "字号是文章区与录入区共用的，文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打，录入区高度决定分隔条能不能拖动",
         palette,
     )
     .child(
@@ -366,6 +373,18 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
                 "自动空格",
                 palette,
                 app.settings.auto_space_select.clone(),
+            ))),
+    )
+    .child(
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(16.))
+            .mt(px(BLOCK_GAP))
+            .child(div().w(quarter).child(field_column(
+                "录入区高度",
+                palette,
+                app.settings.input_height_select.clone(),
             ))),
     )
     .into_any_element()

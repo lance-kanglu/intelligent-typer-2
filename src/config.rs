@@ -274,6 +274,30 @@ impl AutoSpaceMode {
     }
 }
 
+/// 「录入区高度」：默认随窗口取固定比例，或自定义拖动并记住高度。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputHeightMode {
+    /// 默认：按窗口高度取固定比例，分隔条不可拖动。
+    #[default]
+    Default,
+    /// 自定义：拖动分隔条调整高度，松手后落盘。
+    Custom,
+}
+
+impl InputHeightMode {
+    pub fn all() -> [InputHeightMode; 2] {
+        [InputHeightMode::Default, InputHeightMode::Custom]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            InputHeightMode::Default => "默认",
+            InputHeightMode::Custom => "自定义",
+        }
+    }
+}
+
 /// 默认提示词：可在「设置 → 提示词」里修改，文章页的提示词框只是临时覆盖。
 pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
 
@@ -289,6 +313,10 @@ pub struct UiConfig {
     pub hint_mode: HintMode,
     /// 自动空格：目标里的空白要不要由程序完成。
     pub auto_space: AutoSpaceMode,
+    /// 录入区高度：默认随窗口，或自定义拖动。
+    pub input_height_mode: InputHeightMode,
+    /// 自定义模式记住的录入区高度 (逻辑像素)；默认模式忽略。
+    pub input_height: f32,
     /// 打字页左栏是否显示。
     pub show_left_panel: bool,
     /// 打字页右栏是否显示。
@@ -310,6 +338,8 @@ impl Default for UiConfig {
             order_mode: OrderMode::default(),
             hint_mode: HintMode::default(),
             auto_space: AutoSpaceMode::default(),
+            input_height_mode: InputHeightMode::default(),
+            input_height: 0.0,
             show_left_panel: true,
             show_right_panel: true,
             ai_provider: String::new(),
@@ -424,6 +454,15 @@ mod tests {
         assert_eq!(ui.order_mode, OrderMode::Normal, "默认正常顺序");
         assert_eq!(ui.hint_mode, HintMode::Shortest, "默认最短匹配");
         assert_eq!(ui.auto_space, AutoSpaceMode::Off, "默认不自动空格");
+        assert_eq!(
+            ui.input_height_mode,
+            InputHeightMode::Default,
+            "默认按窗口取录入区高度"
+        );
+        assert_eq!(
+            InputHeightMode::all().map(|mode| mode.label()),
+            ["默认", "自定义"]
+        );
     }
 
     /// 默认提示词随配置落盘；旧配置没有这个字段时回落到内置文案。

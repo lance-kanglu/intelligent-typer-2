@@ -21,7 +21,7 @@ use gpui_kit_skeuomorph::{
 
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, UNFAMILIAR_TITLE};
-use crate::config::{AiProvider, AutoSpaceMode, Config, FontTier, Paths};
+use crate::config::{AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths};
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
 use crate::platform::{self, KeyListener, TitlebarAppearance};
@@ -388,6 +388,8 @@ pub struct SettingsPanel {
     pub hint_select: Entity<GradientSelect>,
     /// 「自动空格」：关闭 / 总是开启 / 仅分词乱序时开启。
     pub auto_space_select: Entity<GradientSelect>,
+    /// 「录入区高度」：默认 / 自定义。
+    pub input_height_select: Entity<GradientSelect>,
     /// 「设置 → 提示词」里的默认提示词，落盘；文章页的提示词框是它的临时副本。
     pub prompt: AreaField,
     pub pending_ai: Option<PendingAi>,
@@ -543,6 +545,26 @@ impl SettingsPanel {
             "可用 {{主题}} 这样的占位符",
             6,
         );
+        let initial_input_height = config.ui.input_height_mode;
+        let input_height_select = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(200.), InputHeightMode::all().map(|mode| mode.label()))
+                    .selected(
+                        InputHeightMode::all()
+                            .iter()
+                            .position(|mode| *mode == initial_input_height)
+                            .unwrap_or(0),
+                    )
+                    .on_select(move |index, _window, cx| {
+                        let Some(mode) = InputHeightMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
+                            .ok();
+                    })
+            })
+        };
         Self {
             config_field,
             articles_field,
@@ -551,6 +573,7 @@ impl SettingsPanel {
             order_select,
             hint_select,
             auto_space_select,
+            input_height_select,
             prompt,
             pending_ai: None,
             testing_ai: false,
@@ -1408,6 +1431,16 @@ impl AppView {
         }
         self.sync_capture(window, cx);
         self.set_status(format!("自动空格已切到「{}」", mode.label()), cx);
+    }
+
+    /// 设置页 / 快捷设置「录入区高度」：默认按窗口取固定比例，自定义用记住的高度。
+    pub fn set_input_height_mode(&mut self, mode: InputHeightMode, cx: &mut Context<Self>) {
+        if self.config.ui.input_height_mode == mode {
+            return;
+        }
+        self.config.ui.input_height_mode = mode;
+        self.save_config(cx);
+        self.set_status(format!("录入区高度已切到「{}」", mode.label()), cx);
     }
 
     /// 把录入框里的文字同步给引擎，并把「自动空格」该补的空白真的插进框里。

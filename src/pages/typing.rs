@@ -15,13 +15,13 @@ use gpui_kit::*;
 
 use crate::app::{AppView, ScrollKey};
 use crate::article::OrderMode;
-use crate::config::{AutoSpaceMode, FontTier};
+use crate::config::{AutoSpaceMode, FontTier, InputHeightMode};
 use crate::pages::Page;
 use crate::theme::Palette;
 use crate::typing::{CharState, HintMode};
 use crate::ui::layout;
 
-/// 「快捷设置」面板的宽度：四组单选框排在一列，最长的「仅分词乱序时开启」也放得下。
+/// 「快捷设置」面板的宽度：五组单选框排在一列，最长的「仅分词乱序时开启」也放得下。
 const QUICK_SETTINGS_WIDTH: f32 = 360.;
 
 pub fn typing_page(
@@ -273,7 +273,7 @@ fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyElemen
         .into_any_element()
 }
 
-/// 面板本体：四组单选框，分别对应设置页「打字」的四个下拉菜单。
+/// 面板本体：五组单选框，分别对应设置页「打字」的五个下拉菜单。
 fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
     let weak = cx.entity().downgrade();
     let ui = &app.config.ui;
@@ -346,6 +346,23 @@ fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppVie
         })
         .collect::<Vec<_>>();
 
+    let input_height_options = InputHeightMode::all()
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let weak = weak.clone();
+            quick_radio(
+                ("quick-input-height", index),
+                mode.label(),
+                ui.input_height_mode == mode,
+                move |_window, cx| {
+                    weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
+                        .ok();
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+
     v_flex()
         .id("quick-settings-panel")
         .absolute()
@@ -362,6 +379,7 @@ fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppVie
         .child(quick_group("文章字词", palette, order_options))
         .child(quick_group("高亮字词", palette, hint_options))
         .child(quick_group("自动空格", palette, auto_space_options))
+        .child(quick_group("录入区高度", palette, input_height_options))
         .into_any_element()
 }
 
@@ -431,15 +449,63 @@ fn split_handle(
 fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let viewport_h = window.viewport_size().height.as_f32();
-    // 录入区的初始高度；之后由分隔条拖动决定，面板组自己保存尺寸。
-    let input_h = (viewport_h * 0.34).clamp(150., 320.);
-    div()
+    // 默认高度：按窗口高度的固定比例；自定义模式换成拖动记住的高度。
+    let default_h = (viewport_h * 0.34).clamp(150., 320.);
+    if app.config.ui.input_height_mode != InputHeightMode::Custom {
+        return v_flex()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(article_panel(app, window, cx)),
+            )
+            // 静态分隔线：默认模式保留这条线，但不接拖动。
+            .child(div().w_full().h(px(1.)).flex_shrink_0().bg(palette.border))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(default_h))
+                    .flex_shrink_0()
+                    .child(input_panel(app, palette, cx)),
+            )
+            .into_any_element();
+    }
+
+    let saved = if app.config.ui.input_height > 0.0 {
+        app.config.ui.input_height.clamp(120., 400.)
+    } else {
+        default_h
+    };
+    let weak = cx.entity().downgrade();
+    v_flex()
         .flex_1()
         .min_w(px(0.))
         .h_full()
         .child(
             v_resizable("typing-center-split")
                 .with_handle_appearance(Rc::new(split_handle))
+                .on_resize(move |state, _window, cx| {
+                    let height = state
+                        .read(cx)
+                        .sizes()
+                        .get(1)
+                        .map(|size| size.as_f32())
+                        .unwrap_or(0.0);
+                    if height <= 0.0 {
+                        return;
+                    }
+                    weak.update(cx, |this, cx| {
+                        if (this.config.ui.input_height - height).abs() > 0.5 {
+                            this.config.ui.input_height = height;
+                            this.save_config(cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
                 .child(
                     resizable_panel()
                         .size_range(px(120.)..px(2000.))
@@ -447,7 +513,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                 )
                 .child(
                     resizable_panel()
-                        .size(px(input_h))
+                        .size(px(saved))
                         .size_range(px(120.)..px(400.))
                         .child(input_panel(app, palette, cx)),
                 ),
