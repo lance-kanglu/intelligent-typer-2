@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::{resizable_panel, v_resizable};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::scroll::Scrollbar;
@@ -57,6 +58,7 @@ fn left_column(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
 fn panel_title(text: &'static str, palette: Palette) -> AnyElement {
     div()
         .text_sm()
+        .font_weight(FontWeight::BOLD)
         .text_color(palette.text)
         .child(text)
         .into_any_element()
@@ -76,6 +78,7 @@ fn info_row(label: &'static str, value: String, palette: Palette, wrap: bool) ->
                 .min_w(px(0.))
                 .text_right()
                 .when(!wrap, |this| this.truncate())
+                .font_weight(FontWeight::BOLD)
                 .text_color(palette.muted)
                 .child(value),
         )
@@ -105,18 +108,21 @@ fn composition_row(article: &crate::article::Article, palette: Palette) -> AnyEl
                 .gap(px(4.))
                 .child(
                     div()
+                        .font_weight(FontWeight::BOLD)
                         .text_color(palette.accent_bright)
                         .child(format!("{level1:.1}%")),
                 )
                 .child(div().text_color(palette.muted).child("·"))
                 .child(
                     div()
+                        .font_weight(FontWeight::BOLD)
                         .text_color(palette.success)
                         .child(format!("{level2:.1}%")),
                 )
                 .child(div().text_color(palette.muted).child("·"))
                 .child(
                     div()
+                        .font_weight(FontWeight::BOLD)
                         .text_color(palette.warning)
                         .child(format!("{other:.1}%")),
                 ),
@@ -179,7 +185,7 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
     let current = hint
         .as_ref()
         .map(|hint| hint.text.clone())
-        .unwrap_or_else(|| "—".into());
+        .unwrap_or_default();
     let codes = hint
         .as_ref()
         .map(|hint| hint.codes.join(" "))
@@ -199,26 +205,8 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .gap(px(6.))
         .child(panel_title("提示信息", palette))
         .child(div().text_xl().text_color(palette.text).child(current))
-        .child(info_row(
-            "编码",
-            if codes.is_empty() {
-                "—".into()
-            } else {
-                codes
-            },
-            palette,
-            true,
-        ))
-        .child(info_row(
-            "重码",
-            if others.is_empty() {
-                "—".into()
-            } else {
-                others
-            },
-            palette,
-            true,
-        ))
+        .child(info_row("编码", codes, palette, true))
+        .child(info_row("重码", others, palette, true))
         .into_any_element()
 }
 
@@ -245,28 +233,7 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
                 .w_full()
                 .px(px(8.))
                 .pb(px(8.))
-                // skeuomorph 的双层边框输入框没有「只读」形态，而这一块要求能选中、
-                // 能复制、只是不能改，所以用 gpui 的只读 Textarea，外面套一层同口径的
-                // 边框与底色，看上去仍是一个文本框。
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(palette.border)
-                        .bg(palette.panel)
-                        .p(px(6.))
-                        .child(
-                            gpui_kit::component::input::Textarea::new(&app.unfamiliar_view)
-                                .readonly(true)
-                                .appearance(false)
-                                .bordered(false)
-                                .h_full()
-                                .text_size(px(12.))
-                                .line_height(relative(1.6))
-                                .text_color(palette.text),
-                        ),
-                ),
+                .child(app.unfamiliar_field.clone()),
         )
         .into_any_element()
 }
@@ -276,13 +243,26 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
 fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let viewport_h = window.viewport_size().height.as_f32();
+    // 录入区的初始高度；之后由分隔条拖动决定，面板组自己保存尺寸。
     let input_h = (viewport_h * 0.34).clamp(150., 320.);
-    v_flex()
+    div()
         .flex_1()
         .min_w(px(0.))
         .h_full()
-        .child(article_panel(app, window, cx))
-        .child(input_panel(app, palette, input_h, cx))
+        .child(
+            v_resizable("typing-center-split")
+                .child(
+                    resizable_panel()
+                        .size_range(px(120.)..px(2000.))
+                        .child(article_panel(app, window, cx)),
+                )
+                .child(
+                    resizable_panel()
+                        .size(px(input_h))
+                        .size_range(px(120.)..px(400.))
+                        .child(input_panel(app, palette, cx)),
+                ),
+        )
         .into_any_element()
 }
 
@@ -396,19 +376,14 @@ fn article_text(
         .into_any_element()
 }
 
-fn input_panel(
-    app: &AppView,
-    palette: Palette,
-    height: f32,
-    cx: &mut Context<AppView>,
-) -> AnyElement {
+fn input_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
     let size = app.font_size();
     div()
         .id("input-panel")
         .relative()
         .w_full()
-        .h(px(height))
-        .flex_shrink_0()
+        .h_full()
+        .min_h(px(0.))
         .overflow_hidden()
         .border_t_1()
         .border_color(palette.border)
@@ -492,15 +467,19 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
                 .justify_between()
                 .text_xs()
                 .child(div().text_color(palette.muted).child(label))
-                .child(div().text_color(color).child(value))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color)
+                        .child(value),
+                )
                 .into_any_element()
         }))
         .when_some(metrics, |this, _| {
             this.child(
                 v_flex()
                     .w_full()
-                    .gap(px(6.))
-                    .pt(px(2.))
+                    .gap(px(8.))
                     .child(
                         h_flex()
                             .w_full()
@@ -509,6 +488,7 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
                             .child(div().text_color(palette.muted).child("进度"))
                             .child(
                                 div()
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(palette.accent_bright)
                                     .child(format!("{percent:.1}%")),
                             ),

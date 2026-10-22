@@ -15,7 +15,8 @@ use gpui_kit::component::{ThemeMode, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::{
-    ChoiceCheckbox, GradientButton, GradientSegmented, GradientSelect, ThemeProgress,
+    ChoiceCheckbox, DoubleBorderInput, GradientButton, GradientSegmented, GradientSelect,
+    ThemeProgress,
 };
 
 use crate::article::{Article, ArticleRepo, UNFAMILIAR_TITLE};
@@ -526,6 +527,7 @@ pub struct AppView {
     pub settings: SettingsPanel,
     pub dialog: Option<DialogState>,
     pub unfamiliar_view: Entity<TextareaState>,
+    pub unfamiliar_field: Entity<DoubleBorderInput>,
     keys: KeyListener,
     pub import_button: Entity<GradientButton>,
     pub restore_button: Entity<GradientButton>,
@@ -769,7 +771,9 @@ impl AppView {
         let ai = AiPanel::new(window, cx, &config, weak.clone());
         let dict_panel = DictPanel::new(window, cx);
         let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
-        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx));
+        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx).auto_grow(8, 20));
+        let unfamiliar_field =
+            cx.new(|cx| DoubleBorderInput::new(unfamiliar_view.clone(), window, cx));
         let progress = cx.new(|_| ThemeProgress::new());
 
         let last_article = config.last_article.clone();
@@ -813,6 +817,7 @@ impl AppView {
             settings,
             dialog: None,
             unfamiliar_view,
+            unfamiliar_field,
             keys: KeyListener::new(),
             import_button,
             restore_button,
