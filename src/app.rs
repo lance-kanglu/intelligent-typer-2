@@ -15,13 +15,15 @@ use gpui_kit::component::{ThemeMode, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::{
-    ChoiceCheckbox, DoubleBorderInput, GradientButton, GradientSegmented, GradientSelect,
-    ThemeProgress,
+    ChoiceCheckbox, ChoiceRadioGroup, DoubleBorderInput, GradientButton, GradientSegmented,
+    GradientSelect, ThemeProgress,
 };
 
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, UNFAMILIAR_TITLE};
-use crate::config::{AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths};
+use crate::config::{
+    AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
+};
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
 use crate::platform::{self, KeyListener, TitlebarAppearance};
@@ -376,6 +378,171 @@ impl AiPanel {
     }
 }
 
+/// 打字页「快捷设置」的五组单选。
+pub struct QuickSettings {
+    pub font: Entity<ChoiceRadioGroup>,
+    pub order: Entity<ChoiceRadioGroup>,
+    pub hint: Entity<ChoiceRadioGroup>,
+    pub auto_space: Entity<ChoiceRadioGroup>,
+    pub input_height: Entity<ChoiceRadioGroup>,
+}
+
+impl QuickSettings {
+    fn new(cx: &mut Context<AppView>, weak: WeakEntity<AppView>, config: &Config) -> Self {
+        let font_index = FontTier::all()
+            .iter()
+            .position(|tier| *tier == config.ui.font_tier)
+            .unwrap_or(1);
+        let order_index = OrderMode::all()
+            .iter()
+            .position(|mode| *mode == config.ui.order_mode)
+            .unwrap_or(0);
+        let hint_index = HintMode::all()
+            .iter()
+            .position(|mode| *mode == config.ui.hint_mode)
+            .unwrap_or(0);
+        let auto_space_index = AutoSpaceMode::all()
+            .iter()
+            .position(|mode| *mode == config.ui.auto_space)
+            .unwrap_or(0);
+        let input_height_index = InputHeightMode::all()
+            .iter()
+            .position(|mode| *mode == config.ui.input_height_mode)
+            .unwrap_or(0);
+
+        let font = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceRadioGroup::new(cx, FontTier::all().map(|tier| tier.label()))
+                    .selected(font_index)
+                    .on_change(move |index, cx| {
+                        let Some(tier) = FontTier::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
+                            .ok();
+                    })
+            })
+        };
+        let order = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceRadioGroup::new(cx, OrderMode::all().map(|mode| mode.label()))
+                    .selected(order_index)
+                    .on_change(move |index, cx| {
+                        let Some(mode) = OrderMode::all().get(index).copied() else {
+                            return;
+                        };
+                        let window = cx.active_window();
+                        let weak = weak.clone();
+                        cx.defer(move |cx| {
+                            let Some(window) = window else {
+                                return;
+                            };
+                            let _ = window.update(cx, |_, window, cx| {
+                                weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
+                                    .ok();
+                            });
+                        });
+                    })
+            })
+        };
+        let hint = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceRadioGroup::new(cx, HintMode::all().map(|mode| mode.label()))
+                    .selected(hint_index)
+                    .on_change(move |index, cx| {
+                        let Some(mode) = HintMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
+                            .ok();
+                    })
+            })
+        };
+        let auto_space = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceRadioGroup::new(cx, AutoSpaceMode::all().map(|mode| mode.label()))
+                    .selected(auto_space_index)
+                    .on_change(move |index, cx| {
+                        let Some(mode) = AutoSpaceMode::all().get(index).copied() else {
+                            return;
+                        };
+                        let window = cx.active_window();
+                        let weak = weak.clone();
+                        cx.defer(move |cx| {
+                            let Some(window) = window else {
+                                return;
+                            };
+                            let _ = window.update(cx, |_, window, cx| {
+                                weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
+                                    .ok();
+                            });
+                        });
+                    })
+            })
+        };
+        let input_height = {
+            let weak = weak.clone();
+            cx.new(move |cx| {
+                ChoiceRadioGroup::new(cx, InputHeightMode::all().map(|mode| mode.label()))
+                    .selected(input_height_index)
+                    .on_change(move |index, cx| {
+                        let Some(mode) = InputHeightMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
+                            .ok();
+                    })
+            })
+        };
+
+        Self {
+            font,
+            order,
+            hint,
+            auto_space,
+            input_height,
+        }
+    }
+
+    pub(crate) fn sync(&self, ui: &UiConfig, cx: &mut App) {
+        let font = FontTier::all()
+            .iter()
+            .position(|tier| *tier == ui.font_tier)
+            .unwrap_or(1);
+        let order = OrderMode::all()
+            .iter()
+            .position(|mode| *mode == ui.order_mode)
+            .unwrap_or(0);
+        let hint = HintMode::all()
+            .iter()
+            .position(|mode| *mode == ui.hint_mode)
+            .unwrap_or(0);
+        let auto_space = AutoSpaceMode::all()
+            .iter()
+            .position(|mode| *mode == ui.auto_space)
+            .unwrap_or(0);
+        let input_height = InputHeightMode::all()
+            .iter()
+            .position(|mode| *mode == ui.input_height_mode)
+            .unwrap_or(0);
+
+        self.font
+            .update(cx, |group, cx| group.set_selected(font, cx));
+        self.order
+            .update(cx, |group, cx| group.set_selected(order, cx));
+        self.hint
+            .update(cx, |group, cx| group.set_selected(hint, cx));
+        self.auto_space
+            .update(cx, |group, cx| group.set_selected(auto_space, cx));
+        self.input_height
+            .update(cx, |group, cx| group.set_selected(input_height, cx));
+    }
+}
+
 /// 设置页的表单与挂起状态。
 pub struct SettingsPanel {
     pub config_field: TextField,
@@ -647,6 +814,7 @@ pub struct AppView {
     pub article: Option<Article>,
     pub session: Option<Session>,
     pub typing: TypingView,
+    pub quick_settings: QuickSettings,
     pub editor: ArticleEditor,
     pub ai: AiPanel,
     pub dict_panel: DictPanel,
@@ -906,6 +1074,7 @@ impl AppView {
             })
         };
         let typing = TypingView::new(window, cx);
+        let quick_settings = QuickSettings::new(cx, weak.clone(), &config);
         let editor = ArticleEditor::new(window, cx);
         let ai = AiPanel::new(window, cx, &config, weak.clone());
         let dict_panel = DictPanel::new(window, cx);
@@ -955,6 +1124,7 @@ impl AppView {
             article: None,
             session: None,
             typing,
+            quick_settings,
             editor,
             ai,
             dict_panel,

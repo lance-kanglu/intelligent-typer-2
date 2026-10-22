@@ -7,22 +7,21 @@ use gpui_kit::base::{ResizeHandleContext, resizable_panel, v_resizable};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::ThemeStyled as _;
 use gpui_kit::component::input::Editor;
-use gpui_kit::component::radio::Radio;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_kit_skeuomorph::ChoiceRadioGroup;
 
 use crate::app::{AppView, ScrollKey};
-use crate::article::OrderMode;
-use crate::config::{AutoSpaceMode, FontTier, InputHeightMode};
+use crate::config::InputHeightMode;
 use crate::pages::Page;
 use crate::theme::Palette;
-use crate::typing::{CharState, HintMode};
+use crate::typing::CharState;
 use crate::ui::layout;
 
-/// 「快捷设置」面板的宽度：五组单选框排在一列，最长的「仅分词乱序时开启」也放得下。
-const QUICK_SETTINGS_WIDTH: f32 = 360.;
+/// 「快捷设置」面板的宽度：五组单选并排成五列，最长的「仅分词乱序时开启」也放得下。
+const QUICK_SETTINGS_WIDTH: f32 = 540.;
 
 pub fn typing_page(
     app: &mut AppView,
@@ -273,120 +272,58 @@ fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyElemen
         .into_any_element()
 }
 
-/// 面板本体：五组单选框，分别对应设置页「打字」的五个下拉菜单。
+/// 面板本体：五组单选，分别对应设置页「打字」的五个下拉菜单。
 fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
-    let weak = cx.entity().downgrade();
-    let ui = &app.config.ui;
-
-    let font_options = FontTier::all()
-        .into_iter()
-        .enumerate()
-        .map(|(index, tier)| {
-            let weak = weak.clone();
-            quick_radio(
-                ("quick-font", index),
-                tier.label(),
-                ui.font_tier == tier,
-                move |_window, cx| {
-                    weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
-                        .ok();
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let order_options = OrderMode::all()
-        .into_iter()
-        .enumerate()
-        .map(|(index, mode)| {
-            let weak = weak.clone();
-            quick_radio(
-                ("quick-order", index),
-                mode.label(),
-                ui.order_mode == mode,
-                move |window, cx| {
-                    weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
-                        .ok();
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let hint_options = HintMode::all()
-        .into_iter()
-        .enumerate()
-        .map(|(index, mode)| {
-            let weak = weak.clone();
-            quick_radio(
-                ("quick-hint", index),
-                mode.label(),
-                ui.hint_mode == mode,
-                move |_window, cx| {
-                    weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
-                        .ok();
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let auto_space_options = AutoSpaceMode::all()
-        .into_iter()
-        .enumerate()
-        .map(|(index, mode)| {
-            let weak = weak.clone();
-            quick_radio(
-                ("quick-auto-space", index),
-                mode.label(),
-                ui.auto_space == mode,
-                move |window, cx| {
-                    weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
-                        .ok();
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let input_height_options = InputHeightMode::all()
-        .into_iter()
-        .enumerate()
-        .map(|(index, mode)| {
-            let weak = weak.clone();
-            quick_radio(
-                ("quick-input-height", index),
-                mode.label(),
-                ui.input_height_mode == mode,
-                move |_window, cx| {
-                    weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
-                        .ok();
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-
-    v_flex()
+    app.quick_settings.sync(&app.config.ui, cx);
+    h_flex()
         .id("quick-settings-panel")
         .absolute()
         .top(px(8.))
         .right(px(16.))
         .w(px(QUICK_SETTINGS_WIDTH))
+        .items_start()
+        .gap(px(16.))
         // 与下拉菜单、弹出菜单同一种表面：主题的 popover 底色 + 外圈描边与阴影。
         .popover_style(cx)
         .p(px(16.))
-        .gap(px(14.))
         // 挡住遮罩层：点面板里的空白或单选框都不该收起面板。
         .occlude()
-        .child(quick_group("字号", palette, font_options))
-        .child(quick_group("文章字词", palette, order_options))
-        .child(quick_group("高亮字词", palette, hint_options))
-        .child(quick_group("自动空格", palette, auto_space_options))
-        .child(quick_group("录入区高度", palette, input_height_options))
+        .child(quick_group(
+            "字号",
+            palette,
+            app.quick_settings.font.clone(),
+        ))
+        .child(quick_group(
+            "文章字词",
+            palette,
+            app.quick_settings.order.clone(),
+        ))
+        .child(quick_group(
+            "高亮字词",
+            palette,
+            app.quick_settings.hint.clone(),
+        ))
+        .child(quick_group(
+            "自动空格",
+            palette,
+            app.quick_settings.auto_space.clone(),
+        ))
+        .child(quick_group(
+            "录入区高度",
+            palette,
+            app.quick_settings.input_height.clone(),
+        ))
         .into_any_element()
 }
 
-/// 一组：小标题 + 若干单选框，放不下时整行换行。
-fn quick_group(title: &'static str, palette: Palette, options: Vec<AnyElement>) -> AnyElement {
+/// 一组：小标题 + 一列单选；五组在面板里并排成五列。
+fn quick_group(
+    title: &'static str,
+    palette: Palette,
+    group: Entity<ChoiceRadioGroup>,
+) -> AnyElement {
     v_flex()
-        .w_full()
+        .flex_shrink_0()
         .gap(px(6.))
         .child(
             div()
@@ -395,29 +332,7 @@ fn quick_group(title: &'static str, palette: Palette, options: Vec<AnyElement>) 
                 .text_color(palette.text)
                 .child(title),
         )
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .gap(px(10.))
-                .children(options),
-        )
-        .into_any_element()
-}
-
-/// 一枚单选框：标签字号统一用 `text_sm()`。
-fn quick_radio(
-    id: (&'static str, usize),
-    label: &'static str,
-    checked: bool,
-    on_pick: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    Radio::new(id)
-        .label(label)
-        .checked(checked)
-        .text_sm()
-        .on_change(move |_, window, cx| on_pick(window, cx))
+        .child(div().text_sm().child(group))
         .into_any_element()
 }
 
