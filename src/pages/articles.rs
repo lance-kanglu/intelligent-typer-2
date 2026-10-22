@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
-use crate::app::{AI_MODELS, AppView, DEFAULT_PROMPT};
+use crate::app::{AI_MODELS, AppView, DEFAULT_PROMPT, DEFAULT_TOKENIZE_LIMIT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
@@ -566,7 +566,12 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                         .flex()
                         .items_center()
                         .child(div().text_sm().child(app.ai.manual_check.clone())),
-                ),
+                )
+                .child(div().w(quarter).child(field_column(
+                    "分词上限",
+                    palette,
+                    app.ai.tokenize_limit.field.clone(),
+                ))),
         )
         .child(
             v_flex()
@@ -865,23 +870,24 @@ impl AppView {
             self.set_status("目标字词为空，没有可分词的文字", cx);
             return;
         }
-        let units = crate::cn_seg::segment(trimmed)
-            .into_iter()
-            .filter(|token| {
-                !token.trim().is_empty()
-                    && token.chars().any(|ch| {
-                        crate::rime::analysis::is_han_kana_hangul(ch) || ch.is_alphanumeric()
-                    })
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        if units.is_empty() {
+        let limit = self
+            .ai
+            .tokenize_limit
+            .text(cx)
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .unwrap_or(DEFAULT_TOKENIZE_LIMIT);
+        // 复用「分词乱序」的分组与切词口径，只是不打乱：最后去重并截到上限。
+        let words = crate::article::scramble::unique_words(trimmed, limit);
+        if words.is_empty() {
             self.set_status("没有切出可用的字词", cx);
             return;
         }
-        let units = units.trim().to_string();
-        self.ai.units.set(units.clone(), window, cx);
-        self.set_status("已按词典分词并替换目标字词", cx);
+        let count = words.len();
+        self.ai.units.set(words.join(" "), window, cx);
+        self.set_status(format!("已按词典分词：{count} 个字词"), cx);
     }
 
     pub fn analyze_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -145,68 +145,6 @@ impl Article {
             .map(str::to_string)
             .collect()
     }
-
-    /// 从文章提取练习单元，「AI 生成」的「分词」按钮在用。
-    pub fn practice_units(&self, keep_phrases: bool, limit: usize) -> Vec<String> {
-        if keep_phrases {
-            self.phrase_units(limit)
-        } else {
-            self.char_frequency(crate::rime::analysis::is_han_kana_hangul, limit)
-                .into_iter()
-                .map(|(ch, _)| ch.to_string())
-                .collect()
-        }
-    }
-
-    pub fn char_frequency(&self, keep: impl Fn(char) -> bool, limit: usize) -> Vec<(char, usize)> {
-        let mut map: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
-        for ch in self.content.chars() {
-            if ch.is_whitespace() || !keep(ch) {
-                continue;
-            }
-            *map.entry(ch).or_insert(0) += 1;
-        }
-        let mut list: Vec<(char, usize)> = map.into_iter().collect();
-        list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        list.truncate(limit);
-        list
-    }
-
-    /// 中文文章判定：非空白字符里汉字 (含假名与谚文) 占到两成以上。
-    pub fn is_chinese(&self) -> bool {
-        const HAN_RATIO_PERCENT: usize = 20;
-        let mut total = 0usize;
-        let mut han = 0usize;
-        for ch in self.content.chars() {
-            if ch.is_whitespace() {
-                continue;
-            }
-            total += 1;
-            if crate::rime::analysis::is_han_kana_hangul(ch) {
-                han += 1;
-            }
-        }
-        total > 0 && han * 100 >= total * HAN_RATIO_PERCENT
-    }
-
-    /// 词表：中文文章走分词，其余按标点与空白机械切分。
-    pub fn phrase_units(&self, limit: usize) -> Vec<String> {
-        let tokens: Vec<String> = if self.is_chinese() {
-            crate::cn_seg::segment(&self.content)
-                .into_iter()
-                .filter(|token| is_practice_word(token))
-                .collect()
-        } else {
-            split_on_punctuation(&self.content)
-        };
-        let mut seen: HashSet<String> = HashSet::new();
-        tokens
-            .into_iter()
-            .filter(|token| (2..=8).contains(&token.chars().count()))
-            .filter(|token| seen.insert(token.clone()))
-            .take(limit)
-            .collect()
-    }
 }
 
 /// 文章仓库：内存里保存全部文章，落盘为一篇一个 JSON 文件。

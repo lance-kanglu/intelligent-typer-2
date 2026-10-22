@@ -11,6 +11,10 @@
 //!   乱序 (短组切出来多半是孤零零的「的」「了」，打散之后读不出原来的搭配)。
 //!   最后用单个空格把词与组连成一段。
 //!
+//! 这套「按空白与标点分组 → 中文长组分词 → 空格连接」的口径也被
+//! 「AI 生成 → 分词」复用 ([`unique_words`])：那边不打乱，保持原文顺序，
+//! 最后去重并按「分词上限」截断。
+//!
 //! 乱序**只派生文本、不动原文**：调用方 (`AppView::start_practice`) 拿派生出来的文本
 //! 建会话，文章库里那一份始终是原样。同一个模式每次调用都重新打乱一次，而「重来」
 //! (`AppView::restart`) 只重置会话，所以一轮练习里的顺序是稳定的。
@@ -18,6 +22,7 @@
 //! 随机数出自本文件里的小发生器 ([`Rng`]，splitmix64) —— 只为打乱用，不值得为它
 //! 引入新的依赖。**同一个种子给出同一个结果**，测试据此钉住行为。
 
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -129,31 +134,60 @@ fn shuffle_chars(content: &str, rng: &mut Rng) -> String {
 /// (`chars().count()`)，所以「Rust语言」这种中英混排的组照样会分词。
 const SHORT_GROUP_CHARS: usize = 4;
 
+/// 按空白与标点分组，并按「分词乱序」的口径把中文长组切成词。
+///
+/// 返回「组 → 词」两层结构，顺序与原文一致：中文短组 (不超过
+/// [`SHORT_GROUP_CHARS`] 个字) 与非中文组整组保留，其它中文组走 [`cn_seg`] 分词。
+fn word_groups(content: &str) -> Vec<Vec<String>> {
+    split_on_punctuation(content)
+        .into_iter()
+        .map(|group| {
+            if !has_han(&group) || group.chars().count() <= SHORT_GROUP_CHARS {
+                // 不是中文的组 (英文单词、数字) 原样留着；中文短组同样整组留着，
+                // 不再往下分词 (见上)。
+                vec![group]
+            } else {
+                cn_seg::segment(&group)
+                    .into_iter()
+                    .filter(|word| is_practice_word(word))
+                    .collect()
+            }
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+/// 把文字切成保持原文顺序的词表：去重、丢掉纯标点，最多 `limit` 个。
+///
+/// 这是「AI 生成 → 分词」的入口：分组与切词口径与 [`shuffle_words`] 完全一致，
+/// 只是不打乱；去重保留每个词第一次出现的位置。
+pub fn unique_words(content: &str, limit: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    word_groups(content)
+        .into_iter()
+        .flatten()
+        .filter(|word| {
+            word.chars()
+                .any(|ch| is_han_kana_hangul(ch) || ch.is_alphanumeric())
+        })
+        .filter(|word| seen.insert(word.clone()))
+        .take(limit)
+        .collect()
+}
+
 /// 按空白与标点分组 → 打乱组序 → 中文组内分词后打乱词序 → 用空格连成一段。
 ///
 /// **短中文组不分词**：整组 (不超过 [`SHORT_GROUP_CHARS`] 个字) 原样留着，只跟着组间
 /// 乱序走 —— 免得把「很不错」拆成三个互不相干的孤字。
 fn shuffle_words(content: &str, rng: &mut Rng) -> String {
-    let mut groups = split_on_punctuation(content);
+    let mut groups = word_groups(content);
     rng.shuffle(&mut groups);
 
     let mut out: Vec<String> = Vec::with_capacity(groups.len());
-    for group in groups {
-        if !has_han(&group) || group.chars().count() <= SHORT_GROUP_CHARS {
-            // 不是中文的组 (英文单词、数字) 原样留着，只参与组间乱序；
-            // 中文短组同样整组留着，不再往下分词 (见上)。
-            out.push(group);
-            continue;
-        }
-        let mut words: Vec<String> = cn_seg::segment(&group)
-            .into_iter()
-            .filter(|word| is_practice_word(word))
-            .collect();
-        rng.shuffle(&mut words);
-        out.push(words.join(" "));
+    for mut group in groups {
+        rng.shuffle(&mut group);
+        out.push(group.join(" "));
     }
-    // 整组都是标点时上面会得到空串，别在结果里留下多余的空格。
-    out.retain(|group| !group.is_empty());
     out.join(" ")
 }
 
@@ -343,6 +377,34 @@ mod tests {
         let mut rng = Rng::new(19);
         let out = scramble(text, OrderMode::Words, &mut rng);
         assert!(out.contains("Rust") && out.contains("语言"), "{out}");
+    }
+
+    /// 「AI 生成 → 分词」复用分词乱序的切分口径：组序与词序保持原文，短组不拆。
+    #[test]
+    fn unique_words_reuse_word_mode_grouping_without_shuffling() {
+        let groups = word_groups("春天的脚步近了，很不错 hello world");
+        assert_eq!(groups.len(), 4);
+        assert!(groups[0].len() > 1, "长中文组要分词：{:?}", groups[0]);
+        assert_eq!(groups[0].join(""), "春天的脚步近了");
+        assert_eq!(groups[1], vec!["很不错"]);
+        assert_eq!(groups[2], vec!["hello"]);
+        assert_eq!(groups[3], vec!["world"]);
+    }
+
+    /// 「AI 生成 → 分词」在最后拼词时去重，并按上限截断。
+    #[test]
+    fn unique_words_dedupe_and_stop_at_limit() {
+        let words = unique_words("春天 夏天 春天 秋天 冬天", 3);
+        assert_eq!(words, vec!["春天", "夏天", "秋天"], "保留首次出现的位置");
+
+        let words = unique_words("恭恭敬敬 恭恭敬敬 春天", 10);
+        assert_eq!(words, vec!["恭恭敬敬", "春天"]);
+    }
+
+    /// 「AI 生成 → 分词」不把纯标点片段写进词表。
+    #[test]
+    fn unique_words_drop_punctuation_only_groups() {
+        assert_eq!(unique_words("…… 春天", 10), vec!["春天"]);
     }
 
     /// 设置页下拉菜单的三项：文字与顺序都钉住，配置里的字面量也在这里定。

@@ -192,6 +192,7 @@ pub struct AiPanel {
     pub keep_phrases: bool,
     pub keep_check: Entity<ChoiceCheckbox>,
     pub units: AreaField,
+    pub tokenize_limit: TextField,
     pub coverage: Entity<GradientSelect>,
     pub effort: Entity<GradientSelect>,
     pub topic: TextField,
@@ -201,6 +202,9 @@ pub struct AiPanel {
 }
 
 pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
+
+/// 「分词上限」的默认值：目标字词最多保留多少个词。
+pub const DEFAULT_TOKENIZE_LIMIT: usize = 200;
 
 /// 「模型」下拉的候选，顺序与 `AiPanel::new` 里的初始选中项一致。
 pub const AI_MODELS: [&str; 5] = [
@@ -318,6 +322,8 @@ impl AiPanel {
             })
         };
         let units = AreaField::new(window, cx, "", "要练习的字词，以空格分隔词", 4);
+        let tokenize_limit =
+            TextField::new(window, cx, DEFAULT_TOKENIZE_LIMIT.to_string(), "200", false);
         let coverage = cx.new(|_| {
             GradientSelect::new(
                 px(160.),
@@ -333,13 +339,7 @@ impl AiPanel {
             .selected(1)
         });
         let topic = TextField::new(window, cx, "", "文章主题，可留空", false);
-        let prompt = AreaField::new(
-            window,
-            cx,
-            DEFAULT_PROMPT,
-            "可用 {{主题}} 这样的占位符",
-            6,
-        );
+        let prompt = AreaField::new(window, cx, DEFAULT_PROMPT, "可用 {{主题}} 这样的占位符", 6);
         Self {
             provider,
             provider_names,
@@ -350,6 +350,7 @@ impl AiPanel {
             keep_phrases: true,
             keep_check,
             units,
+            tokenize_limit,
             coverage,
             effort,
             topic,
@@ -1735,19 +1736,16 @@ impl AppView {
         .detach();
     }
 
-    /// 「填充到目标字词」：把「文章内容」输入框里的正文分词后填进「AI 生成 → 目标字词」。
+    /// 「填充到目标字词」：把「文章内容」输入框里的正文原样填进「AI 生成 → 目标字词」。
     ///
     /// 只看这个输入框，不回退到当前练习文章：按钮就在「文章编辑」里，用户填的就是它。
     fn fill_target_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.editor.content_text(cx);
         if content.trim().is_empty() {
-            self.set_error("文章内容为空，没有可填充的字词", cx);
+            self.set_error("文章内容为空，没有可填充的内容", cx);
             return;
         }
-        let words = Article::new("tmp", content, crate::article::ArticleSource::Imported)
-            .practice_units(true, 200)
-            .join(" ");
-        self.ai.units.set(words, window, cx);
+        self.ai.units.set(content, window, cx);
         self.set_status("已把「文章内容」填充到「目标字词」", cx);
     }
 
@@ -1877,8 +1875,7 @@ impl AppView {
             return;
         }
         let name = TextField::small(window, cx, "", "不可留空");
-        let base_url =
-            TextField::small(window, cx, "", "例如 https://api.deepseek.com/v1");
+        let base_url = TextField::small(window, cx, "", "例如 https://api.deepseek.com/v1");
         let api_key = TextField::small_masked(window, cx, "例如 e510a3e3xxxxxxxx");
         let weak = cx.entity().downgrade();
         let test_button = {
@@ -2077,6 +2074,7 @@ impl AppView {
         }
     }
 
+    /// 「填充到目标字词」：把文章的正文原样填进「AI 生成 → 目标字词」。
     pub fn fill_article_to_target(
         &mut self,
         id: &str,
@@ -2086,8 +2084,7 @@ impl AppView {
         let Some(article) = self.repo.get(id) else {
             return;
         };
-        let words = article.practice_units(true, 200).join(" ");
-        self.ai.units.set(words, window, cx);
+        self.ai.units.set(article.content.clone(), window, cx);
         self.set_status(format!("已将《{}》填充到目标字词", article.title), cx);
     }
 
