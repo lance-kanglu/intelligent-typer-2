@@ -449,14 +449,11 @@ impl SettingsPanel {
                             .unwrap_or(1),
                     )
                     .on_select(move |index, _, cx| {
-                        weak.update(cx, |this, cx| {
-                            if let Some(tier) = FontTier::all().get(index).copied() {
-                                this.config.ui.font_tier = tier;
-                                this.save_config(cx);
-                                cx.notify();
-                            }
-                        })
-                        .ok();
+                        let Some(tier) = FontTier::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
+                            .ok();
                     })
             })
         };
@@ -581,6 +578,8 @@ pub struct AppView {
     /// 用户在顶栏手动选过深浅色：运行中不再跟随系统。
     mode_override: bool,
     pub page: Page,
+    /// 顶栏「快捷设置」面板是否展开：这个按钮只在打字页出现。
+    pub quick_settings_open: bool,
     pub status: SharedString,
     pub status_error: bool,
     pub now: Instant,
@@ -606,6 +605,7 @@ pub struct AppView {
     pub unfamiliar_view: Entity<TextareaState>,
     pub unfamiliar_field: Entity<DoubleBorderInput>,
     keys: KeyListener,
+    pub quick_settings_button: Entity<GradientButton>,
     pub import_button: Entity<GradientButton>,
     pub restore_button: Entity<GradientButton>,
     pub undo_button: Entity<GradientButton>,
@@ -768,6 +768,18 @@ impl AppView {
             })
         };
 
+        let quick_settings_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .label("快捷设置")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.toggle_quick_settings(cx))
+                            .ok();
+                    })
+            })
+        };
+
         let import_button = page_button(cx, "导入文章", weak.clone());
         let restore_button = page_button(cx, "恢复内置", weak.clone());
         let undo_button = page_button(cx, "撤销操作", weak.clone());
@@ -871,6 +883,7 @@ impl AppView {
             primary,
             mode_override: forced,
             page,
+            quick_settings_open: false,
             status: SharedString::from("就绪"),
             status_error: false,
             now: Instant::now(),
@@ -900,6 +913,7 @@ impl AppView {
             unfamiliar_view,
             unfamiliar_field,
             keys: KeyListener::new(),
+            quick_settings_button,
             import_button,
             restore_button,
             undo_button,
@@ -1059,8 +1073,34 @@ impl AppView {
         platform::mica_active()
     }
 
+    /// 顶栏「快捷设置」按钮：展开 / 收起面板 (只在打字页可用)。
+    pub fn toggle_quick_settings(&mut self, cx: &mut Context<Self>) {
+        self.quick_settings_open = !self.quick_settings_open;
+        cx.notify();
+    }
+
+    /// 收起「快捷设置」面板：点面板外面、按 Esc 或离开打字页时都走这里。
+    pub fn close_quick_settings(&mut self, cx: &mut Context<Self>) {
+        if self.quick_settings_open {
+            self.quick_settings_open = false;
+            cx.notify();
+        }
+    }
+
+    /// 字号：设置页「打字」的下拉与快捷设置的单选框共用。
+    pub fn set_font_tier(&mut self, tier: FontTier, cx: &mut Context<Self>) {
+        if self.config.ui.font_tier == tier {
+            return;
+        }
+        self.config.ui.font_tier = tier;
+        self.save_config(cx);
+        self.set_status(format!("字号已切到「{}」", tier.label()), cx);
+    }
+
     pub fn set_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        // 「快捷设置」只在打字页出现，离开时把面板一起收起来。
+        self.quick_settings_open = false;
         let left_disabled = !page.has_nav() && page != Page::Typing;
         self.left_toggle
             .update(cx, |toggle, cx| toggle.set_disabled(left_disabled, cx));
@@ -2066,6 +2106,9 @@ impl AppView {
         if keystroke.key == "escape" {
             if self.dialog.is_some() {
                 self.close_dialog(cx);
+            } else if self.quick_settings_open {
+                // Esc 先收起快捷设置，别把它当成「重来」。
+                self.close_quick_settings(cx);
             } else if self.page == Page::Typing {
                 self.restart(window, cx);
             }
@@ -2099,6 +2142,10 @@ impl AppView {
                     .items_center()
                     .gap(px(8.))
                     .child(self.right_toggle.clone())
+                    // 「快捷设置」只在打字页出现，位置在「浅色 / 深色」左边。
+                    .when(self.page == Page::Typing, |this| {
+                        this.child(self.quick_settings_button.clone())
+                    })
                     .child(self.theme_switch.clone()),
             )
             .into_any_element()

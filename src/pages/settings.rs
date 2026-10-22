@@ -8,11 +8,13 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::AppView;
-use crate::config::native_path;
+use crate::article::OrderMode;
+use crate::config::{AutoSpaceMode, FontTier, native_path};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav, section,
 };
 use crate::theme::Palette;
+use crate::typing::HintMode;
 
 const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", "AI 配置"]);
 
@@ -226,13 +228,43 @@ pub fn settings_page(
     let show_nav = app.config.ui.show_left_panel;
     // 打字那四组下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
-    for select in [
-        &app.settings.font_select,
-        &app.settings.order_select,
-        &app.settings.hint_select,
-        &app.settings.auto_space_select,
-    ] {
-        select.update(cx, |select, cx| select.set_width(quarter, cx));
+    // 选中项每帧从配置同步一次：打字页的「快捷设置」也能改这几个值，两处不能各存一份。
+    let ui = &app.config.ui;
+    let selections = [
+        (
+            FontTier::all()
+                .iter()
+                .position(|tier| *tier == ui.font_tier)
+                .unwrap_or(1),
+            &app.settings.font_select,
+        ),
+        (
+            OrderMode::all()
+                .iter()
+                .position(|mode| *mode == ui.order_mode)
+                .unwrap_or(0),
+            &app.settings.order_select,
+        ),
+        (
+            HintMode::all()
+                .iter()
+                .position(|mode| *mode == ui.hint_mode)
+                .unwrap_or(0),
+            &app.settings.hint_select,
+        ),
+        (
+            AutoSpaceMode::all()
+                .iter()
+                .position(|mode| *mode == ui.auto_space)
+                .unwrap_or(0),
+            &app.settings.auto_space_select,
+        ),
+    ];
+    for (index, select) in selections {
+        select.update(cx, |select, cx| {
+            select.set_selected(index, cx);
+            select.set_width(quarter, cx);
+        });
     }
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {

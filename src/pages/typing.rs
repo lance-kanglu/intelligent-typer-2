@@ -5,17 +5,24 @@ use std::rc::Rc;
 
 use gpui_kit::base::{ResizeHandleContext, resizable_panel, v_resizable};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::ThemeStyled as _;
 use gpui_kit::component::input::Editor;
+use gpui_kit::component::radio::Radio;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AppView, ScrollKey};
+use crate::article::OrderMode;
+use crate::config::{AutoSpaceMode, FontTier};
 use crate::pages::Page;
 use crate::theme::Palette;
-use crate::typing::CharState;
+use crate::typing::{CharState, HintMode};
 use crate::ui::layout;
+
+/// 「快捷设置」面板的宽度：四组单选框排在一列，最长的「仅分词乱序时开启」也放得下。
+const QUICK_SETTINGS_WIDTH: f32 = 360.;
 
 pub fn typing_page(
     app: &mut AppView,
@@ -27,13 +34,17 @@ pub fn typing_page(
     let left = app.config.ui.show_left_panel;
     let right = app.config.ui.show_right_panel;
 
-    let mut page = h_flex().size_full().min_h(px(0.));
+    let mut page = h_flex().relative().size_full().min_h(px(0.));
     if left {
         page = page.child(left_column(app, cx));
     }
     page = page.child(center_column(app, window, cx));
     if right {
         page = page.child(right_column(app, cx));
+    }
+    // 快捷设置盖在整页内容上：点面板外面收起，面板本身挡住这些点击。
+    if app.quick_settings_open {
+        page = page.child(quick_settings_overlay(app, cx));
     }
     page.into_any_element()
 }
@@ -244,6 +255,151 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
                 })
                 .child(app.unfamiliar_field.clone()),
         )
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- 快捷设置
+
+/// 快捷设置的点击遮罩：盖住整页内容，点空白处收起面板；面板本身用 `occlude` 挡开这一层。
+fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
+    let palette = app.palette;
+    div()
+        .id("quick-settings-overlay")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_any_mouse_down(cx.listener(|this, _, _, cx| this.close_quick_settings(cx)))
+        .child(quick_settings_panel(app, palette, cx))
+        .into_any_element()
+}
+
+/// 面板本体：四组单选框，分别对应设置页「打字」的四个下拉菜单。
+fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+    let weak = cx.entity().downgrade();
+    let ui = &app.config.ui;
+
+    let font_options = FontTier::all()
+        .into_iter()
+        .enumerate()
+        .map(|(index, tier)| {
+            let weak = weak.clone();
+            quick_radio(
+                ("quick-font", index),
+                tier.label(),
+                ui.font_tier == tier,
+                move |_window, cx| {
+                    weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
+                        .ok();
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let order_options = OrderMode::all()
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let weak = weak.clone();
+            quick_radio(
+                ("quick-order", index),
+                mode.label(),
+                ui.order_mode == mode,
+                move |window, cx| {
+                    weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
+                        .ok();
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let hint_options = HintMode::all()
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let weak = weak.clone();
+            quick_radio(
+                ("quick-hint", index),
+                mode.label(),
+                ui.hint_mode == mode,
+                move |_window, cx| {
+                    weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
+                        .ok();
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let auto_space_options = AutoSpaceMode::all()
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let weak = weak.clone();
+            quick_radio(
+                ("quick-auto-space", index),
+                mode.label(),
+                ui.auto_space == mode,
+                move |window, cx| {
+                    weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
+                        .ok();
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+
+    v_flex()
+        .id("quick-settings-panel")
+        .absolute()
+        .top(px(8.))
+        .right(px(16.))
+        .w(px(QUICK_SETTINGS_WIDTH))
+        // 与下拉菜单、弹出菜单同一种表面：主题的 popover 底色 + 外圈描边与阴影。
+        .popover_style(cx)
+        .p(px(16.))
+        .gap(px(14.))
+        // 挡住遮罩层：点面板里的空白或单选框都不该收起面板。
+        .occlude()
+        .child(quick_group("字号", palette, font_options))
+        .child(quick_group("文章字词", palette, order_options))
+        .child(quick_group("高亮字词", palette, hint_options))
+        .child(quick_group("自动空格", palette, auto_space_options))
+        .into_any_element()
+}
+
+/// 一组：小标题 + 若干单选框，放不下时整行换行。
+fn quick_group(title: &'static str, palette: Palette, options: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .w_full()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text)
+                .child(title),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .children(options),
+        )
+        .into_any_element()
+}
+
+/// 一枚单选框：标签字号统一用 `text_sm()`。
+fn quick_radio(
+    id: (&'static str, usize),
+    label: &'static str,
+    checked: bool,
+    on_pick: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    Radio::new(id)
+        .label(label)
+        .checked(checked)
+        .text_sm()
+        .on_change(move |_, window, cx| on_pick(window, cx))
         .into_any_element()
 }
 
