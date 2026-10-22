@@ -209,8 +209,6 @@ pub struct AiPanel {
     pub generating: bool,
 }
 
-pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
-
 /// 「分词上限」的默认值：目标字词最多保留多少个词。
 pub const DEFAULT_TOKENIZE_LIMIT: usize = 200;
 
@@ -346,7 +344,13 @@ impl AiPanel {
             .selected(1)
         });
         let topic = TextField::new(window, cx, "", "文章主题，可留空", false);
-        let prompt = AreaField::new(window, cx, DEFAULT_PROMPT, "可用 {{主题}} 这样的占位符", 6);
+        let prompt = AreaField::new(
+            window,
+            cx,
+            config.ui.default_prompt.clone(),
+            "可用 {{主题}} 这样的占位符",
+            6,
+        );
         Self {
             provider,
             provider_names,
@@ -384,6 +388,8 @@ pub struct SettingsPanel {
     pub hint_select: Entity<GradientSelect>,
     /// 「自动空格」：关闭 / 总是开启 / 仅分词乱序时开启。
     pub auto_space_select: Entity<GradientSelect>,
+    /// 「设置 → 提示词」里的默认提示词，落盘；文章页的提示词框是它的临时副本。
+    pub prompt: AreaField,
     pub pending_ai: Option<PendingAi>,
     pub testing_ai: bool,
     pub open_config: Entity<GradientButton>,
@@ -530,6 +536,13 @@ impl SettingsPanel {
                     })
             })
         };
+        let prompt = AreaField::new(
+            window,
+            cx,
+            config.ui.default_prompt.clone(),
+            "可用 {{主题}} 这样的占位符",
+            6,
+        );
         Self {
             config_field,
             articles_field,
@@ -538,6 +551,7 @@ impl SettingsPanel {
             order_select,
             hint_select,
             auto_space_select,
+            prompt,
             pending_ai: None,
             testing_ai: false,
             open_config,
@@ -1033,6 +1047,28 @@ impl AppView {
             },
         );
         this._subs.push(model_sub);
+        // 「设置 → 提示词」落盘；文章页那份只是临时覆盖，没被改过时才跟着更新。
+        let settings_prompt = this.settings.prompt.state.clone();
+        let settings_prompt_sub = cx.subscribe_in(
+            &settings_prompt,
+            window,
+            |this: &mut Self, state, event, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let new_prompt = state.read(cx).value().to_string();
+                let old_prompt = this.config.ui.default_prompt.clone();
+                if new_prompt == old_prompt {
+                    return;
+                }
+                if this.ai.prompt.text(cx) == old_prompt {
+                    this.ai.prompt.set(new_prompt.clone(), window, cx);
+                }
+                this.config.ui.default_prompt = new_prompt;
+                this.save_config(cx);
+            },
+        );
+        this._subs.push(settings_prompt_sub);
         let closed_sub = cx.on_window_closed(|cx, _id| cx.quit());
         this._subs.push(closed_sub);
         this.refresh_unfamiliar_view(window, cx);

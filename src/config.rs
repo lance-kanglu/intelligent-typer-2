@@ -274,6 +274,9 @@ impl AutoSpaceMode {
     }
 }
 
+/// 默认提示词：可在「设置 → 提示词」里修改，文章页的提示词框只是临时覆盖。
+pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
+
 /// 界面外观配置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -294,6 +297,8 @@ pub struct UiConfig {
     pub ai_provider: String,
     pub ai_model: String,
     pub ai_manual_model: bool,
+    /// 「设置 → 提示词」里的默认提示词；文章页的提示词框只是本次运行的临时覆盖。
+    pub default_prompt: String,
     pub coverage: CoverageMode,
     pub effort: ReasoningEffort,
 }
@@ -310,6 +315,7 @@ impl Default for UiConfig {
             ai_provider: String::new(),
             ai_model: "deepseek-chat".into(),
             ai_manual_model: false,
+            default_prompt: DEFAULT_PROMPT.into(),
             coverage: CoverageMode::default(),
             effort: ReasoningEffort::default(),
         }
@@ -418,6 +424,19 @@ mod tests {
         assert_eq!(ui.order_mode, OrderMode::Normal, "默认正常顺序");
         assert_eq!(ui.hint_mode, HintMode::Shortest, "默认最短匹配");
         assert_eq!(ui.auto_space, AutoSpaceMode::Off, "默认不自动空格");
+    }
+
+    /// 默认提示词随配置落盘；旧配置没有这个字段时回落到内置文案。
+    #[test]
+    fn default_prompt_is_persisted_and_backfilled() {
+        assert_eq!(UiConfig::default().default_prompt, DEFAULT_PROMPT);
+
+        let old: UiConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.default_prompt, DEFAULT_PROMPT, "旧配置缺字段时补默认值");
+
+        let custom: UiConfig =
+            serde_json::from_str(r#"{"default_prompt":"自定义提示词"}"#).unwrap();
+        assert_eq!(custom.default_prompt, "自定义提示词");
     }
 
     #[test]

@@ -16,7 +16,11 @@ use crate::pages::{
 use crate::theme::Palette;
 use crate::typing::HintMode;
 
-const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", "AI 配置"]);
+const NAV: Nav = Nav::new(
+    "settings-nav",
+    "设置导航",
+    &["路径", "打字", "AI 配置", "提示词"],
+);
 
 /// 「AI 配置」表格的固定高度：与视频工具箱的转换输入表格一致。
 const TABLE_HEIGHT: f32 = 300.;
@@ -262,6 +266,7 @@ pub fn settings_page(
             path_section(app, palette, cx),
             typing_section(app, palette, quarter),
             ai_config_section(app, palette, cx),
+            prompt_section(app, palette),
         ],
     ))
     .into_any_element()
@@ -389,6 +394,19 @@ fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )
     .into_any_element()
+}
+
+fn prompt_section(app: &AppView, palette: Palette) -> AnyElement {
+    section("提示词", "设置 AI 生成所需的提示词", palette)
+        .child(
+            v_flex()
+                .w_full()
+                .mt(px(BLOCK_GAP_FIRST))
+                .gap(px(4.))
+                .child(div().text_sm().text_color(palette.text).child("默认提示词"))
+                .child(app.settings.prompt.field.clone()),
+        )
+        .into_any_element()
 }
 
 fn mask_key(key: &str) -> String {

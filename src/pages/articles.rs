@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
-use crate::app::{AppView, DEFAULT_PROMPT, DEFAULT_TOKENIZE_LIMIT};
+use crate::app::{AppView, DEFAULT_TOKENIZE_LIMIT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
@@ -1131,7 +1131,7 @@ impl AppView {
         let topic = self.ai.topic.text(cx);
         let prompt = self.ai.prompt.text(cx);
         let prompt = if prompt.trim().is_empty() {
-            DEFAULT_PROMPT.to_string()
+            self.config.ui.default_prompt.clone()
         } else {
             prompt
         };
