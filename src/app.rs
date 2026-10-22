@@ -147,7 +147,8 @@ pub struct ArticleEditor {
 impl ArticleEditor {
     fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         let title = TextField::new(window, cx, "", "文章标题", false);
-        let content = AreaField::new(window, cx, "", "在这里输入或粘贴文章内容", 8);
+        // 正文框随内容长高：空的时候就是 8 行，粘进一整篇也不会憋在内部滚动条里。
+        let content = AreaField::growing(window, cx, "", "在这里输入或粘贴文章内容", 8);
         Self {
             title,
             content,
@@ -1734,26 +1735,20 @@ impl AppView {
         .detach();
     }
 
+    /// 「填充到目标字词」：把「文章内容」输入框里的正文分词后填进「AI 生成 → 目标字词」。
+    ///
+    /// 只看这个输入框，不回退到当前练习文章：按钮就在「文章编辑」里，用户填的就是它。
     fn fill_target_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = if !self.editor.content_text(cx).trim().is_empty() {
-            self.editor.content_text(cx)
-        } else {
-            // 取原文：练「简单乱序 / 分词乱序」时 self.article 已经是打乱的字符或词，
-            // 从它分词只会得到一堆不成词的碎片。
-            self.base_article
-                .as_ref()
-                .map(|article| article.content.clone())
-                .unwrap_or_default()
-        };
+        let content = self.editor.content_text(cx);
         if content.trim().is_empty() {
-            self.set_error("没有可填充的内容", cx);
+            self.set_error("文章内容为空，没有可填充的字词", cx);
             return;
         }
         let words = Article::new("tmp", content, crate::article::ArticleSource::Imported)
             .practice_units(true, 200)
             .join(" ");
         self.ai.units.set(words, window, cx);
-        self.set_status("已填充到「目标字词」", cx);
+        self.set_status("已把「文章内容」填充到「目标字词」", cx);
     }
 
     pub fn open_confirm(

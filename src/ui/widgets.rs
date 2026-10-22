@@ -138,11 +138,33 @@ impl AreaField {
         placeholder: &'static str,
         rows: usize,
     ) -> Self {
+        Self::new_sized(window, cx, value, placeholder, rows, rows)
+    }
+
+    /// 高度跟着内容走的多行框：初始 `rows` 行，正文变多时一路长高、不再内部滚动。
+    pub fn growing(
+        window: &mut Window,
+        cx: &mut Context<crate::app::AppView>,
+        value: impl Into<String>,
+        placeholder: &'static str,
+        rows: usize,
+    ) -> Self {
+        Self::new_sized(window, cx, value, placeholder, rows, usize::MAX)
+    }
+
+    fn new_sized(
+        window: &mut Window,
+        cx: &mut Context<crate::app::AppView>,
+        value: impl Into<String>,
+        placeholder: &'static str,
+        min_rows: usize,
+        max_rows: usize,
+    ) -> Self {
         let value = value.into();
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(placeholder)
-                .auto_grow(rows, rows)
+                .auto_grow(min_rows, max_rows)
         });
         if !value.is_empty() {
             state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
