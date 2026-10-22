@@ -130,11 +130,11 @@ impl Article {
         format_time(self.modified_at)
     }
 
-    /// 最佳记录的展示写法：`123.4 字/分`，没有记录就是 `—`。
+    /// 最佳记录的展示写法：`123.4 字/分`，没有记录就是空串 (列表里直接留白)。
     pub fn best_display(&self) -> String {
         match self.best_cpm {
             Some(cpm) if cpm > 0.0 => format!("{cpm:.1} 字/分"),
-            _ => "—".into(),
+            _ => String::new(),
         }
     }
 
@@ -902,6 +902,15 @@ mod tests {
     fn paragraph_count_ignores_blank_lines() {
         let article = Article::new("t", "第一段\n\n第二段\n第三段", ArticleSource::Imported);
         assert_eq!(article.paragraph_count(), 3);
+    }
+
+    /// 最佳记录没有时展示成空串：列表里应当留白，不写占位符。
+    #[test]
+    fn best_display_is_blank_without_a_record() {
+        let mut article = Article::new("t", "内容", ArticleSource::Imported);
+        assert_eq!(article.best_display(), "");
+        article.best_cpm = Some(88.0);
+        assert_eq!(article.best_display(), "88.0 字/分");
     }
 
     fn temp_repo(name: &str) -> ArticleRepo {

@@ -112,6 +112,22 @@ fn compare_rows(a: &ArticleRow, b: &ArticleRow, col_ix: usize) -> std::cmp::Orde
     }
 }
 
+/// 最佳记录的显示档位：≥120 用 success 色、≥60 用 warning 色，其余与普通数字同色。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BestTone {
+    Normal,
+    Warning,
+    Success,
+}
+
+fn best_tone(cpm: Option<f32>) -> BestTone {
+    match cpm {
+        Some(cpm) if cpm >= 120.0 => BestTone::Success,
+        Some(cpm) if cpm >= 60.0 => BestTone::Warning,
+        _ => BestTone::Normal,
+    }
+}
+
 fn text_cell(text: String, color: Hsla) -> AnyElement {
     div()
         .w_full()
@@ -229,7 +245,14 @@ impl TableDelegate for ArticlesTable {
                 .into_any_element(),
             1 => text_cell(row.modified.clone(), theme.muted_foreground),
             2 => right_cell(row.words.to_string(), theme.muted_foreground),
-            _ => right_cell(row.best.clone(), theme.muted_foreground),
+            _ => {
+                let color = match best_tone(row.best_cpm) {
+                    BestTone::Success => theme.success,
+                    BestTone::Warning => theme.warning,
+                    BestTone::Normal => theme.muted_foreground,
+                };
+                right_cell(row.best.clone(), color)
+            }
         }
     }
 
@@ -1136,7 +1159,9 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ArticleRow, auto_article_count, compare_rows, resolve_article_count};
+    use super::{
+        ArticleRow, BestTone, auto_article_count, best_tone, compare_rows, resolve_article_count,
+    };
 
     fn row(title: &str, modified: &str, words: usize, best_cpm: Option<f32>) -> ArticleRow {
         ArticleRow {
@@ -1146,7 +1171,7 @@ mod tests {
             words,
             best: best_cpm
                 .map(|cpm| format!("{cpm:.1} 字/分"))
-                .unwrap_or_else(|| "—".into()),
+                .unwrap_or_default(),
             best_cpm,
             unfamiliar: false,
         }
@@ -1188,5 +1213,17 @@ mod tests {
         // 没有最佳记录的行排在最后，对应 `None` 取 `f32::MIN`。
         rows.sort_by(|a, b| compare_rows(a, b, 3));
         assert_eq!(rows[0].title, "B");
+    }
+
+    /// 最佳记录的颜色档位：60 起 warning，120 起 success，没有记录时按普通色。
+    #[test]
+    fn best_record_colors_follow_the_thresholds() {
+        assert_eq!(best_tone(None), BestTone::Normal);
+        assert_eq!(best_tone(Some(0.0)), BestTone::Normal);
+        assert_eq!(best_tone(Some(59.9)), BestTone::Normal);
+        assert_eq!(best_tone(Some(60.0)), BestTone::Warning);
+        assert_eq!(best_tone(Some(119.9)), BestTone::Warning);
+        assert_eq!(best_tone(Some(120.0)), BestTone::Success);
+        assert_eq!(best_tone(Some(300.0)), BestTone::Success);
     }
 }
