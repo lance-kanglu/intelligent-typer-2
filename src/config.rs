@@ -457,16 +457,16 @@ mod tests {
     fn chat_endpoint_is_normalised() {
         let provider = AiProvider {
             name: "x".into(),
-            base_url: "https://api.deepseek.com/v1/".into(),
+            base_url: "https://api.deepseek.com/".into(),
             api_key: String::new(),
         };
         assert_eq!(
             provider.chat_endpoint(),
-            "https://api.deepseek.com/v1/chat/completions"
+            "https://api.deepseek.com/chat/completions"
         );
         assert_eq!(
             provider.models_endpoint(),
-            "https://api.deepseek.com/v1/models"
+            "https://api.deepseek.com/models"
         );
     }
 
