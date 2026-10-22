@@ -979,3 +979,43 @@ impl AppView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ArticleRow, compare_rows};
+
+    fn row(title: &str, modified: &str, words: usize, best_cpm: Option<f32>) -> ArticleRow {
+        ArticleRow {
+            id: title.to_string(),
+            title: title.to_string(),
+            modified: modified.to_string(),
+            words,
+            best: best_cpm
+                .map(|cpm| format!("{cpm:.1} 字/分"))
+                .unwrap_or_else(|| "—".into()),
+            best_cpm,
+            unfamiliar: false,
+        }
+    }
+
+    #[test]
+    fn rows_sort_by_title_time_words_and_best_record() {
+        let mut rows = [
+            row("B", "2026-10-21 10:00", 20, None),
+            row("A", "2026-10-22 09:00", 9, Some(88.0)),
+        ];
+
+        rows.sort_by(|a, b| compare_rows(a, b, 0));
+        assert_eq!(rows[0].title, "A", "名称按字典序");
+
+        rows.sort_by(|a, b| compare_rows(a, b, 1));
+        assert_eq!(rows[0].title, "B", "修改时间按时间串比较");
+
+        rows.sort_by(|a, b| compare_rows(a, b, 2));
+        assert_eq!(rows[0].title, "A", "字词数按数字比较，不是按字符串");
+
+        // 没有最佳记录的行排在最后，对应 `None` 取 `f32::MIN`。
+        rows.sort_by(|a, b| compare_rows(a, b, 3));
+        assert_eq!(rows[0].title, "B");
+    }
+}
