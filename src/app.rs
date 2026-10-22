@@ -1695,7 +1695,9 @@ impl AppView {
         let content = if !self.editor.content_text(cx).trim().is_empty() {
             self.editor.content_text(cx)
         } else {
-            self.article
+            // 取原文：练「简单乱序 / 分词乱序」时 self.article 已经是打乱的字符或词，
+            // 从它分词只会得到一堆不成词的碎片。
+            self.base_article
                 .as_ref()
                 .map(|article| article.content.clone())
                 .unwrap_or_default()
