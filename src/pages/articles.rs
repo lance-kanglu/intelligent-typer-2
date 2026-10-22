@@ -345,7 +345,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
     let palette = app.palette;
     section(
         "文章列表",
-        "支持拖入 .txt 或 .md 文件导入；右击一行可编辑、复制、重命名、导出或删除",
+        "支持拖入 .txt 或 .md 文件导入，右击执行更多操作",
         palette,
     )
     .child(
@@ -407,7 +407,7 @@ fn article_editor_section(
     let composition = stats.composition();
     section(
         "文章编辑",
-        "保存时会校验标题；标题已存在会询问是否覆盖",
+        "保存时会校验标题，若要另存为请修改标题",
         palette,
     )
     .child(
@@ -519,9 +519,9 @@ fn label(text: &'static str, palette: Palette) -> AnyElement {
 fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bool) -> AnyElement {
     let no_provider = !has_provider;
     let desc = if no_provider {
-        "还没有 AI 配置，先到「设置 → AI 配置」新增一条"
+        "还没有 AI 配置，先到「设置」→「AI 配置」里新增一条"
     } else {
-        "用「设置 → AI 配置」里配好的接口生成练习文章，结果会填入上方文章编辑"
+        "使用「设置」→「AI 配置」里配好的接口生成练习文章，结果会填入上方的文章编辑处"
     };
     let desc_color = if no_provider {
         palette.warning

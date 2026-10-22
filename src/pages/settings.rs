@@ -288,7 +288,7 @@ pub fn settings_page(
 fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "路径",
-        "配置文件与文章目录由程序维护；码表可以是 .dict.yaml、.schema.yaml、方案 .zip 或 .txt 散表",
+        "配置文件与文章目录由程序维护，码表支持 Rime 的 .yaml 词典或 .zip 方案",
         palette,
     )
     .child(div().mt(px(BLOCK_GAP_FIRST)).child(path_row(
@@ -351,7 +351,7 @@ fn path_row(
 fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     section(
         "打字",
-        "字号是文章区与录入区共用的；文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打",
+        "字号是文章区与录入区共用的，文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打",
         palette,
     )
     .child(
@@ -389,7 +389,7 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
 fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "AI 配置",
-        "一份配置对应一个接口地址与 API Key；「测试并添加」会先请求 /models 验证地址与密钥，右击一行可复制、重命名或删除",
+        "一份配置对应一个接口地址与 API Key，「测试」会先请求 /models 验证地址与密钥，通过后将添加此配置，右击执行更多操作",
         palette,
     )
     .child(

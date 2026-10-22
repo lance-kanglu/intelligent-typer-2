@@ -146,7 +146,7 @@ pub struct ArticleEditor {
 
 impl ArticleEditor {
     fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let title = TextField::new(window, cx, "", "文章标题", false);
+        let title = TextField::new(window, cx, "", "不可留空", false);
         // 正文框随内容长高：空的时候就是 8 行，粘进一整篇也不会憋在内部滚动条里。
         let content = AreaField::growing(window, cx, "", "在这里输入或粘贴文章内容", 8);
         Self {
@@ -271,7 +271,7 @@ impl AiPanel {
             } else {
                 String::new()
             },
-            "模型名称，例如 deepseek-chat",
+            "例如 deepseek-chat",
             false,
         );
         let manual_check = {
@@ -317,7 +317,7 @@ impl AiPanel {
                     })
             })
         };
-        let units = AreaField::new(window, cx, "", "要练习的字词，空格或逗号分隔", 4);
+        let units = AreaField::new(window, cx, "", "要练习的字词，以空格分隔词", 4);
         let coverage = cx.new(|_| {
             GradientSelect::new(
                 px(160.),
@@ -337,7 +337,7 @@ impl AiPanel {
             window,
             cx,
             DEFAULT_PROMPT,
-            "提示词，可用 {{主题}} 这样的占位符",
+            "可用 {{主题}} 这样的占位符",
             6,
         );
         Self {
@@ -1876,17 +1876,17 @@ impl AppView {
             self.set_status("先把正在填写的那条配置处理完", cx);
             return;
         }
-        let name = TextField::small(window, cx, "", "配置名称");
+        let name = TextField::small(window, cx, "", "不可留空");
         let base_url =
-            TextField::small(window, cx, "", "接口地址，例如 https://api.deepseek.com/v1");
-        let api_key = TextField::small_masked(window, cx, "API Key");
+            TextField::small(window, cx, "", "例如 https://api.deepseek.com/v1");
+        let api_key = TextField::small_masked(window, cx, "例如 e510a3e3xxxxxxxx");
         let weak = cx.entity().downgrade();
         let test_button = {
             let weak = weak.clone();
             cx.new(|_| {
                 GradientButton::new()
                     .with_size(gpui_kit::component::Size::Small)
-                    .label("测试并添加")
+                    .label("测试")
                     .on_click(move |_, _, cx| {
                         weak.update(cx, |this, cx| this.test_and_add_ai(cx)).ok();
                     })
