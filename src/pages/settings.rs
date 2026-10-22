@@ -192,13 +192,12 @@ impl TableDelegate for AiConfigTable {
         }))
         .separator()
         .item(
-            PopupMenuItem::element(move |_, _| div().text_color(danger).child("删除配置")).on_click(
-                move |_, _, cx| {
+            PopupMenuItem::element(move |_, _| div().text_color(danger).child("删除配置"))
+                .on_click(move |_, _, cx| {
                     weak_delete
                         .update(cx, |this, cx| this.remove_ai(&name_delete, cx))
                         .ok();
-                },
-            ),
+                }),
         )
     }
 
@@ -214,7 +213,11 @@ impl TableDelegate for AiConfigTable {
             .justify_center()
             .gap(px(6.))
             .text_sm()
-            .child(Icon::new(IconName::Inbox).size_12().text_color(muted.opacity(0.6)))
+            .child(
+                Icon::new(IconName::Inbox)
+                    .size_12()
+                    .text_color(muted.opacity(0.6)),
+            )
             .child(
                 div()
                     .text_color(muted)

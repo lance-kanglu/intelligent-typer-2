@@ -163,7 +163,12 @@ impl TableDelegate for ArticlesTable {
         // 回到默认顺序要重新按文章库的原始顺序铺一遍。
         if let Some(view) = self.view.upgrade() {
             let app = view.read(cx);
-            self.rows = app.repo.items().iter().map(ArticleRow::from_article).collect();
+            self.rows = app
+                .repo
+                .items()
+                .iter()
+                .map(ArticleRow::from_article)
+                .collect();
             self.revision = app.repo.revision();
         }
         self.sort_rows();
@@ -293,7 +298,11 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);
             }))
-            .child(DataTable::new(&app.article_table).stripe(true).bordered(true)),
+            .child(
+                DataTable::new(&app.article_table)
+                    .stripe(true)
+                    .bordered(true),
+            ),
     )
     .child(
         h_flex()
