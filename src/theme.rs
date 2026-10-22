@@ -91,8 +91,6 @@ pub struct Palette {
     pub text: Hsla,
     /// 弱化文字 (标签、说明、未打到的字、导航未选中项)。
     pub muted: Hsla,
-    /// 弱底色 (悬停、次级面)。
-    pub muted_bg: Hsla,
     /// 强调前景色：导航项悬停 / 选中时只换这个文字颜色。
     pub accent_foreground: Hsla,
     /// 主色的 brightness(0.90)：速度、成分第一项这类要用主题色显示的数字。
@@ -142,7 +140,6 @@ impl Palette {
             border: theme.border,
             text: theme.foreground,
             muted: theme.muted_foreground,
-            muted_bg: theme.muted,
             accent_foreground: theme.accent_foreground,
             accent_bright: cursor_bg,
             success: theme.success,

@@ -29,7 +29,7 @@ use crate::typing::{HintMode, Session, classify};
 use crate::ui::layout;
 use crate::ui::widgets::{AreaField, TextField};
 
-use crate::pages::articles::{AnalysisRow, ArticlesTable, articles_page};
+use crate::pages::articles::{AnalysisRow, AnalysisTable, ArticlesTable, articles_page};
 use crate::pages::settings::{AiConfigTable, PendingAi, settings_page};
 use crate::pages::typing::typing_page;
 
@@ -489,6 +489,8 @@ pub struct AppView {
     pub article_table: Entity<TableState<ArticlesTable>>,
     /// AI 配置表格。
     pub ai_table: Entity<TableState<AiConfigTable>>,
+    /// 码长分析结果表格。
+    pub analysis_table: Entity<TableState<AnalysisTable>>,
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
     pub palette: Palette,
@@ -591,6 +593,16 @@ impl AppView {
             let weak = weak.clone();
             cx.new(|cx| {
                 TableState::new(AiConfigTable::new(weak), window, cx)
+                    .row_selectable(true)
+                    .col_selectable(false)
+                    .col_resizable(true)
+                    .col_movable(false)
+            })
+        };
+        let analysis_table = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                TableState::new(AnalysisTable::new(weak), window, cx)
                     .row_selectable(true)
                     .col_selectable(false)
                     .col_resizable(true)
@@ -760,6 +772,7 @@ impl AppView {
             repo,
             article_table,
             ai_table,
+            analysis_table,
             dict: None,
             dict_status: DictStatus::None,
             palette,

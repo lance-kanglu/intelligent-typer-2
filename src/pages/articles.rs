@@ -126,6 +126,17 @@ fn right_cell(text: String, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
+/// 表格单元格里的输入框 / 按钮：整高居中，和转换页输入表格同一口径。
+fn control_cell(control: impl IntoElement) -> AnyElement {
+    div()
+        .h_full()
+        .w_full()
+        .flex()
+        .items_center()
+        .child(control)
+        .into_any_element()
+}
+
 impl TableDelegate for ArticlesTable {
     fn columns_count(&self, _: &App) -> usize {
         4
@@ -627,7 +638,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                     .text_color(palette.text)
                     .child(format!("分析结果 ({} 码)", code_len)),
             )
-            .child(analysis_table(app, palette));
+            .child(analysis_table(app));
     }
     blocks.into_any_element()
 }
@@ -648,87 +659,19 @@ fn bucket_row(label_text: &'static str, value: usize, palette: Palette) -> AnyEl
         .into_any_element()
 }
 
-fn analysis_table(app: &AppView, palette: Palette) -> AnyElement {
-    let mut table = v_flex()
+fn analysis_table(app: &AppView) -> AnyElement {
+    // 表头与每条结果各占 32px (DataTable 的 Medium 行高)，再加 2px 上下边框；
+    // 结果最多 4 条，按内容定高，不像参考页那样固定 300px 留一片空斑马纹。
+    let height = 32. * (app.dict_panel.rows.len() + 1) as f32 + 2.;
+    div()
         .w_full()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(palette.border)
-        .overflow_hidden()
+        .h(px(height))
         .child(
-            h_flex()
-                .w_full()
-                .h(px(34.))
-                .px(px(12.))
-                .gap(px(8.))
-                .items_center()
-                .bg(palette.muted_bg)
-                .border_b_1()
-                .border_color(palette.border)
-                .text_xs()
-                .text_color(palette.muted)
-                .child(div().flex_1().min_w(px(0.)).child("词条字数类型"))
-                .child(
-                    div()
-                        .w(px(100.))
-                        .flex_shrink_0()
-                        .text_right()
-                        .child("字符数"),
-                )
-                .child(div().w(px(120.)).flex_shrink_0().child("单篇拟定字符数"))
-                .child(div().w(px(100.)).flex_shrink_0().child("拟定篇数"))
-                .child(div().w(px(64.)).flex_shrink_0().text_center().child("操作")),
-        );
-    for row in app.dict_panel.rows.iter() {
-        table = table.child(
-            h_flex()
-                .w_full()
-                .h(px(42.))
-                .px(px(12.))
-                .gap(px(8.))
-                .items_center()
-                .border_b_1()
-                .border_color(palette.border)
-                .text_sm()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_color(palette.text)
-                        .child(row.shape.label()),
-                )
-                .child(
-                    div()
-                        .w(px(100.))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(format!("{}", row.chars)),
-                )
-                .child(
-                    div()
-                        .w(px(120.))
-                        .flex_shrink_0()
-                        .child(row.per_article.field.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(100.))
-                        .flex_shrink_0()
-                        .child(row.articles.field.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(64.))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_center()
-                        .child(row.generate.clone()),
-                ),
-        );
-    }
-    table.into_any_element()
+            DataTable::new(&app.analysis_table)
+                .stripe(true)
+                .bordered(true),
+        )
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------- 动作
@@ -741,6 +684,85 @@ pub struct AnalysisRow {
     pub per_article: TextField,
     pub articles: TextField,
     pub generate: Entity<gpui_kit_skeuomorph::GradientButton>,
+}
+
+/// 码长分析结果表格的委托：行直接读分析结果。
+pub struct AnalysisTable {
+    view: WeakEntity<AppView>,
+}
+
+impl AnalysisTable {
+    pub fn new(view: WeakEntity<AppView>) -> Self {
+        Self { view }
+    }
+}
+
+impl TableDelegate for AnalysisTable {
+    fn columns_count(&self, _: &App) -> usize {
+        5
+    }
+
+    fn rows_count(&self, cx: &App) -> usize {
+        let Some(view) = self.view.upgrade() else {
+            return 0;
+        };
+        view.read(cx).dict_panel.rows.len()
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let column = match col_ix {
+            0 => Column::new("shape", "词条字数类型").width(px(380.)),
+            1 => Column::new("chars", "字符数").width(px(110.)),
+            2 => Column::new("per_article", "单篇拟定字符数").width(px(180.)),
+            3 => Column::new("articles", "拟定篇数").width(px(140.)),
+            _ => Column::new("actions", "操作").width(px(100.)),
+        };
+        column.resizable(true).movable(false)
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let name = self.column(col_ix, cx).name.clone();
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .when(col_ix == 1, |this| this.justify_end())
+            .child(name)
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(view) = self.view.upgrade() else {
+            return div().into_any_element();
+        };
+        let app = view.read(cx);
+        let Some(row) = app.dict_panel.rows.get(row_ix) else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        match col_ix {
+            0 => div()
+                .w_full()
+                .truncate()
+                .text_color(theme.foreground)
+                .child(row.shape.label())
+                .into_any_element(),
+            1 => right_cell(row.chars.to_string(), theme.muted_foreground),
+            2 => control_cell(row.per_article.field.clone()),
+            3 => control_cell(row.articles.field.clone()),
+            _ => control_cell(row.generate.clone()),
+        }
+    }
 }
 
 impl AppView {
