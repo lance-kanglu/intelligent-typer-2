@@ -8,7 +8,9 @@ use gpui_kit::*;
 
 use crate::app::{AppView, DEFAULT_PROMPT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
-use crate::pages::{Nav, field_column, page_body, page_nav, section};
+use crate::pages::{
+    Nav, equal_column_width, field_column, page_body, page_nav, section, section_with_desc_color,
+};
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
 use crate::ui::widgets::TextField;
@@ -265,12 +267,22 @@ impl TableDelegate for ArticlesTable {
 
 pub fn articles_page(
     app: &mut AppView,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     sync_article_table(app, cx);
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
+    // AI 生成里的四个控件各占一行的四分之一，宽度按右栏可用宽度算。
+    let quarter = equal_column_width(window, show_nav, 4, 16.);
+    for select in [
+        &app.ai.provider,
+        &app.ai.model,
+        &app.ai.coverage,
+        &app.ai.effort,
+    ] {
+        select.update(cx, |select, cx| select.set_width(quarter, cx));
+    }
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {
         let selected = app.article_sections.selected;
@@ -284,7 +296,7 @@ pub fn articles_page(
         [
             article_list_section(app, cx),
             article_editor_section(app, palette, cx),
-            ai_section(app, palette),
+            ai_section(app, palette, quarter),
             dict_section(app, palette),
         ],
     ))
@@ -466,97 +478,109 @@ fn label(text: &'static str, palette: Palette) -> AnyElement {
 
 // ---------------------------------------------------------------- AI 生成
 
-fn ai_section(app: &AppView, palette: Palette) -> AnyElement {
+fn ai_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     let no_provider = app.ai.provider_names.is_empty();
-    section(
-        "AI 生成",
-        "用「设置 → AI 配置」里配好的接口生成练习文章，结果会填入上方文章编辑",
-        palette,
-    )
-    .child(
-        h_flex()
-            .w_full()
-            .gap(px(16.))
-            .mt(px(8.))
-            .child(field_column(
-                "AI 配置",
-                palette,
-                v_flex()
-                    .gap(px(4.))
-                    .child(app.ai.provider.clone())
-                    .when(no_provider, |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.warning)
-                                .child("还没有 AI 配置，先到「设置 → AI 配置」新增一条"),
-                        )
-                    }),
-            ))
-            .child(field_column(
-                "模型",
-                palette,
-                v_flex()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .when(!app.ai.manual_model, |this| {
-                                this.child(app.ai.model.clone())
-                            })
-                            .when(app.ai.manual_model, |this| {
-                                this.child(app.ai.model_input.field.clone())
-                            }),
-                    )
-                    .child(app.ai.manual_check.clone()),
-            )),
-    )
-    .child(
-        v_flex()
-            .w_full()
-            .gap(px(4.))
-            .child(label("目标字词", palette))
-            .child(app.ai.units.field.clone()),
-    )
-    .child(
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(12.))
-            .child(app.ai.tokenize_button.clone())
-            .child(app.ai.keep_check.clone()),
-    )
-    .child(
-        h_flex()
-            .w_full()
-            .gap(px(16.))
-            .child(field_column("覆盖要求", palette, app.ai.coverage.clone()))
-            .child(field_column("思考强度", palette, app.ai.effort.clone())),
-    )
-    .child(
-        v_flex()
-            .w_full()
-            .gap(px(4.))
-            .child(label("主题", palette))
-            .child(app.ai.topic.field.clone()),
-    )
-    .child(
-        v_flex()
-            .w_full()
-            .gap(px(4.))
-            .child(label("提示词", palette))
-            .child(app.ai.prompt.field.clone()),
-    )
-    .child(
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(12.))
-            .child(app.generate_button.clone())
-            .when(app.ai.generating, |this| {
-                this.child(div().text_xs().text_color(palette.muted).child("正在生成…"))
-            }),
-    )
-    .into_any_element()
+    let desc = if no_provider {
+        "还没有 AI 配置，先到「设置 → AI 配置」新增一条"
+    } else {
+        "用「设置 → AI 配置」里配好的接口生成练习文章，结果会填入上方文章编辑"
+    };
+    let desc_color = if no_provider {
+        palette.warning
+    } else {
+        palette.muted
+    };
+    let model_control = div()
+        .when(!app.ai.manual_model, |this| {
+            this.child(app.ai.model.clone())
+        })
+        .when(app.ai.manual_model, |this| {
+            this.child(app.ai.model_input.field.clone())
+        });
+
+    section_with_desc_color("AI 生成", desc, desc_color, palette)
+        .child(
+            h_flex()
+                .w_full()
+                .items_end()
+                .gap(px(16.))
+                .mt(px(8.))
+                .child(div().w(quarter).child(field_column(
+                    "AI 配置",
+                    palette,
+                    app.ai.provider.clone(),
+                )))
+                .child(
+                    div()
+                        .w(quarter)
+                        .child(field_column("模型", palette, model_control)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h(px(34.))
+                        .flex()
+                        .items_center()
+                        .child(div().text_sm().child(app.ai.manual_check.clone())),
+                ),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(4.))
+                .child(label("目标字词", palette))
+                .child(app.ai.units.field.clone()),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(12.))
+                .child(app.ai.tokenize_button.clone())
+                .child(div().text_sm().child(app.ai.keep_check.clone())),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_end()
+                .gap(px(16.))
+                .child(div().w(quarter).child(field_column(
+                    "覆盖要求",
+                    palette,
+                    app.ai.coverage.clone(),
+                )))
+                .child(div().w(quarter).child(field_column(
+                    "思考强度",
+                    palette,
+                    app.ai.effort.clone(),
+                ))),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(4.))
+                .child(label("主题", palette))
+                .child(app.ai.topic.field.clone()),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(4.))
+                .child(label("提示词", palette))
+                .child(app.ai.prompt.field.clone()),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(12.))
+                .child(app.generate_button.clone())
+                .when(app.ai.generating, |this| {
+                    this.child(div().text_xs().text_color(palette.muted).child("正在生成…"))
+                }),
+        )
+        .into_any_element()
 }
 
 // ---------------------------------------------------------------- 码表生成

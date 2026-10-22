@@ -26,6 +26,8 @@ pub const CONTENT_PAD_Y: f32 = 16.;
 pub const SECTION_GAP: f32 = 20.;
 /// 一节内部：标题、说明与各内容块之间的留白。
 pub const SECTION_ITEM_GAP: f32 = 6.;
+/// 等分一行的控件最窄宽度。
+const MIN_COLUMN_WIDTH: f32 = 120.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -83,12 +85,26 @@ pub(crate) fn section_title(text: impl Into<SharedString>, palette: Palette) -> 
         .into_any_element()
 }
 
-pub(crate) fn section_desc(text: impl Into<SharedString>, palette: Palette) -> AnyElement {
+pub(crate) fn section_desc(text: impl Into<SharedString>, color: Hsla) -> AnyElement {
     div()
         .text_xs()
-        .text_color(palette.muted)
+        .text_color(color)
         .child(text.into())
         .into_any_element()
+}
+
+/// 一节：标题 + 说明，说明色可按语义覆盖 (例如缺少配置时用 warning)。
+pub(crate) fn section_with_desc_color(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    desc_color: Hsla,
+    palette: Palette,
+) -> Div {
+    v_flex()
+        .w_full()
+        .gap(px(SECTION_ITEM_GAP))
+        .child(section_title(title, palette))
+        .child(section_desc(desc, desc_color))
 }
 
 /// 一节：标题 + 说明，内容块由调用方接着 `.child` 上来。
@@ -97,11 +113,7 @@ pub(crate) fn section(
     desc: impl Into<SharedString>,
     palette: Palette,
 ) -> Div {
-    v_flex()
-        .w_full()
-        .gap(px(SECTION_ITEM_GAP))
-        .child(section_title(title, palette))
-        .child(section_desc(desc, palette))
+    section_with_desc_color(title, desc, palette.muted, palette)
 }
 
 /// 标签在上、控件在下的输入列。
@@ -117,6 +129,23 @@ pub(crate) fn field_column(
         .child(div().text_sm().text_color(palette.text).child(label))
         .child(control)
         .into_any_element()
+}
+
+/// 右栏可用宽度：视口扣掉导航与左右内边距；导航收起时按 0 宽算。
+pub(crate) fn content_width(window: &Window, nav_visible: bool) -> Pixels {
+    let nav = if nav_visible { px(NAV_WIDTH) } else { px(0.) };
+    window.viewport_size().width - nav - px(CONTENT_PAD_LEFT) - px(CONTENT_PAD_RIGHT)
+}
+
+/// 一行 `count` 个等分控件的宽度：可用宽度扣掉 `count - 1` 道 gap 再平分。
+pub(crate) fn equal_column_width(
+    window: &Window,
+    nav_visible: bool,
+    count: usize,
+    gap: f32,
+) -> Pixels {
+    let gaps = px(gap * count.saturating_sub(1) as f32);
+    ((content_width(window, nav_visible) - gaps) / count.max(1) as f32).max(px(MIN_COLUMN_WIDTH))
 }
 
 /// 带导航页面的右栏状态：滚动位置与当前选中节。
