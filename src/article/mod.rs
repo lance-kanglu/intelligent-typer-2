@@ -175,6 +175,8 @@ impl ArticleRepo {
             revision: 0,
         };
         repo.reload();
+        // 旧版内置文章的标题迁移：已有文章库里那一篇也要跟着改名。
+        repo.migrate_seed_title("通用规范汉字表", "一级字表");
         if repo.items.is_empty() && !paths.seed.join(".seeded").exists() {
             repo.install_seeds();
             let _ = fs::write(paths.seed.join(".seeded"), b"1");
@@ -237,6 +239,31 @@ impl ArticleRepo {
                 .then_with(|| b.created_at.cmp(&a.created_at))
                 .then_with(|| a.title.cmp(&b.title))
         });
+    }
+
+    /// 内置文章改名：只改 `Builtin` 的那一篇，目标标题已被占用时保持原样。
+    fn migrate_seed_title(&mut self, old_title: &str, new_title: &str) {
+        let Some(id) = self
+            .items
+            .iter()
+            .find(|article| article.source == ArticleSource::Builtin && article.title == old_title)
+            .map(|article| article.id.clone())
+        else {
+            return;
+        };
+        if self.title_exists(new_title, Some(&id)) {
+            return;
+        }
+        let Some(article) = self.items.iter_mut().find(|article| article.id == id) else {
+            return;
+        };
+        article.title = new_title.to_string();
+        article.modified_at = now_secs();
+        let path = self.dir.join(format!("{}.json", article.id));
+        if let Ok(text) = serde_json::to_string_pretty(article) {
+            let _ = fs::write(&path, text);
+        }
+        self.bump_revision();
     }
 
     /// 新增或更新一篇文章，返回其 id。修改时间自动刷新。
@@ -876,6 +903,28 @@ mod tests {
             last_deleted: None,
             revision: 0,
         }
+    }
+
+    #[test]
+    fn migrates_the_builtin_seed_title() {
+        let mut repo = temp_repo("seed-rename");
+        let id = repo
+            .save(Article::new(
+                "通用规范汉字表",
+                "天地玄黄",
+                ArticleSource::Builtin,
+            ))
+            .unwrap();
+
+        repo.migrate_seed_title("通用规范汉字表", "一级字表");
+        assert_eq!(repo.get(&id).unwrap().title, "一级字表");
+
+        // 磁盘上的标题也要改掉；再跑一次是幂等的。
+        let path = repo.dir.join(format!("{id}.json"));
+        let saved: Article = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(saved.title, "一级字表");
+        repo.migrate_seed_title("通用规范汉字表", "一级字表");
+        assert_eq!(repo.items().len(), 1);
     }
 
     #[test]

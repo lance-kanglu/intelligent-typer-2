@@ -439,11 +439,22 @@ fn article_editor_section(
                         h_flex()
                             .w_full()
                             .gap(px(24.))
-                            .child(stat_row("字符数", &stats.char_count().to_string(), palette))
-                            .child(stat_row("字词数", &stats.word_count().to_string(), palette))
+                            .child(stat_row(
+                                "字符数",
+                                &stats.char_count().to_string(),
+                                palette.text,
+                                palette,
+                            ))
+                            .child(stat_row(
+                                "字词数",
+                                &stats.word_count().to_string(),
+                                palette.text,
+                                palette,
+                            ))
                             .child(stat_row(
                                 "段数",
                                 &stats.paragraph_count().to_string(),
+                                palette.text,
                                 palette,
                             )),
                     )
@@ -454,16 +465,19 @@ fn article_editor_section(
                             .child(stat_row(
                                 "一级字表",
                                 &format!("{:.1}%", composition.percentages().0),
+                                palette.accent_bright,
                                 palette,
                             ))
                             .child(stat_row(
                                 "二级字表",
                                 &format!("{:.1}%", composition.percentages().1),
+                                palette.success,
                                 palette,
                             ))
                             .child(stat_row(
                                 "其他字符",
                                 &format!("{:.1}%", composition.percentages().2),
+                                palette.warning,
                                 palette,
                             )),
                     ),
@@ -489,7 +503,12 @@ fn article_editor_section(
     .into_any_element()
 }
 
-fn stat_row(label_text: &'static str, value: &str, palette: Palette) -> AnyElement {
+fn stat_row(
+    label_text: &'static str,
+    value: &str,
+    value_color: Hsla,
+    palette: Palette,
+) -> AnyElement {
     h_flex()
         .flex_1()
         .min_w(px(0.))
@@ -499,7 +518,7 @@ fn stat_row(label_text: &'static str, value: &str, palette: Palette) -> AnyEleme
         .child(
             div()
                 .font_weight(FontWeight::BOLD)
-                .text_color(palette.text)
+                .text_color(value_color)
                 .child(value.to_string()),
         )
         .into_any_element()

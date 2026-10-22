@@ -1051,7 +1051,7 @@ impl AppView {
             let id = article.id.clone();
             this.open_article(article, window, cx);
             this.config.last_article = id;
-        } else if let Some(article) = this.repo.items().first().cloned() {
+        } else if let Some(article) = this.repo.items().last().cloned() {
             let id = article.id.clone();
             this.open_article(article, window, cx);
             this.config.last_article = id;
