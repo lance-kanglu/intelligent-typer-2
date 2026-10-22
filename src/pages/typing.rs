@@ -468,8 +468,10 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
             .into_any_element();
     }
 
+    // 自定义上限跟着窗口走：给文章区留出至少 120px，最高到 600px。
+    let max_input_h = (viewport_h - 200.0).clamp(400., 600.);
     let saved = if app.config.ui.input_height > 0.0 {
-        app.config.ui.input_height.clamp(120., 400.)
+        app.config.ui.input_height.clamp(120., max_input_h)
     } else {
         default_h
     };
@@ -508,7 +510,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                 .child(
                     resizable_panel()
                         .size(px(saved))
-                        .size_range(px(120.)..px(400.))
+                        .size_range(px(120.)..px(max_input_h))
                         .child(input_panel(app, palette, cx)),
                 ),
         )
