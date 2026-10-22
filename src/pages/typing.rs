@@ -456,12 +456,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
             .flex_1()
             .min_w(px(0.))
             .h_full()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(article_panel(app, window, cx)),
-            )
+            .child(article_panel(app, window, cx))
             // 静态分隔线：默认模式保留这条线，但不接拖动。
             .child(div().w_full().h(px(1.)).flex_shrink_0().bg(palette.border))
             .child(
