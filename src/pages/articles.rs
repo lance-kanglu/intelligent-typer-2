@@ -1,12 +1,13 @@
 //! 「文章」页：文章列表、文章编辑、AI 生成与码表生成。
 
-use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AppView, DEFAULT_PROMPT};
-use crate::article::{Article, ArticleSource, UNFAMILIAR_TITLE};
+use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{Nav, field_column, page_body, page_nav, section};
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
@@ -18,11 +19,240 @@ const NAV: Nav = Nav::new(
     &["文章列表", "文章编辑", "AI 生成", "码表生成"],
 );
 
+/// 文章列表表格的固定高度：与视频工具箱的下载管理表格一致。
+const TABLE_HEIGHT: f32 = 480.;
+
+/// 文章列表的一行：只留展示与排序要用的字段，避免每帧重新统计字数。
+#[derive(Clone)]
+pub struct ArticleRow {
+    id: String,
+    title: String,
+    modified: String,
+    words: usize,
+    best: String,
+    best_cpm: Option<f32>,
+    unfamiliar: bool,
+}
+
+impl ArticleRow {
+    fn from_article(article: &Article) -> Self {
+        Self {
+            id: article.id.clone(),
+            title: article.title.clone(),
+            modified: article.modified_display(),
+            words: article.word_count(),
+            best: article.best_display(),
+            best_cpm: article.best_cpm,
+            unfamiliar: article.is_unfamiliar(),
+        }
+    }
+}
+
+/// 文章列表表格的委托：文章库版本一变就重建快照，排序状态留在本地。
+pub struct ArticlesTable {
+    rows: Vec<ArticleRow>,
+    revision: u64,
+    sort: Option<(usize, ColumnSort)>,
+    view: WeakEntity<AppView>,
+}
+
+impl ArticlesTable {
+    pub fn new(view: WeakEntity<AppView>) -> Self {
+        Self {
+            rows: Vec::new(),
+            // 初值取不到的数，第一次渲染一定会同步一次。
+            revision: u64::MAX,
+            sort: None,
+            view,
+        }
+    }
+
+    /// 文章库版本变了就重建快照，返回是否重建。
+    pub fn sync(&mut self, repo: &ArticleRepo) -> bool {
+        if self.revision == repo.revision() {
+            return false;
+        }
+        self.rows = repo.items().iter().map(ArticleRow::from_article).collect();
+        self.revision = repo.revision();
+        self.sort_rows();
+        true
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn sort_rows(&mut self) {
+        let Some((col_ix, sort)) = self.sort else {
+            return;
+        };
+        match sort {
+            ColumnSort::Ascending => self.rows.sort_by(|a, b| compare_rows(a, b, col_ix)),
+            ColumnSort::Descending => self.rows.sort_by(|a, b| compare_rows(b, a, col_ix)),
+            ColumnSort::Default => {}
+        }
+    }
+}
+
+/// 一列参与排序的比较口径。
+fn compare_rows(a: &ArticleRow, b: &ArticleRow, col_ix: usize) -> std::cmp::Ordering {
+    match col_ix {
+        0 => a.title.cmp(&b.title),
+        1 => a.modified.cmp(&b.modified),
+        2 => a.words.cmp(&b.words),
+        _ => a
+            .best_cpm
+            .unwrap_or(f32::MIN)
+            .total_cmp(&b.best_cpm.unwrap_or(f32::MIN)),
+    }
+}
+
+fn text_cell(text: String, color: Hsla) -> AnyElement {
+    div()
+        .w_full()
+        .truncate()
+        .text_color(color)
+        .child(text)
+        .into_any_element()
+}
+
+fn right_cell(text: String, color: Hsla) -> AnyElement {
+    div()
+        .w_full()
+        .truncate()
+        .text_right()
+        .text_color(color)
+        .child(text)
+        .into_any_element()
+}
+
+impl TableDelegate for ArticlesTable {
+    fn columns_count(&self, _: &App) -> usize {
+        4
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let column = match col_ix {
+            0 => Column::new("title", "文章名称").width(px(420.)),
+            1 => Column::new("modified", "修改时间").width(px(160.)),
+            2 => Column::new("words", "字词数").width(px(100.)),
+            _ => Column::new("best", "最佳记录").width(px(140.)),
+        };
+        let column = column.resizable(true).movable(false).sortable();
+        match self.sort {
+            Some((active_col, sort)) if active_col == col_ix => column.sort(sort),
+            _ => column,
+        }
+    }
+
+    fn perform_sort(
+        &mut self,
+        col_ix: usize,
+        sort: ColumnSort,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        self.sort = match sort {
+            ColumnSort::Default => None,
+            _ => Some((col_ix, sort)),
+        };
+        // 回到默认顺序要重新按文章库的原始顺序铺一遍。
+        if let Some(view) = self.view.upgrade() {
+            let app = view.read(cx);
+            self.rows = app.repo.items().iter().map(ArticleRow::from_article).collect();
+            self.revision = app.repo.revision();
+        }
+        self.sort_rows();
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let name = self.column(col_ix, cx).name.clone();
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .when(matches!(col_ix, 2 | 3), |this| this.justify_end())
+            .child(name)
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(row) = self.rows.get(row_ix) else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        match col_ix {
+            0 => div()
+                .w_full()
+                .truncate()
+                .font_weight(if row.unfamiliar {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if row.unfamiliar {
+                    theme.primary
+                } else {
+                    theme.foreground
+                })
+                .child(row.title.clone())
+                .into_any_element(),
+            1 => text_cell(row.modified.clone(), theme.muted_foreground),
+            2 => right_cell(row.words.to_string(), theme.muted_foreground),
+            _ => right_cell(row.best.clone(), theme.muted_foreground),
+        }
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(row) = self.rows.get(row_ix) else {
+            return menu;
+        };
+        let id = row.id.clone();
+        let danger = cx.theme().danger;
+        crate::app::row_menu(id, menu, self.view.clone(), danger)
+    }
+
+    fn render_empty(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child("还没有文章：点「导入文章」，或把 .txt / .md 文件拖到这里")
+    }
+}
+
 pub fn articles_page(
     app: &mut AppView,
     _window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
+    sync_article_table(app, cx);
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
     let mut page = h_flex().size_full().min_h(px(0.));
@@ -49,99 +279,6 @@ pub fn articles_page(
 
 fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
-    let rows: Vec<(String, String, String, usize, String)> = app
-        .repo
-        .items()
-        .iter()
-        .map(|article| {
-            (
-                article.id.clone(),
-                article.title.clone(),
-                article.modified_display(),
-                article.word_count(),
-                article.best_display(),
-            )
-        })
-        .collect();
-    let weak = cx.entity().downgrade();
-    let danger = palette.danger;
-
-    let table = v_flex()
-        .w_full()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(palette.border)
-        .overflow_hidden()
-        .child(table_header(palette))
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            let (id, title, modified, words, best) = row;
-            let weak = weak.clone();
-            let id_for_menu = id.clone();
-            let title_for_row = title.clone();
-            let is_unfamiliar = title == UNFAMILIAR_TITLE;
-            let row_id = ElementId::Name(format!("article-row-{index}").into());
-            h_flex()
-                .id(row_id)
-                .w_full()
-                .h(px(38.))
-                .px(px(12.))
-                .gap(px(8.))
-                .items_center()
-                .border_b_1()
-                .border_color(palette.border)
-                .text_sm()
-                .cursor_pointer()
-                .hover(|this| this.bg(palette.muted_bg))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .font_weight(if is_unfamiliar {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if is_unfamiliar {
-                            palette.accent
-                        } else {
-                            palette.text
-                        })
-                        .child(title_for_row),
-                )
-                .child(
-                    div()
-                        .w(px(150.))
-                        .flex_shrink_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(modified),
-                )
-                .child(
-                    div()
-                        .w(px(90.))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(format!("{words}")),
-                )
-                .child(
-                    div()
-                        .w(px(120.))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child(best),
-                )
-                .context_menu(move |menu, _window, _cx| {
-                    crate::app::row_menu(id_for_menu.clone(), menu, weak.clone(), danger)
-                })
-                .into_any_element()
-        }));
-
     section(
         "文章列表",
         "支持拖入 .txt 或 .md 文件导入；右击一行可编辑、复制、重命名、导出或删除",
@@ -151,27 +288,12 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
         div()
             .id("article-table-drop")
             .w_full()
+            .h(px(TABLE_HEIGHT))
             .mt(px(8.))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);
             }))
-            .when(app.repo.items().is_empty(), |this| {
-                this.child(
-                    div()
-                        .w_full()
-                        .h(px(80.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(palette.border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(palette.muted)
-                        .child("还没有文章：点「导入文章」，或把 .txt / .md 文件拖到这里"),
-                )
-            })
-            .when(!app.repo.items().is_empty(), |this| this.child(table)),
+            .child(DataTable::new(&app.article_table).stripe(true).bordered(true)),
     )
     .child(
         h_flex()
@@ -191,35 +313,18 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
     .into_any_element()
 }
 
-fn table_header(palette: Palette) -> AnyElement {
-    h_flex()
-        .w_full()
-        .h(px(34.))
-        .px(px(12.))
-        .gap(px(8.))
-        .items_center()
-        .bg(palette.muted_bg)
-        .border_b_1()
-        .border_color(palette.border)
-        .text_xs()
-        .text_color(palette.muted)
-        .child(div().flex_1().min_w(px(0.)).child("文章名称"))
-        .child(div().w(px(150.)).flex_shrink_0().child("修改时间"))
-        .child(
-            div()
-                .w(px(90.))
-                .flex_shrink_0()
-                .text_right()
-                .child("字词数"),
-        )
-        .child(
-            div()
-                .w(px(120.))
-                .flex_shrink_0()
-                .text_right()
-                .child("最佳记录"),
-        )
-        .into_any_element()
+/// 文章库版本变了就把表格快照换成新的；版本没变时什么都不做。
+fn sync_article_table(app: &mut AppView, cx: &mut Context<AppView>) {
+    let revision = app.repo.revision();
+    if app.article_table.read(cx).delegate().revision() == revision {
+        return;
+    }
+    let table = app.article_table.clone();
+    table.update(cx, |table, tcx| {
+        if table.delegate_mut().sync(&app.repo) {
+            tcx.notify();
+        }
+    });
 }
 
 // ---------------------------------------------------------------- 文章编辑

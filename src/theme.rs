@@ -95,8 +95,6 @@ pub struct Palette {
     pub muted_bg: Hsla,
     /// 强调前景色：导航项悬停 / 选中时只换这个文字颜色。
     pub accent_foreground: Hsla,
-    /// 强调色 (主色)。
-    pub accent: Hsla,
     /// 主色的 brightness(0.90)：速度、成分第一项这类要用主题色显示的数字。
     pub accent_bright: Hsla,
     /// 语义色：打对 / 正确率。
@@ -146,7 +144,6 @@ impl Palette {
             muted: theme.muted_foreground,
             muted_bg: theme.muted,
             accent_foreground: theme.accent_foreground,
-            accent: theme.primary,
             accent_bright: cursor_bg,
             success: theme.success,
             warning: theme.warning,

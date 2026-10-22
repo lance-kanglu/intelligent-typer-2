@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{AnyInputState, EditorState, InputEvent, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::table::TableState;
 use gpui_kit::component::{ThemeMode, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,7 +29,7 @@ use crate::typing::{HintMode, Session, classify};
 use crate::ui::layout;
 use crate::ui::widgets::{AreaField, TextField};
 
-use crate::pages::articles::{AnalysisRow, articles_page};
+use crate::pages::articles::{AnalysisRow, ArticlesTable, articles_page};
 use crate::pages::settings::{PendingAi, settings_page};
 use crate::pages::typing::typing_page;
 
@@ -484,6 +485,8 @@ pub struct AppView {
     pub paths: Paths,
     pub config: Config,
     pub repo: ArticleRepo,
+    /// 文章列表表格：行快照在文章库版本变化时同步。
+    pub article_table: Entity<TableState<ArticlesTable>>,
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
     pub palette: Palette,
@@ -570,6 +573,18 @@ impl AppView {
         let repo = ArticleRepo::load(&paths);
         let weak = cx.entity().downgrade();
         let page = Page::from_env().unwrap_or(Page::Typing);
+
+        let article_table = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                TableState::new(ArticlesTable::new(weak), window, cx)
+                    .row_selectable(true)
+                    .col_selectable(false)
+                    .sortable(true)
+                    .col_resizable(true)
+                    .col_movable(false)
+            })
+        };
 
         let nav_switch = {
             let weak = weak.clone();
@@ -731,6 +746,7 @@ impl AppView {
             paths,
             config,
             repo,
+            article_table,
             dict: None,
             dict_status: DictStatus::None,
             palette,

@@ -214,6 +214,8 @@ pub struct ArticleRepo {
     items: Vec<Article>,
     /// 最近一次被删除的文章，供「撤销操作」恢复。
     last_deleted: Option<Article>,
+    /// 内容版本号：每次增删改都自增，文章列表据此判断要不要重建表格快照。
+    revision: u64,
 }
 
 impl ArticleRepo {
@@ -222,6 +224,7 @@ impl ArticleRepo {
             dir: paths.articles.clone(),
             items: Vec::new(),
             last_deleted: None,
+            revision: 0,
         };
         repo.reload();
         if repo.items.is_empty() && !paths.seed.join(".seeded").exists() {
@@ -237,6 +240,15 @@ impl ArticleRepo {
         &self.items
     }
 
+    /// 内容版本号：增删改一次就变一次，供界面判断缓存是否过期。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub fn get(&self, id: &str) -> Option<&Article> {
         self.items.iter().find(|article| article.id == id)
     }
@@ -248,6 +260,7 @@ impl ArticleRepo {
     }
 
     pub fn reload(&mut self) {
+        self.bump_revision();
         self.items.clear();
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
@@ -296,6 +309,7 @@ impl ArticleRepo {
             None => self.items.push(article),
         }
         self.sort_items();
+        self.bump_revision();
         Ok(id)
     }
 
@@ -359,6 +373,7 @@ impl ArticleRepo {
         if let Some(index) = self.items.iter().position(|article| article.id == id) {
             self.last_deleted = Some(self.items.remove(index));
         }
+        self.bump_revision();
         Ok(())
     }
 
@@ -393,6 +408,7 @@ impl ArticleRepo {
         if let Some(slot) = self.items.iter_mut().find(|slot| slot.id == id) {
             *slot = article;
         }
+        self.bump_revision();
         true
     }
 
@@ -896,7 +912,33 @@ mod tests {
             dir: articles,
             items: Vec::new(),
             last_deleted: None,
+            revision: 0,
         }
+    }
+
+    #[test]
+    fn revision_advances_on_every_change() {
+        let mut repo = temp_repo("revision");
+        let start = repo.revision();
+        let id = repo
+            .save(Article::new("甲", "内容", ArticleSource::Imported))
+            .unwrap();
+        let saved = repo.revision();
+        assert!(saved > start, "保存后版本号要变");
+
+        assert!(repo.update_best(&id, 90.0));
+        let best = repo.revision();
+        assert!(best > saved, "最佳记录变化后版本号要变");
+
+        // 更低的记录不写入，也不该打扰界面。
+        assert!(!repo.update_best(&id, 10.0));
+        assert_eq!(repo.revision(), best);
+
+        repo.delete(&id).unwrap();
+        let deleted = repo.revision();
+        assert!(deleted > best, "删除后版本号要变");
+        assert!(!repo.update_best(&id, 100.0));
+        assert_eq!(repo.revision(), deleted);
     }
 
     #[test]
