@@ -1878,7 +1878,7 @@ impl AppView {
             return;
         }
         let name = TextField::small(window, cx, "", "不可留空");
-        let base_url = TextField::small(window, cx, "", "例如 https://api.deepseek.com/v1");
+        let base_url = TextField::small(window, cx, "", "例如 https://api.deepseek.com");
         let api_key = TextField::small_masked(window, cx, "例如 e510a3e3xxxxxxxx");
         let weak = cx.entity().downgrade();
         let test_button = {
