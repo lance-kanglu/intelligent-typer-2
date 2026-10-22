@@ -1,6 +1,6 @@
 [package]
 name = "intelligent-typer-2"
-version = "2.0.1"
+version = "2.1.0"
 edition = "2024"
 description = "智能跟打器 v2：由 Rime 码表驱动的打字练习程序"
 authors = ["lance.kanglu@aliyun.com"]
