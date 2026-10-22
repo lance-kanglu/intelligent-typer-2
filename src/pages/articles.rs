@@ -1,5 +1,6 @@
 //! 「文章」页：文章列表、文章编辑、AI 生成与码表生成。
 
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -309,7 +310,7 @@ pub fn articles_page(
             article_list_section(app, cx),
             article_editor_section(app, palette, cx),
             ai_section(app, palette, quarter, has_provider),
-            dict_section(app, palette),
+            dict_section(app, palette, quarter),
         ],
     ))
     .into_any_element()
@@ -610,7 +611,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
 
 // ---------------------------------------------------------------- 码表生成
 
-fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
+fn dict_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     let buckets = app
         .dict
         .as_ref()
@@ -670,7 +671,7 @@ fn dict_section(app: &AppView, palette: Palette) -> AnyElement {
                     .gap(px(8.))
                     .child(
                         div()
-                            .w(px(160.))
+                            .w(quarter)
                             .child(app.dict_panel.code_len.field.clone()),
                     )
                     .child(app.analyze_button.clone()),
@@ -737,6 +738,21 @@ pub struct AnalysisRow {
     pub per_article: TextField,
     pub articles: TextField,
     pub generate: Entity<gpui_kit_skeuomorph::GradientButton>,
+    /// 「单篇拟定字符数」联动与「拟定篇数」失焦校正的订阅。
+    _subs: Vec<Subscription>,
+}
+
+/// 按每篇字符数算自动拟定篇数：向上取整，至少 1 篇，最多 200 篇。
+fn auto_article_count(chars: usize, per: usize) -> Option<usize> {
+    (per > 0).then(|| chars.div_ceil(per).clamp(1, 200))
+}
+
+/// 用户填的拟定篇数：0、解析失败或超过自动篇数时都视同自动篇数。
+fn resolve_article_count(chars: usize, per: usize, raw: usize) -> usize {
+    match auto_article_count(chars, per) {
+        Some(auto) if raw == 0 || raw > auto => auto,
+        _ => raw,
+    }
 }
 
 /// 码长分析结果表格的委托：行直接读分析结果。
@@ -879,10 +895,61 @@ impl AppView {
                 .map(|article| article.chars().count())
                 .sum();
             let default_per = 500usize;
-            let default_count = chars.div_ceil(default_per).clamp(1, 200);
+            let default_count = auto_article_count(chars, default_per).unwrap_or(1);
             let per_article = TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
             let articles = TextField::small(window, cx, format!("{default_count}"), "篇数");
             let row_index = rows.len();
+            // 改「单篇拟定字符数」→ 重算并写回「拟定篇数」。
+            let per_state = per_article.state.clone();
+            let articles_field = articles.clone();
+            let per_sub = cx.subscribe_in(
+                &per_state,
+                window,
+                move |_this, state, event, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let text = state.read(cx).value().to_string();
+                    let per = text.trim().parse::<usize>().unwrap_or(0);
+                    if let Some(auto) = auto_article_count(chars, per) {
+                        let auto_text = auto.to_string();
+                        if articles_field.text(cx) != auto_text {
+                            articles_field.set(auto_text, window, cx);
+                        }
+                    }
+                },
+            );
+            // 「拟定篇数」失焦时，把越界值恢复成自动篇数；输入过程中不干预。
+            let articles_state = articles.state.clone();
+            let per_state_for_blur = per_article.state.clone();
+            let articles_sub = cx.subscribe_in(
+                &articles_state,
+                window,
+                move |_this, state, event, window, cx| {
+                    if !matches!(event, InputEvent::Blur) {
+                        return;
+                    }
+                    let per = per_state_for_blur
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .parse::<usize>()
+                        .unwrap_or(0);
+                    let Some(auto) = auto_article_count(chars, per) else {
+                        return;
+                    };
+                    let text = state.read(cx).value().to_string();
+                    let valid = text
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .is_some_and(|wanted| wanted > 0 && wanted <= auto);
+                    if !valid {
+                        let auto_text = auto.to_string();
+                        state.update(cx, |state, cx| state.set_value(auto_text, window, cx));
+                    }
+                },
+            );
             let weak = cx.entity().downgrade();
             let generate = cx.new(|_| {
                 use gpui_kit::component::Size;
@@ -901,6 +968,7 @@ impl AppView {
                 per_article,
                 articles,
                 generate,
+                _subs: vec![per_sub, articles_sub],
             });
         }
         if rows.is_empty() {
@@ -923,7 +991,9 @@ impl AppView {
         let per_text = row.per_article.text(cx);
         let count_text = row.articles.text(cx);
         let per = per_text.trim().parse::<usize>().unwrap_or(0);
-        let wanted = count_text.trim().parse::<usize>().unwrap_or(0);
+        let raw_wanted = count_text.trim().parse::<usize>().unwrap_or(0);
+        // 越界 (0、负数解析失败、超过自动篇数) 一律按自动篇数处理。
+        let wanted = resolve_article_count(row.chars, per, raw_wanted);
         if per == 0 && wanted == 0 {
             self.set_status("单篇拟定字符数与拟定篇数至少要填一个正整数", cx);
             return;
@@ -1066,7 +1136,7 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ArticleRow, compare_rows};
+    use super::{ArticleRow, auto_article_count, compare_rows, resolve_article_count};
 
     fn row(title: &str, modified: &str, words: usize, best_cpm: Option<f32>) -> ArticleRow {
         ArticleRow {
@@ -1080,6 +1150,23 @@ mod tests {
             best_cpm,
             unfamiliar: false,
         }
+    }
+
+    #[test]
+    fn auto_article_count_rounds_up_and_caps() {
+        assert_eq!(auto_article_count(0, 500), Some(1));
+        assert_eq!(auto_article_count(501, 500), Some(2));
+        assert_eq!(auto_article_count(1000, 500), Some(2));
+        assert_eq!(auto_article_count(1000, 0), None);
+        assert_eq!(auto_article_count(1_000_000, 1), Some(200));
+    }
+
+    #[test]
+    fn article_count_falls_back_to_auto_when_out_of_range() {
+        assert_eq!(resolve_article_count(1000, 500, 0), 2);
+        assert_eq!(resolve_article_count(1000, 500, 9), 2);
+        assert_eq!(resolve_article_count(1000, 500, 1), 1);
+        assert_eq!(resolve_article_count(1000, 0, 5), 5);
     }
 
     #[test]
