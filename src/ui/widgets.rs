@@ -39,9 +39,10 @@ impl TextField {
     pub fn small_masked(
         window: &mut Window,
         cx: &mut Context<crate::app::AppView>,
+        value: impl Into<String>,
         placeholder: &'static str,
     ) -> Self {
-        Self::new_sized(window, cx, "", placeholder, true, true)
+        Self::new_sized(window, cx, value, placeholder, true, true)
     }
 
     fn new_sized(

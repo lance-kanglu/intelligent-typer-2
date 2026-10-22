@@ -3,7 +3,7 @@
 //! 页面各自的排版在 [`crate::pages`] 下；这里只留跨域的核心：窗口、配置、文章库、
 //! 码表、当前会话、面板开关、主题与背景任务管道。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -189,10 +189,18 @@ pub struct AiPanel {
     pub model_input: TextField,
     pub manual_model: bool,
     pub manual_check: Entity<ChoiceCheckbox>,
+    /// 「手动输入模型名称」的禁用版：没有任何 AI 配置时顶上，只显示、不接操作。
+    pub manual_check_disabled: Entity<ChoiceCheckbox>,
     pub keep_phrases: bool,
     pub keep_check: Entity<ChoiceCheckbox>,
     pub units: AreaField,
     pub tokenize_limit: TextField,
+    /// 各配置从服务端取到的模型列表，按配置名缓存。
+    pub model_cache: HashMap<String, Vec<String>>,
+    /// 当前配置的模型列表，和下拉框的选项保持一致；下拉回调靠它取名字。
+    pub model_options: Vec<String>,
+    /// 正在拉取模型列表的配置名，避免同一份配置重复发请求。
+    pub model_loading: HashSet<String>,
     pub coverage: Entity<GradientSelect>,
     pub effort: Entity<GradientSelect>,
     pub topic: TextField,
@@ -205,15 +213,6 @@ pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文
 
 /// 「分词上限」的默认值：目标字词最多保留多少个词。
 pub const DEFAULT_TOKENIZE_LIMIT: usize = 200;
-
-/// 「模型」下拉的候选，顺序与 `AiPanel::new` 里的初始选中项一致。
-pub const AI_MODELS: [&str; 5] = [
-    "deepseek-chat",
-    "deepseek-reasoner",
-    "gpt-4o",
-    "gpt-4o-mini",
-    "qwen-plus",
-];
 
 impl AiPanel {
     fn new(
@@ -238,28 +237,24 @@ impl AiPanel {
                         weak.update(cx, |this, cx| {
                             if let Some(provider) = this.config.ai.get(index) {
                                 this.config.ui.ai_provider = provider.name.clone();
+                                let name = provider.name.clone();
                                 this.save_config(cx);
+                                this.load_ai_models(name, cx);
                             }
                         })
                         .ok();
                     })
             })
         };
-        let models = AI_MODELS;
-        let model_index = models
-            .iter()
-            .position(|m| *m == config.ui.ai_model)
-            .unwrap_or(0);
         let model = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(220.), models)
-                    .placeholder("还没有 AI 配置")
-                    .selected(model_index)
+                GradientSelect::new(px(220.), Vec::<String>::new())
+                    .placeholder("暂无模型")
                     .on_select(move |index, _, cx| {
                         weak.update(cx, |this, cx| {
-                            if let Some(model) = models.get(index) {
-                                this.config.ui.ai_model = model.to_string();
+                            if let Some(model) = this.ai.model_options.get(index).cloned() {
+                                this.config.ui.ai_model = model;
                                 this.save_config(cx);
                             }
                         })
@@ -278,16 +273,28 @@ impl AiPanel {
             "例如 deepseek-chat",
             false,
         );
+        // 没有配置时展示这一枚只读的复选框；它的勾选状态跟着可操作的一枚走。
+        let manual_check_disabled = cx.new(|cx| {
+            ChoiceCheckbox::new(cx)
+                .label("手动输入模型名称")
+                .checked(config.ui.ai_manual_model)
+                .disabled(true)
+        });
         let manual_check = {
             let weak = weak.clone();
+            let disabled = manual_check_disabled.clone();
             cx.new(move |cx| {
                 ChoiceCheckbox::new(cx)
                     .label("手动输入模型名称")
                     .checked(config.ui.ai_manual_model)
                     .on_change(move |checked, cx| {
+                        disabled.update(cx, |check, cx| check.set_checked(checked, cx));
                         weak.update(cx, |this, cx| {
                             this.ai.manual_model = checked;
                             this.config.ui.ai_manual_model = checked;
+                            if !checked {
+                                this.ensure_model_selected(cx);
+                            }
                             this.save_config(cx);
                             cx.notify();
                         })
@@ -347,10 +354,14 @@ impl AiPanel {
             model_input,
             manual_model: config.ui.ai_manual_model,
             manual_check,
+            manual_check_disabled,
             keep_phrases: true,
             keep_check,
             units,
             tokenize_limit,
+            model_cache: HashMap::new(),
+            model_options: Vec::new(),
+            model_loading: HashSet::new(),
             coverage,
             effort,
             topic,
@@ -1027,6 +1038,16 @@ impl AppView {
         this.refresh_unfamiliar_view(window, cx);
         this.start_ticker(cx);
         this.load_dict(window, cx);
+        // 有配置就先拉一次模型名单：启动时自动选中的那一份也要换成服务端返回的模型。
+        if !this.ai.provider_names.is_empty() {
+            if !this.ai.provider_names.contains(&this.config.ui.ai_provider) {
+                this.config.ui.ai_provider = this.ai.provider_names[0].clone();
+            }
+            cx.defer_in(window, |this, _window, cx| {
+                let name = this.config.ui.ai_provider.clone();
+                this.load_ai_models(name, cx);
+            });
+        }
         if initial_section > 0 {
             // 截图核对：等这一帧排完再滚，元素还没挂到树上时滚动会被丢掉。
             cx.defer_in(window, move |this, _window, cx| {
@@ -1813,6 +1834,12 @@ impl AppView {
                     self.config.ai.iter_mut().find(|p| p.name == old_name)
                 {
                     provider.name = new_name.clone();
+                    if self.config.ui.ai_provider == old_name {
+                        self.config.ui.ai_provider = new_name.clone();
+                    }
+                    if let Some(models) = self.ai.model_cache.remove(&old_name) {
+                        self.ai.model_cache.insert(new_name.clone(), models);
+                    }
                     self.sync_ai_providers(cx);
                     self.save_config(cx);
                     self.set_status(format!("配置已重命名为「{new_name}」"), cx);
@@ -1852,14 +1879,132 @@ impl AppView {
         }
     }
 
+    /// 把模型下拉切到 `name` 这份配置的模型列表：有缓存就直接用，没有就后台拉取。
+    fn load_ai_models(&mut self, name: String, cx: &mut Context<Self>) {
+        if name.is_empty() {
+            return;
+        }
+        if let Some(models) = self.ai.model_cache.get(&name).cloned() {
+            self.apply_model_options(&name, &models, cx);
+            return;
+        }
+        if self.ai.model_loading.contains(&name) {
+            return;
+        }
+        let Some(provider) = self.config.ai_provider(&name).cloned() else {
+            return;
+        };
+        // 拉取期间配置可能被删掉、改名，或删掉后重建；回来时按地址与 Key 认一下，
+        // 避免把旧配置的模型名单装到同名的新配置上。
+        let signature = (provider.base_url.clone(), provider.api_key.clone());
+        self.ai.model_loading.insert(name.clone());
+        self.ai.model_options.clear();
+        self.ai.model.update(cx, |select, cx| {
+            select.set_options(Vec::<String>::new(), cx);
+            select.clear_selected(cx);
+        });
+        if self.page == Page::Articles {
+            self.set_status(format!("正在获取「{name}」的模型列表…"), cx);
+        }
+        self.run_background(
+            cx,
+            move || crate::ai::fetch_models(&provider),
+            move |this, result, _window, cx| {
+                this.ai.model_loading.remove(&name);
+                let unchanged = this.config.ai_provider(&name).is_some_and(|provider| {
+                    provider.base_url == signature.0 && provider.api_key == signature.1
+                });
+                match result {
+                    Ok(models) => {
+                        if unchanged {
+                            this.ai.model_cache.insert(name.clone(), models.clone());
+                        }
+                        if unchanged && this.config.ui.ai_provider == name {
+                            this.apply_model_options(&name, &models, cx);
+                            if this.page == Page::Articles {
+                                this.set_status(
+                                    format!("已获取「{name}」的 {} 个模型", models.len()),
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if unchanged && this.config.ui.ai_provider == name {
+                            this.set_error(format!("获取模型列表失败：{error}"), cx);
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// 把服务端返回的模型列表装进下拉框；当前模型不在名单里时按需选第一个。
+    fn apply_model_options(&mut self, name: &str, models: &[String], cx: &mut Context<Self>) {
+        if self.config.ui.ai_provider != name {
+            return;
+        }
+        let current = self.config.ui.ai_model.clone();
+        let found = models.iter().position(|model| *model == current);
+        let fallback = (!self.ai.manual_model && !models.is_empty()).then_some(0);
+        let selected = found.or(fallback);
+        self.ai.model_options = models.to_vec();
+        self.ai.model.update(cx, |select, cx| {
+            select.set_options(models.iter().map(|s| s.as_str()), cx);
+            match selected {
+                Some(index) => select.set_selected(index, cx),
+                None => select.clear_selected(cx),
+            }
+        });
+        if !self.ai.manual_model
+            && let Some(model) = selected.and_then(|index| models.get(index))
+            && self.config.ui.ai_model != *model
+        {
+            self.config.ui.ai_model = model.clone();
+            self.save_config(cx);
+        }
+        cx.notify();
+    }
+
+    /// 从手动输入切回下拉时，若下拉还没选中，就用第一个服务端模型补上。
+    fn ensure_model_selected(&mut self, cx: &mut Context<Self>) {
+        if self.ai.model.read(cx).selected_index().is_some() {
+            return;
+        }
+        let Some(model) = self.ai.model_options.first().cloned() else {
+            return;
+        };
+        self.ai
+            .model
+            .update(cx, |select, cx| select.set_selected(0, cx));
+        self.config.ui.ai_model = model;
+    }
+
+    fn clear_model_options(&mut self, cx: &mut Context<Self>) {
+        self.ai.model_options.clear();
+        self.ai.model.update(cx, |select, cx| {
+            select.set_options(Vec::<String>::new(), cx);
+            select.clear_selected(cx);
+        });
+        cx.notify();
+    }
+
     pub fn sync_ai_providers(&mut self, cx: &mut Context<Self>) {
         let names: Vec<String> = self.config.ai.iter().map(|p| p.name.clone()).collect();
-        let ai = &mut self.ai;
-        ai.provider_names = names.clone();
-        ai.provider.update(cx, |select, cx| {
+        self.ai.provider_names = names.clone();
+        self.ai.provider.update(cx, |select, cx| {
             select.set_options(names.iter().map(|s| s.as_str()), cx);
         });
-        if !names.is_empty() && !names.contains(&self.config.ui.ai_provider) {
+        if names.is_empty() {
+            self.config.ui.ai_provider.clear();
+            self.ai
+                .provider
+                .update(cx, |select, cx| select.clear_selected(cx));
+            self.clear_model_options(cx);
+            return;
+        }
+        if !names.contains(&self.config.ui.ai_provider) {
             self.config.ui.ai_provider = names[0].clone();
         }
         if let Some(index) = names
@@ -1870,16 +2015,27 @@ impl AppView {
                 .provider
                 .update(cx, |select, cx| select.set_selected(index, cx));
         }
+        let name = self.config.ui.ai_provider.clone();
+        self.load_ai_models(name, cx);
     }
 
-    pub fn begin_add_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.pending_ai.is_some() {
-            self.set_status("先把正在填写的那条配置处理完", cx);
-            return;
+    /// 「新增配置」与「复制」共用的一行：三个输入框 + 测试 + 取消。
+    fn pending_ai_row(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        name: String,
+        base_url: String,
+        api_key: String,
+    ) -> PendingAi {
+        let name = TextField::small(window, cx, name, "不可留空");
+        let base_url = TextField::small(window, cx, base_url, "例如 https://api.deepseek.com");
+        let api_key = TextField::small_masked(window, cx, api_key, "例如 e510a3e3xxxxxxxx");
+        // 这一行是输入状态，右键不弹输入框自己的剪切 / 粘贴菜单。
+        for field in [&name, &base_url, &api_key] {
+            field
+                .state
+                .update(cx, |state, _| state.set_context_menu_enabled(false));
         }
-        let name = TextField::small(window, cx, "", "不可留空");
-        let base_url = TextField::small(window, cx, "", "例如 https://api.deepseek.com");
-        let api_key = TextField::small_masked(window, cx, "例如 e510a3e3xxxxxxxx");
         let weak = cx.entity().downgrade();
         let test_button = {
             let weak = weak.clone();
@@ -1903,13 +2059,56 @@ impl AppView {
                     })
             })
         };
-        self.settings.pending_ai = Some(PendingAi {
+        PendingAi {
             name,
             base_url,
             api_key,
             test_button,
             cancel_button,
-        });
+        }
+    }
+
+    pub fn begin_add_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.pending_ai.is_some() {
+            self.set_status("先把正在填写的那条配置处理完", cx);
+            return;
+        }
+        self.settings.pending_ai = Some(Self::pending_ai_row(
+            window,
+            cx,
+            String::new(),
+            String::new(),
+            String::new(),
+        ));
+        cx.notify();
+    }
+
+    /// 右键「复制」：新建一条待添加的配置，三个字段按原条目填好，名称加序号后缀。
+    pub fn duplicate_ai(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.pending_ai.is_some() {
+            self.set_status("先把正在填写的那条配置处理完", cx);
+            return;
+        }
+        let Some(provider) = self.config.ai_provider(name).cloned() else {
+            return;
+        };
+        let mut index = 2;
+        let mut copy_name = format!("{} {index}", provider.name);
+        while self.config.ai.iter().any(|p| p.name == copy_name) {
+            index += 1;
+            copy_name = format!("{} {index}", provider.name);
+        }
+        self.settings.pending_ai = Some(Self::pending_ai_row(
+            window,
+            cx,
+            copy_name,
+            provider.base_url,
+            provider.api_key,
+        ));
+        self.set_status(
+            format!("已填入「{}」的副本，测试通过后添加", provider.name),
+            cx,
+        );
         cx.notify();
     }
 
@@ -1946,19 +2145,29 @@ impl AppView {
         let test = provider.clone();
         self.run_background(
             cx,
-            move || crate::ai::test_connection(&test),
+            move || crate::ai::fetch_models(&test),
             move |this, result, _window, cx| {
                 this.settings.testing_ai = false;
                 match result {
-                    Ok(message) => {
+                    Ok(models) => {
                         this.config.upsert_ai(provider.clone());
                         if this.config.ui.ai_provider.is_empty() {
                             this.config.ui.ai_provider = provider.name.clone();
                         }
+                        this.ai
+                            .model_cache
+                            .insert(provider.name.clone(), models.clone());
                         this.settings.pending_ai = None;
                         this.sync_ai_providers(cx);
                         this.save_config(cx);
-                        this.set_status(format!("「{}」已添加：{message}", provider.name), cx);
+                        this.set_status(
+                            format!(
+                                "「{}」已添加：接口返回 {} 个模型",
+                                provider.name,
+                                models.len()
+                            ),
+                            cx,
+                        );
                     }
                     Err(error) => {
                         this.set_error(format!("测试失败：{error}"), cx);
@@ -1970,6 +2179,8 @@ impl AppView {
 
     pub fn remove_ai(&mut self, name: &str, cx: &mut Context<Self>) {
         self.config.ai.retain(|provider| provider.name != name);
+        self.ai.model_cache.remove(name);
+        self.ai.model_loading.remove(name);
         if self.config.ui.ai_provider == name {
             self.config.ui.ai_provider.clear();
         }

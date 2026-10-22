@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
-use crate::app::{AI_MODELS, AppView, DEFAULT_PROMPT, DEFAULT_TOKENIZE_LIMIT};
+use crate::app::{AppView, DEFAULT_PROMPT, DEFAULT_TOKENIZE_LIMIT};
 use crate::article::{Article, ArticleRepo, ArticleSource};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
@@ -304,21 +304,20 @@ pub fn articles_page(
     ] {
         select.update(cx, |select, cx| select.set_width(quarter, cx));
     }
-    // AI 配置没有选中具体条目时，模型下拉回到占位文字，生成按钮切到禁用态。
+    // AI 配置没有选中具体条目时，配置与模型下拉、手动输入复选框都切到禁用态；
+    // 模型名单要等接口返回，拿到之前下拉也先禁用。
     let has_provider = app.ai.provider.read(cx).selected_label().is_some();
-    if has_provider {
-        let index = AI_MODELS
-            .iter()
-            .position(|model| *model == app.config.ui.ai_model)
-            .unwrap_or(0);
-        app.ai
-            .model
-            .update(cx, |select, cx| select.set_selected(index, cx));
-    } else {
-        app.ai
-            .model
-            .update(cx, |select, cx| select.clear_selected(cx));
-    }
+    let has_models = !app.ai.model_options.is_empty();
+    app.ai
+        .provider
+        .update(cx, |select, cx| select.set_disabled(!has_provider, cx));
+    app.ai.model.update(cx, |select, cx| {
+        select.set_disabled(!has_provider || !has_models, cx)
+    });
+    app.ai
+        .model_input
+        .field
+        .update(cx, |field, cx| field.set_disabled(!has_provider, cx));
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {
         let selected = app.article_sections.selected;
@@ -540,6 +539,11 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
     } else {
         app.generate_button_disabled.clone()
     };
+    let manual_check = if has_provider {
+        app.ai.manual_check.clone()
+    } else {
+        app.ai.manual_check_disabled.clone()
+    };
 
     section_with_desc_color("AI 生成", desc, desc_color, palette)
         .child(
@@ -565,7 +569,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                         .h(px(34.))
                         .flex()
                         .items_center()
-                        .child(div().text_sm().child(app.ai.manual_check.clone())),
+                        .child(div().text_sm().child(manual_check)),
                 )
                 .child(div().w(quarter).child(field_column(
                     "分词上限",

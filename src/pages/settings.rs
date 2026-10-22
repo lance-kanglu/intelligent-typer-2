@@ -155,38 +155,20 @@ impl TableDelegate for AiConfigTable {
         let Some(view) = self.view.upgrade() else {
             return menu;
         };
-        let (provider, pending) = {
-            let app = view.read(cx);
-            (
-                app.config.ai.get(row_ix).cloned(),
-                app.settings.pending_ai.is_some(),
-            )
+        let Some(provider) = view.read(cx).config.ai.get(row_ix).cloned() else {
+            // 正在填写的新增行整行都是输入框，右键不弹表格菜单。
+            return menu;
         };
         let danger = cx.theme().danger;
-        let Some(provider) = provider else {
-            if !pending {
-                return menu;
-            }
-            // 新增行还没落盘，唯一能做的就是取消。
-            let weak = self.view.clone();
-            return menu.item(PopupMenuItem::new("取消新增").on_click(move |_, _, cx| {
-                weak.update(cx, |this, cx| this.cancel_add_ai(cx)).ok();
-            }));
-        };
-
-        let key = provider.api_key.clone();
         let name_copy = provider.name.clone();
         let name_rename = provider.name.clone();
         let name_delete = provider.name;
         let weak_copy = self.view.clone();
         let weak_rename = self.view.clone();
         let weak_delete = self.view.clone();
-        menu.item(PopupMenuItem::new("复制").on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
+        menu.item(PopupMenuItem::new("复制").on_click(move |_, window, cx| {
             weak_copy
-                .update(cx, |this, cx| {
-                    this.set_status(format!("已复制「{}」的 API Key", name_copy), cx)
-                })
+                .update(cx, |this, cx| this.duplicate_ai(&name_copy, window, cx))
                 .ok();
         }))
         .item(PopupMenuItem::new("重命名").on_click(move |_, window, cx| {

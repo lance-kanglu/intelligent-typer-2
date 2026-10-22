@@ -106,8 +106,8 @@ pub fn generate(provider: &AiProvider, model: &str, req: &Request) -> Result<Gen
     parse_generated(&content_raw)
 }
 
-/// 连通性自检：`GET /models`，能拿到名单就说明地址与 Key 可用。
-pub fn test_connection(provider: &AiProvider) -> Result<String> {
+/// 取接口的模型名单：`GET /models`，能拿到名单就说明地址与 Key 可用。
+pub fn fetch_models(provider: &AiProvider) -> Result<Vec<String>> {
     if provider.api_key.trim().is_empty() {
         bail!("API Key 不能为空");
     }
@@ -133,8 +133,7 @@ pub fn test_connection(provider: &AiProvider) -> Result<String> {
         let detail = extract_error_message(&text).unwrap_or_else(|| truncate(&text, 300));
         bail!("{}", describe_status(status, &detail));
     }
-    let models = parse_models(&text)?;
-    Ok(format!("连接正常，接口返回 {} 个模型", models.len()))
+    parse_models(&text)
 }
 
 /// 解析 `GET /models` 的响应：认 `data` 数组，每项取 `id`、缺了再取 `name`。
@@ -399,6 +398,17 @@ mod tests {
         assert!(prompt.contains("写一篇文章。"));
         assert!(prompt.contains("目标字词：工 期"));
         assert!(prompt.contains("覆盖要求"));
+    }
+
+    /// `/models` 的两种常见形态：`data` 数组里字符串与 `{id}` / `{name}` 混排，
+    /// 重复项只留第一次出现的。
+    #[test]
+    fn parses_and_dedupes_the_model_list() {
+        let models = parse_models(
+            r#"{"data":["alpha",{"id":"beta"},{"name":"gamma"},{"id":"alpha"},{"id":" "}]}"#,
+        )
+        .unwrap();
+        assert_eq!(models, vec!["alpha", "beta", "gamma"]);
     }
 
     #[test]
