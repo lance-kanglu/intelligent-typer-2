@@ -1,8 +1,9 @@
 //! 「打字」页：左信息栏、中间文章与录入区、右实时数据。
 
 use std::ops::Range;
+use std::rc::Rc;
 
-use gpui_kit::base::{resizable_panel, v_resizable};
+use gpui_kit::base::{ResizeHandleContext, resizable_panel, v_resizable};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::scroll::Scrollbar;
@@ -240,6 +241,29 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
 
 // ---------------------------------------------------------------- 中间
 
+/// 打字页文章 / 录入区的分隔条：按下只把线加粗到 3px，不换颜色；松开恢复 1px。
+fn split_handle(
+    ctx: &ResizeHandleContext,
+    _window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if !matches!(ctx.axis(), Axis::Vertical) {
+        return None;
+    }
+    // 始终用常态边框色，按下时不再切到 active_handle。
+    let color = cx.theme().border;
+    let active = ctx.state().is_active();
+    Some(
+        div()
+            .w_full()
+            .h(if active { px(3.) } else { px(1.) })
+            // 3px 以原来 1px 的线为中心，向上下各溢出 1px。
+            .when(active, |this| this.relative().top(-px(1.)))
+            .bg(color)
+            .into_any_element(),
+    )
+}
+
 fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let viewport_h = window.viewport_size().height.as_f32();
@@ -251,6 +275,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
         .h_full()
         .child(
             v_resizable("typing-center-split")
+                .with_handle_appearance(Rc::new(split_handle))
                 .child(
                     resizable_panel()
                         .size_range(px(120.)..px(2000.))
