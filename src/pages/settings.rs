@@ -294,26 +294,24 @@ fn path_row(
     palette: Palette,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
-    h_flex()
+    v_flex()
         .w_full()
-        .items_center()
-        .gap(px(8.))
+        .gap(px(4.))
         .mt(px(4.))
-        .child(
-            div()
-                .w(px(72.))
-                .flex_shrink_0()
-                .text_sm()
-                .text_color(palette.text)
-                .child(label),
-        )
-        .child(div().flex_1().min_w(px(0.)).child(field.field.clone()))
+        .child(div().text_sm().text_color(palette.text).child(label))
         .child(
             h_flex()
-                .flex_shrink_0()
+                .w_full()
                 .items_center()
                 .gap(px(8.))
-                .children(buttons),
+                .child(div().flex_1().min_w(px(0.)).child(field.field.clone()))
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(buttons),
+                ),
         )
         .into_any_element()
 }
