@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::config::native_path;
-use crate::pages::{Nav, field_column, page_body, page_nav, section};
+use crate::pages::{Nav, equal_column_width, field_column, page_body, page_nav, section};
 use crate::theme::Palette;
 
 const NAV: Nav = Nav::new("settings-nav", "设置导航", &["路径", "打字", "AI 配置"]);
@@ -217,11 +217,16 @@ impl TableDelegate for AiConfigTable {
 
 pub fn settings_page(
     app: &mut AppView,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
+    // 字号下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
+    let quarter = equal_column_width(window, show_nav, 4, 16.);
+    app.settings
+        .font_select
+        .update(cx, |select, cx| select.set_width(quarter, cx));
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {
         let selected = app.settings_sections.selected;
@@ -234,7 +239,7 @@ pub fn settings_page(
         &app.settings_sections,
         [
             path_section(app, palette, cx),
-            typing_section(app, palette),
+            typing_section(app, palette, quarter),
             ai_config_section(app, palette, cx),
         ],
     ))
@@ -305,17 +310,22 @@ fn path_row(
         .into_any_element()
 }
 
-fn typing_section(app: &AppView, palette: Palette) -> AnyElement {
+fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     section(
         "打字",
         "文章区与录入区共用这个字号，两边永远保持一致",
         palette,
     )
-    .child(h_flex().w_full().mt(px(8.)).child(field_column(
-        "字号",
-        palette,
-        app.settings.font_select.clone(),
-    )))
+    .child(
+        h_flex()
+            .w_full()
+            .mt(px(8.))
+            .child(div().w(quarter).child(field_column(
+                "字号",
+                palette,
+                app.settings.font_select.clone(),
+            ))),
+    )
     .into_any_element()
 }
 
