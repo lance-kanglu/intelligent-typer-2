@@ -3,7 +3,7 @@
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
@@ -276,13 +276,13 @@ impl TableDelegate for ArticlesTable {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        // 与「AI 配置」表格同一种空状态：只画占位图标，不写任何说明文字。
         v_flex()
             .size_full()
             .items_center()
             .justify_center()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("还没有文章：点「导入文章」，或把 .txt / .md 文件拖到这里")
+            .text_color(cx.theme().muted_foreground.opacity(0.6))
+            .child(Icon::new(IconName::Inbox).size_12())
     }
 }
 
