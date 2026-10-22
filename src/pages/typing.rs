@@ -205,7 +205,8 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .py(px(12.))
         .gap(px(6.))
         .child(panel_title("提示信息", palette))
-        .child(div().text_xl().text_color(palette.text).child(current))
+        // 当前字词与下面的编码、重码用同一种颜色：三行是一组信息，不该有一行更抢眼。
+        .child(div().text_xl().text_color(palette.muted).child(current))
         .child(info_row("编码", codes, palette, true))
         .child(info_row("重码", others, palette, true))
         .into_any_element()
