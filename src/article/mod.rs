@@ -16,9 +16,11 @@ use crate::config::Paths;
 use crate::rime::decode_text;
 
 pub mod chars;
+pub mod scramble;
 mod seed;
 
 pub use chars::Composition;
+pub use scramble::OrderMode;
 pub use seed::SEED_ARTICLES;
 
 /// 「不熟字词」这篇特殊文章的标题。

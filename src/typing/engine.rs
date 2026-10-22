@@ -24,11 +24,25 @@ use super::stats::{Metrics, TypingStats};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HintMode {
-    /// 最短：只提示当前这个字 (词) 的编码。
+    /// 最短匹配：只提示当前这个字 (词) 的编码。
     #[default]
     Shortest,
-    /// 最长：按码表对文章做最大匹配分词，优先提示当前位置最长的词。
+    /// 最长匹配：按码表对文章做最大匹配分词，优先提示当前位置最长的词。
     Longest,
+}
+
+impl HintMode {
+    /// 设置页下拉菜单里的两项，从上到下。
+    pub fn all() -> [HintMode; 2] {
+        [HintMode::Shortest, HintMode::Longest]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HintMode::Shortest => "最短匹配",
+            HintMode::Longest => "最长匹配",
+        }
+    }
 }
 
 /// 当前位置的练习单元与它的编码提示。
@@ -123,7 +137,7 @@ pub struct Session {
     /// 当前待打位置。
     pub pos: usize,
     pub stats: TypingStats,
-    /// 「自动空格」(工具条上的开关)：打开后目标里的空白位置不用打，
+    /// 「自动空格」(设置页「打字 → 自动空格」)：打开后目标里的空白位置不用打，
     /// 同步时直接算完成 (见 [`Self::sync_from_text`])。
     auto_space: bool,
     /// 这次同步算出来的、要补进录入框的空白 (见 [`Self::take_pending_auto_space`])。
@@ -459,16 +473,16 @@ impl Session {
     /// 打开 / 关闭「自动空格」。
     ///
     /// 只改规则本身，不重算状态 —— 调用方紧接着再 [`Self::sync_from_text`] 一次。
-    /// v2 的界面没有这个开关，保留它只为让引擎自身的规则测试能覆盖两条路径。
-    #[cfg(test)]
+    /// 界面上这个开关来自设置页「打字 → 自动空格」，最终是否打开由 `AppView` 按
+    /// 文章字词模式算好后写进来。
     pub fn set_auto_space(&mut self, on: bool) {
         self.auto_space = on;
     }
 
     /// 取走「该补进录入框的空白」(没有就是空串)。
     ///
-    /// v2 的界面没有「自动空格」开关，这个方法只给引擎自身的规则测试用。
-    #[cfg(test)]
+    /// 引擎只在「用户敲下的全都对上了、而且都被这一趟消费完」时才给值，所以这一段
+    /// 必定接在录入框末尾；界面把它插进光标处，录入框与文章区看起来才一致。
     pub fn take_pending_auto_space(&mut self) -> String {
         std::mem::take(&mut self.auto_fill)
     }

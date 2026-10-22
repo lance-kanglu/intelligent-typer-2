@@ -14,7 +14,7 @@ use gpui_kit::*;
 use crate::app::{AppView, ScrollKey};
 use crate::pages::Page;
 use crate::theme::Palette;
-use crate::typing::{CharState, HintMode};
+use crate::typing::CharState;
 use crate::ui::layout;
 
 pub fn typing_page(
@@ -182,7 +182,7 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
     let hint = app
         .session
         .as_ref()
-        .and_then(|session| session.current_hint(HintMode::Shortest));
+        .and_then(|session| session.current_hint(app.hint_mode()));
     let current = hint
         .as_ref()
         .map(|hint| hint.text.clone())
@@ -311,7 +311,7 @@ fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>
     };
     let _ = article;
     let unit_len = session
-        .current_hint(HintMode::Shortest)
+        .current_hint(app.hint_mode())
         .map(|hint| hint.char_len())
         .unwrap_or(1);
     div()
@@ -539,7 +539,7 @@ impl AppView {
             return;
         }
         let unit_len = session
-            .current_hint(HintMode::Shortest)
+            .current_hint(self.hint_mode())
             .map(|hint| hint.char_len())
             .unwrap_or(1);
         let last = (session.pos + unit_len - 1).min(session.target.len() - 1);

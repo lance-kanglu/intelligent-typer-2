@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::article::OrderMode;
+use crate::typing::HintMode;
+
 /// 路径在输入框与 `config.json` 里的写法：跟着平台的本地分隔符走。
 #[cfg(windows)]
 pub fn native_path(path: &Path) -> String {
@@ -231,12 +234,58 @@ impl ReasoningEffort {
     }
 }
 
+/// 「自动空格」：目标里的空白位置要不要由程序代打。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoSpaceMode {
+    /// 关闭 (默认)：空白照旧自己打。
+    #[default]
+    Off,
+    /// 总是开启：不论文章字词是哪种顺序，空白都由程序完成。
+    Always,
+    /// 仅分词乱序时开启：分词后的练习文本满篇是分隔空格，只有这一档值得代打。
+    WordsOnly,
+}
+
+impl AutoSpaceMode {
+    pub fn all() -> [AutoSpaceMode; 3] {
+        [
+            AutoSpaceMode::Off,
+            AutoSpaceMode::Always,
+            AutoSpaceMode::WordsOnly,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AutoSpaceMode::Off => "关闭",
+            AutoSpaceMode::Always => "总是开启",
+            AutoSpaceMode::WordsOnly => "仅分词乱序时开启",
+        }
+    }
+
+    /// 在这轮的文章字词下，空白到底要不要代打。
+    pub fn enabled(self, order: OrderMode) -> bool {
+        match self {
+            AutoSpaceMode::Off => false,
+            AutoSpaceMode::Always => true,
+            AutoSpaceMode::WordsOnly => order == OrderMode::Words,
+        }
+    }
+}
+
 /// 界面外观配置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     /// 打字区字号档位 (文章区与录入框同步)。
     pub font_tier: FontTier,
+    /// 练习文本的字符 / 词序：正常顺序、简单乱序、分词乱序。
+    pub order_mode: OrderMode,
+    /// 高亮字词的粒度：最短匹配 (单字) 或最长匹配 (按码表取词)。
+    pub hint_mode: HintMode,
+    /// 自动空格：目标里的空白要不要由程序完成。
+    pub auto_space: AutoSpaceMode,
     /// 打字页左栏是否显示。
     pub show_left_panel: bool,
     /// 打字页右栏是否显示。
@@ -253,6 +302,9 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             font_tier: FontTier::default(),
+            order_mode: OrderMode::default(),
+            hint_mode: HintMode::default(),
+            auto_space: AutoSpaceMode::default(),
             show_left_panel: true,
             show_right_panel: true,
             ai_provider: String::new(),
@@ -357,6 +409,48 @@ mod tests {
         assert_eq!(FontTier::Base.px(), 16.0);
         assert_eq!(FontTier::Large.px(), 18.0);
         assert_eq!(FontTier::ExtraLarge.px(), 20.0);
+    }
+
+    /// 打字页新增的三个下拉：默认值、文字与落盘字面量。
+    #[test]
+    fn typing_settings_default_to_plain_typing() {
+        let ui = UiConfig::default();
+        assert_eq!(ui.order_mode, OrderMode::Normal, "默认正常顺序");
+        assert_eq!(ui.hint_mode, HintMode::Shortest, "默认最短匹配");
+        assert_eq!(ui.auto_space, AutoSpaceMode::Off, "默认不自动空格");
+    }
+
+    #[test]
+    fn auto_space_modes_map_to_their_menu_labels() {
+        assert_eq!(
+            AutoSpaceMode::all().map(|mode| mode.label()),
+            ["关闭", "总是开启", "仅分词乱序时开启"]
+        );
+        assert_eq!(
+            serde_json::to_string(&AutoSpaceMode::WordsOnly).unwrap(),
+            "\"words_only\""
+        );
+    }
+
+    /// 「仅分词乱序时开启」只在分词乱序那一档生效，其余两档照旧自己打空格。
+    #[test]
+    fn auto_space_words_only_follows_the_order_mode() {
+        let mode = AutoSpaceMode::WordsOnly;
+        assert!(!mode.enabled(OrderMode::Normal));
+        assert!(!mode.enabled(OrderMode::Chars));
+        assert!(mode.enabled(OrderMode::Words));
+
+        assert!(!AutoSpaceMode::Off.enabled(OrderMode::Words));
+        assert!(AutoSpaceMode::Always.enabled(OrderMode::Normal));
+        assert!(AutoSpaceMode::Always.enabled(OrderMode::Words));
+    }
+
+    #[test]
+    fn hint_modes_map_to_their_menu_labels() {
+        assert_eq!(
+            HintMode::all().map(|mode| mode.label()),
+            ["最短匹配", "最长匹配"]
+        );
     }
 
     #[test]

@@ -19,8 +19,9 @@ use gpui_kit_skeuomorph::{
     ThemeProgress,
 };
 
-use crate::article::{Article, ArticleRepo, UNFAMILIAR_TITLE};
-use crate::config::{AiProvider, Config, FontTier, Paths};
+use crate::article::scramble::{Rng, scramble};
+use crate::article::{Article, ArticleRepo, OrderMode, UNFAMILIAR_TITLE};
+use crate::config::{AiProvider, AutoSpaceMode, Config, FontTier, Paths};
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
 use crate::platform::{self, KeyListener, TitlebarAppearance};
@@ -362,6 +363,12 @@ pub struct SettingsPanel {
     pub articles_field: TextField,
     pub dict_field: TextField,
     pub font_select: Entity<GradientSelect>,
+    /// 「文章字词」：正常顺序 / 简单乱序 / 分词乱序。
+    pub order_select: Entity<GradientSelect>,
+    /// 「高亮字词」：最短匹配 / 最长匹配。
+    pub hint_select: Entity<GradientSelect>,
+    /// 「自动空格」：关闭 / 总是开启 / 仅分词乱序时开启。
+    pub auto_space_select: Entity<GradientSelect>,
     pub pending_ai: Option<PendingAi>,
     pub testing_ai: bool,
     pub open_config: Entity<GradientButton>,
@@ -429,30 +436,96 @@ impl SettingsPanel {
             this.load_dict(window, cx)
         });
         let initial_tier = config.ui.font_tier;
-        let font_select = cx.new(move |_| {
-            GradientSelect::new(px(200.), FontTier::all().map(|tier| tier.label()))
-                .selected(
-                    FontTier::all()
-                        .iter()
-                        .position(|tier| *tier == initial_tier)
-                        .unwrap_or(1),
-                )
-                .on_select(move |index, _, cx| {
-                    weak.update(cx, |this, cx| {
-                        if let Some(tier) = FontTier::all().get(index).copied() {
-                            this.config.ui.font_tier = tier;
-                            this.save_config(cx);
-                            cx.notify();
-                        }
+        let font_select = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(200.), FontTier::all().map(|tier| tier.label()))
+                    .selected(
+                        FontTier::all()
+                            .iter()
+                            .position(|tier| *tier == initial_tier)
+                            .unwrap_or(1),
+                    )
+                    .on_select(move |index, _, cx| {
+                        weak.update(cx, |this, cx| {
+                            if let Some(tier) = FontTier::all().get(index).copied() {
+                                this.config.ui.font_tier = tier;
+                                this.save_config(cx);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
                     })
-                    .ok();
-                })
-        });
+            })
+        };
+        let initial_order = config.ui.order_mode;
+        let order_select = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(200.), OrderMode::all().map(|mode| mode.label()))
+                    .selected(
+                        OrderMode::all()
+                            .iter()
+                            .position(|mode| *mode == initial_order)
+                            .unwrap_or(0),
+                    )
+                    .on_select(move |index, window, cx| {
+                        let Some(mode) = OrderMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
+                            .ok();
+                    })
+            })
+        };
+        let initial_hint = config.ui.hint_mode;
+        let hint_select = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(200.), HintMode::all().map(|mode| mode.label()))
+                    .selected(
+                        HintMode::all()
+                            .iter()
+                            .position(|mode| *mode == initial_hint)
+                            .unwrap_or(0),
+                    )
+                    .on_select(move |index, _, cx| {
+                        let Some(mode) = HintMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
+                            .ok();
+                    })
+            })
+        };
+        let initial_auto_space = config.ui.auto_space;
+        let auto_space_select = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientSelect::new(px(200.), AutoSpaceMode::all().map(|mode| mode.label()))
+                    .selected(
+                        AutoSpaceMode::all()
+                            .iter()
+                            .position(|mode| *mode == initial_auto_space)
+                            .unwrap_or(0),
+                    )
+                    .on_select(move |index, window, cx| {
+                        let Some(mode) = AutoSpaceMode::all().get(index).copied() else {
+                            return;
+                        };
+                        weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
+                            .ok();
+                    })
+            })
+        };
         Self {
             config_field,
             articles_field,
             dict_field,
             font_select,
+            order_select,
+            hint_select,
+            auto_space_select,
             pending_ai: None,
             testing_ai: false,
             open_config,
@@ -518,6 +591,8 @@ pub struct AppView {
     pub progress: Entity<ThemeProgress>,
     pub article_sections: SectionScroll,
     pub settings_sections: SectionScroll,
+    /// 文章库里那一份原文：练习文本按「文章字词」从它派生 (见 [`Self::start_practice`])。
+    pub base_article: Option<Article>,
     pub article: Option<Article>,
     pub session: Option<Session>,
     pub typing: TypingView,
@@ -811,6 +886,7 @@ impl AppView {
                 selected: initial_section,
                 ..SectionScroll::default()
             },
+            base_article: None,
             article: None,
             session: None,
             typing,
@@ -958,6 +1034,11 @@ impl AppView {
 
     pub fn font_size(&self) -> f32 {
         self.config.ui.font_tier.px()
+    }
+
+    /// 当前的高亮字词粒度：提示信息、文章区高亮范围与常错字词都读这一个值。
+    pub fn hint_mode(&self) -> HintMode {
+        self.config.ui.hint_mode
     }
 
     pub fn mica(&self) -> bool {
@@ -1117,28 +1198,121 @@ impl AppView {
     // ---------------------------------------------------------------- 文章与会话
 
     pub fn open_article(&mut self, article: Article, window: &mut Window, cx: &mut Context<Self>) {
-        let lines = article.lines();
-        let mut session = Session::from_lines(&lines);
+        // 文章库里那一份始终原样留着：练习文本由「文章字词」从它派生。
+        self.base_article = Some(article.clone());
+        self.start_practice(&article, window, cx);
+        self.config.last_article = article.id.clone();
+        self.save_config(cx);
+        self.set_status(format!("已载入《{}》", article.title), cx);
+        cx.notify();
+    }
+
+    /// 按当前的「文章字词」与「自动空格」设置，从原文派生这一轮的练习文章与会话。
+    ///
+    /// 乱序每切一次就重新打乱一次 (派生出来的文本存在 [`Self::article`] 里，原文留在
+    /// [`Self::base_article`])；「重来」([`Self::restart`]) 不走这里，它只重置会话，
+    /// 所以同一轮练习里的顺序是稳定的。
+    fn start_practice(&mut self, base: &Article, window: &mut Window, cx: &mut Context<Self>) {
+        let order = self.config.ui.order_mode;
+        let mut article = base.clone();
+        article.content = scramble(&base.content, order, &mut Rng::from_clock());
+        let mut session = Session::from_lines(&article.lines());
         if let Some(dict) = &self.dict {
             session.attach_dict(dict.clone());
         }
+        session.set_auto_space(self.config.ui.auto_space.enabled(order));
         self.session = Some(session);
-        self.article = Some(article.clone());
-        self.config.last_article = article.id.clone();
-        self.save_config(cx);
-        self.typing.capture.update(cx, |state, cx| {
-            state.set_value("", window, cx);
-        });
+        self.article = Some(article);
+        self.typing
+            .capture
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.typing.reset_measure();
-        self.typing.last_unit = self
-            .session
-            .as_ref()
-            .and_then(|session| session.current_hint(HintMode::Shortest))
-            .map(|hint| hint.text)
-            .unwrap_or_default();
+        let unit = self.current_unit();
+        self.typing.last_unit = unit;
         self.refresh_activity(window, cx);
-        self.set_status(format!("已载入《{}》", article.title), cx);
-        cx.notify();
+    }
+
+    /// 当前待打单元的文字，按「高亮字词」的粒度取。
+    pub fn current_unit(&self) -> String {
+        self.session
+            .as_ref()
+            .and_then(|session| session.current_hint(self.hint_mode()))
+            .map(|hint| hint.text)
+            .unwrap_or_default()
+    }
+
+    /// 设置页「文章字词」：按新顺序重新派生练习文本，进度从头来。
+    pub fn set_order_mode(&mut self, mode: OrderMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.ui.order_mode == mode {
+            return;
+        }
+        self.config.ui.order_mode = mode;
+        self.save_config(cx);
+        let Some(base) = self.base_article.clone() else {
+            self.set_status(format!("已切到「{}」，载入文章后生效", mode.label()), cx);
+            return;
+        };
+        self.start_practice(&base, window, cx);
+        self.set_status(
+            match mode {
+                OrderMode::Normal => "已恢复原文顺序".to_string(),
+                other => format!("已按「{}」重新打乱", other.label()),
+            },
+            cx,
+        );
+    }
+
+    /// 设置页「高亮字词」：只换提示粒度与文章区高亮范围，不重排文章。
+    pub fn set_hint_mode(&mut self, mode: HintMode, cx: &mut Context<Self>) {
+        if self.config.ui.hint_mode == mode {
+            return;
+        }
+        self.config.ui.hint_mode = mode;
+        self.save_config(cx);
+        let unit = self.current_unit();
+        self.typing.last_unit = unit;
+        self.set_status(format!("高亮字词已切到「{}」", mode.label()), cx);
+    }
+
+    /// 设置页「自动空格」：开关一变就按新规则重新同步一次录入框。
+    ///
+    /// 「仅分词乱序时开启」的实际开关跟着 [`Self::set_order_mode`] 走，两处算的是
+    /// 同一个 [`AutoSpaceMode::enabled`]。
+    pub fn set_auto_space(
+        &mut self,
+        mode: AutoSpaceMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.config.ui.auto_space == mode {
+            return;
+        }
+        self.config.ui.auto_space = mode;
+        self.save_config(cx);
+        let on = mode.enabled(self.config.ui.order_mode);
+        if let Some(session) = self.session.as_mut() {
+            session.set_auto_space(on);
+        }
+        self.sync_capture(window, cx);
+        self.set_status(format!("自动空格已切到「{}」", mode.label()), cx);
+    }
+
+    /// 把录入框里的文字同步给引擎，并把「自动空格」该补的空白真的插进框里。
+    ///
+    /// 空格是插在**光标处** (编辑器的 `insert` 会把光标移到插入内容之后)、走的是
+    /// 不触发 `Change` 的静默路径，所以不会把 [`Self::on_capture_changed`] 再叫一遍；
+    /// 引擎那边早就把这个位置算成「已完成」了，插进去只是让录入框与文章区看起来一致。
+    fn sync_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let capture = self.typing.capture.clone();
+        let text = capture.read(cx).value().to_string();
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        session.sync_from_text(&text);
+        let fill = session.take_pending_auto_space();
+        if !fill.is_empty() {
+            capture.update(cx, |state, cx| state.insert(fill, window, cx));
+        }
     }
 
     /// 把某篇文章设为打字页的当前文章，并切到打字页。
@@ -1159,12 +1333,8 @@ impl AppView {
             .capture
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.typing.reset_measure();
-        self.typing.last_unit = self
-            .session
-            .as_ref()
-            .and_then(|session| session.current_hint(HintMode::Shortest))
-            .map(|hint| hint.text)
-            .unwrap_or_default();
+        let unit = self.current_unit();
+        self.typing.last_unit = unit;
         self.refresh_activity(window, cx);
         self.set_status("已重来：成绩清零，回到文章开头", cx);
         cx.notify();
@@ -1182,11 +1352,16 @@ impl AppView {
             self.typing.typed_any = true;
             self.typing.pos_since = now;
         }
+        let hint_mode = self.hint_mode();
+        let previous_pos = self
+            .session
+            .as_ref()
+            .map(|session| session.pos)
+            .unwrap_or(0);
+        self.sync_capture(window, cx);
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let previous_pos = session.pos;
-        session.sync_from_text(&text);
         let pos = session.pos;
         // 打得慢才打对的字词：同一位置停留超过阈值。
         if pos > previous_pos {
@@ -1201,18 +1376,18 @@ impl AppView {
             }
             self.typing.pos_since = now;
             self.typing.last_unit = session
-                .current_hint(HintMode::Shortest)
+                .current_hint(hint_mode)
                 .map(|hint| hint.text)
                 .unwrap_or_default();
         } else if pos < previous_pos {
             self.typing.pos_since = now;
             self.typing.last_unit = session
-                .current_hint(HintMode::Shortest)
+                .current_hint(hint_mode)
                 .map(|hint| hint.text)
                 .unwrap_or_default();
         }
-        // 打错的字词：按当前最短粒度现算。
-        let errors = session.error_units(HintMode::Shortest);
+        // 打错的字词：按当前高亮粒度现算。
+        let errors = session.error_units(hint_mode);
         for word in errors {
             if self.typing.noted_errors.insert(word.clone()) {
                 self.typing.pending_unfamiliar.push(word);
@@ -1556,10 +1731,14 @@ impl AppView {
                         {
                             self.editor.load(&article, window, cx);
                         }
-                        if self.article.as_ref().is_some_and(|a| a.id == id)
+                        if self.base_article.as_ref().is_some_and(|a| a.id == id)
                             && let Some(article) = self.repo.get(&id).cloned()
                         {
-                            self.article = Some(article);
+                            // 只改标题：练习文本那份是派生出来的，正文不能换成原文。
+                            if let Some(current) = self.article.as_mut() {
+                                current.title = article.title.clone();
+                            }
+                            self.base_article = Some(article);
                         }
                     }
                     Err(error) => self.set_error(format!("重命名失败：{error}"), cx),

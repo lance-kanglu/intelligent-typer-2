@@ -224,11 +224,16 @@ pub fn settings_page(
 ) -> AnyElement {
     let palette = app.palette;
     let show_nav = app.config.ui.show_left_panel;
-    // 字号下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
+    // 打字那四组下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
-    app.settings
-        .font_select
-        .update(cx, |select, cx| select.set_width(quarter, cx));
+    for select in [
+        &app.settings.font_select,
+        &app.settings.order_select,
+        &app.settings.hint_select,
+        &app.settings.auto_space_select,
+    ] {
+        select.update(cx, |select, cx| select.set_width(quarter, cx));
+    }
     let mut page = h_flex().size_full().min_h(px(0.));
     if show_nav {
         let selected = app.settings_sections.selected;
@@ -314,17 +319,34 @@ fn path_row(
 fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     section(
         "打字",
-        "文章区与录入区共用这个字号，两边永远保持一致",
+        "字号是文章区与录入区共用的；文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打",
         palette,
     )
     .child(
         h_flex()
             .w_full()
+            .items_start()
+            .gap(px(16.))
             .mt(px(BLOCK_GAP_FIRST))
             .child(div().w(quarter).child(field_column(
                 "字号",
                 palette,
                 app.settings.font_select.clone(),
+            )))
+            .child(div().w(quarter).child(field_column(
+                "文章字词",
+                palette,
+                app.settings.order_select.clone(),
+            )))
+            .child(div().w(quarter).child(field_column(
+                "高亮字词",
+                palette,
+                app.settings.hint_select.clone(),
+            )))
+            .child(div().w(quarter).child(field_column(
+                "自动空格",
+                palette,
+                app.settings.auto_space_select.clone(),
             ))),
     )
     .into_any_element()

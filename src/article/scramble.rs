@@ -1,0 +1,361 @@
+//! 「文章字词」：把文章的**字符序**或**词序**打乱，用来练盲打。
+//!
+//! 三种模式 ([`OrderMode`]，设置页「打字 → 文章字词」的下拉菜单)：
+//!
+//! - **正常顺序**：原文；
+//! - **简单乱序**：先拿掉**全部换行**，再把剩下的字符 (含标点与空格) 一起洗牌 ——
+//!   什么都不考虑，见 [`shuffle_chars`]；
+//! - **分词乱序**：先按空白与标点分组 (分隔符不进结果)，把**组**的顺序全局打乱；组里
+//!   出现汉字时 (见 [`has_han`])，组内再用 [`crate::cn_seg`] 分一次词、把词序也打乱 ——
+//!   但**中文组短到 [`SHORT_GROUP_CHARS`] 个字以内就不再分词**，整组当一个词参与
+//!   乱序 (短组切出来多半是孤零零的「的」「了」，打散之后读不出原来的搭配)。
+//!   最后用单个空格把词与组连成一段。
+//!
+//! 乱序**只派生文本、不动原文**：调用方 (`AppView::start_practice`) 拿派生出来的文本
+//! 建会话，文章库里那一份始终是原样。同一个模式每次调用都重新打乱一次，而「重来」
+//! (`AppView::restart`) 只重置会话，所以一轮练习里的顺序是稳定的。
+//!
+//! 随机数出自本文件里的小发生器 ([`Rng`]，splitmix64) —— 只为打乱用，不值得为它
+//! 引入新的依赖。**同一个种子给出同一个结果**，测试据此钉住行为。
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::{is_practice_word, split_on_punctuation};
+use crate::cn_seg;
+use crate::rime::analysis::is_han_kana_hangul;
+
+/// 文章字词：正常顺序 / 简单乱序 / 分词乱序。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderMode {
+    /// 原文顺序 (默认)。
+    #[default]
+    Normal,
+    /// 「简单乱序」：先移除全部换行，再把剩下的字符 (含标点与空格) 一起洗牌。
+    Chars,
+    /// 「分词乱序」：分组之间乱序；中文组内分词后再把词序打乱。
+    Words,
+}
+
+impl OrderMode {
+    /// 设置页下拉菜单里的三项，从上到下。
+    pub fn all() -> [OrderMode; 3] {
+        [OrderMode::Normal, OrderMode::Chars, OrderMode::Words]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OrderMode::Normal => "正常顺序",
+            OrderMode::Chars => "简单乱序",
+            OrderMode::Words => "分词乱序",
+        }
+    }
+}
+
+/// 打乱用的小号伪随机数发生器 (splitmix64)。
+pub struct Rng(u64);
+
+impl Rng {
+    /// 按当前时间取种子：同一个进程里连续两次调用不会撞上同一个纳秒。
+    pub fn from_clock() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        Self::new(nanos)
+    }
+
+    /// 指定种子 (测试用)。splitmix64 对任意种子都成立 —— 0 也行，
+    /// 相邻的两个种子给出的序列同样不相干。
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// `0..bound` 里的一个随机下标 (`bound` 为 0 时给 0)。
+    fn below(&mut self, bound: usize) -> usize {
+        if bound == 0 {
+            0
+        } else {
+            (self.next_u64() % bound as u64) as usize
+        }
+    }
+
+    /// Fisher-Yates 原地洗牌。
+    pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.below(i + 1);
+            items.swap(i, j);
+        }
+    }
+}
+
+/// 按 `mode` 派生练习文本；`Normal` 原样返回。
+pub fn scramble(content: &str, mode: OrderMode, rng: &mut Rng) -> String {
+    match mode {
+        OrderMode::Normal => content.to_string(),
+        OrderMode::Chars => shuffle_chars(content, rng),
+        OrderMode::Words => shuffle_words(content, rng),
+    }
+}
+
+/// 「简单乱序」：**先拿掉全部换行**，再把剩下的字符放进一个池子洗完拼回去。
+///
+/// 与 [`shuffle_words`] 的区别就是「什么都不考虑」—— 不认词、不认标点，标点与空格的
+/// 位置全变。换行**不参与洗牌、直接丢掉** (`\r` 一起，导入的文章可能带来 CRLF)，
+/// 所以练习文本是一整段，跟打时照样逐字打过去。
+fn shuffle_chars(content: &str, rng: &mut Rng) -> String {
+    let mut chars: Vec<char> = content
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r')
+        .collect();
+    rng.shuffle(&mut chars);
+    chars.into_iter().collect()
+}
+
+/// 中文组短到这么多字就不再分词：整组当一个「词」参与组间乱序。
+///
+/// 短组多半是一个短语或成语，切出来的往往是「的」「了」「不」这种单字 —— 打散之后
+/// 读不出原来的搭配，练起来也没有词界可言。字数按**整组**的字符数算
+/// (`chars().count()`)，所以「Rust语言」这种中英混排的组照样会分词。
+const SHORT_GROUP_CHARS: usize = 4;
+
+/// 按空白与标点分组 → 打乱组序 → 中文组内分词后打乱词序 → 用空格连成一段。
+///
+/// **短中文组不分词**：整组 (不超过 [`SHORT_GROUP_CHARS`] 个字) 原样留着，只跟着组间
+/// 乱序走 —— 免得把「很不错」拆成三个互不相干的孤字。
+fn shuffle_words(content: &str, rng: &mut Rng) -> String {
+    let mut groups = split_on_punctuation(content);
+    rng.shuffle(&mut groups);
+
+    let mut out: Vec<String> = Vec::with_capacity(groups.len());
+    for group in groups {
+        if !has_han(&group) || group.chars().count() <= SHORT_GROUP_CHARS {
+            // 不是中文的组 (英文单词、数字) 原样留着，只参与组间乱序；
+            // 中文短组同样整组留着，不再往下分词 (见上)。
+            out.push(group);
+            continue;
+        }
+        let mut words: Vec<String> = cn_seg::segment(&group)
+            .into_iter()
+            .filter(|word| is_practice_word(word))
+            .collect();
+        rng.shuffle(&mut words);
+        out.push(words.join(" "));
+    }
+    // 整组都是标点时上面会得到空串，别在结果里留下多余的空格。
+    out.retain(|group| !group.is_empty());
+    out.join(" ")
+}
+
+/// 组里有没有汉字 (含假名与谚文)：有就值得再分一次词。
+fn has_han(text: &str) -> bool {
+    text.chars().any(is_han_kana_hangul)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 任意种子都能给出数：0 也可以，相邻种子序列不相干。
+    #[test]
+    fn any_seed_produces_numbers() {
+        let mut zero = Rng::new(0);
+        let draws: Vec<u64> = (0..8).map(|_| zero.next_u64()).collect();
+        assert!(draws.iter().all(|n| *n != 0));
+        assert!(draws.windows(2).all(|pair| pair[0] != pair[1]));
+
+        // 「只差最低位」的种子曾经撞过车 (旧实现做了 `seed | 1`)，这里钉住。
+        let first = |seed: u64| {
+            let mut rng = Rng::new(seed);
+            rng.next_u64()
+        };
+        assert_ne!(first(42), first(43));
+    }
+
+    /// 同一个种子给出同一串数 (测试依赖这条才能钉住行为)。
+    #[test]
+    fn the_same_seed_replays_the_same_sequence() {
+        let draw = |seed| {
+            let mut rng = Rng::new(seed);
+            (0..8).map(|_| rng.next_u64()).collect::<Vec<u64>>()
+        };
+        assert_eq!(draw(42), draw(42));
+        assert_ne!(draw(42), draw(43));
+    }
+
+    /// 洗牌只换位置，一个元素都不会多、不会少。
+    #[test]
+    fn shuffle_keeps_every_element() {
+        let mut rng = Rng::new(2026);
+        let mut items: Vec<u32> = (0..64).collect();
+        rng.shuffle(&mut items);
+        let mut sorted = items.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..64).collect::<Vec<u32>>());
+        assert_ne!(items, (0..64).collect::<Vec<u32>>(), "64 个元素应当被洗动");
+    }
+
+    /// 「正常顺序」原样返回，一个字都不动。
+    #[test]
+    fn normal_mode_keeps_the_text_as_is() {
+        let text = "盼望着，盼望着，东风来了。\n\nhello world";
+        let mut rng = Rng::new(1);
+        assert_eq!(scramble(text, OrderMode::Normal, &mut rng), text);
+    }
+
+    /// 简单乱序：先把换行拿掉，剩下的字符 (含标点与空格) 一个不多一个不少，
+    /// 只是顺序变了。
+    #[test]
+    fn char_mode_keeps_every_character_and_only_reorders_them() {
+        let text = "盼望着，盼望着，东风来了。\n\nhello world";
+        let mut rng = Rng::new(3);
+        let out = scramble(text, OrderMode::Chars, &mut rng);
+
+        let base: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        let mut got: Vec<char> = out.chars().collect();
+        let mut want: Vec<char> = base.chars().collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want, "除换行外字符一个不多一个不少");
+        assert!(!out.contains('\n'), "换行先被拿掉：{out:?}");
+        // 基准是去掉换行的原文 —— 拿 text 比会因换行差异永远不等，形同虚设。
+        assert_ne!(out, base, "洗过之后不该还是原样");
+    }
+
+    /// 简单乱序：换行**全部移除**，标点与空格跟着一起洗。
+    #[test]
+    fn char_mode_drops_newlines_and_shuffles_punctuation_and_whitespace() {
+        let text = "春天的脚步近了，盼望着。\n\nhello world\n";
+        let mut rng = Rng::new(23);
+        let out = scramble(text, OrderMode::Chars, &mut rng);
+
+        assert!(
+            !out.contains('\n') && !out.contains('\r'),
+            "换行一个不留：{out:?}"
+        );
+        // 首次出现的位置就是判据，基准取「原文去掉换行」：与输出同池同长，位置变了
+        // 才算真洗过。拿带换行的 text 当基准，下标会整体平移，恒等洗牌也能过。
+        let base: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        let moved = |target: char| {
+            base.chars().position(|c| c == target) != out.chars().position(|c| c == target)
+        };
+        assert!(moved('，'), "标点位置应当变了：{out:?}");
+        assert!(moved(' '), "空格位置应当变了：{out:?}");
+    }
+
+    /// 分词乱序：分隔符不进结果，词/组一个不少 —— 这里的两个中文组都长过
+    /// `SHORT_GROUP_CHARS`，所以组内都分词 (短组整组留着的规则见下一条)。
+    #[test]
+    fn word_mode_keeps_every_group_and_only_reorders_them() {
+        let text = "春天已来了，燕子飞回来了。hello world";
+        let mut rng = Rng::new(11);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+
+        // 期望：两组中文各自分一次词，英文组原样留下。
+        let mut want: Vec<String> = vec!["hello".to_string(), "world".to_string()];
+        for group in ["春天已来了", "燕子飞回来了"] {
+            want.extend(
+                cn_seg::segment(group)
+                    .into_iter()
+                    .filter(|word| is_practice_word(word)),
+            );
+        }
+        let mut got: Vec<String> = out.split(' ').map(str::to_string).collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want, "只剩顺序不同");
+        assert!(!out.contains('，') && !out.contains('。'), "分隔符不进结果");
+        assert!(!out.contains('\n'));
+    }
+
+    /// 分词乱序：中文组内照样分词 —— 词与词的边界用空格摆出来。
+    #[test]
+    fn word_mode_splits_chinese_groups_into_words() {
+        // 一个组、没有标点：结果里应当出现空格 (分词后按词排开)。
+        let text = "春天的脚步近了";
+        let mut rng = Rng::new(5);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+        assert!(out.contains(' '), "中文组内分词后应当用空格分开：{out}");
+        // 去掉空格之后，字符一个不少。
+        let mut got: Vec<char> = out.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut want: Vec<char> = text.chars().collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
+
+    /// 分词乱序：不含汉字的组不切词，只跟着一起乱序 (英文单词保持完整)。
+    #[test]
+    fn word_mode_leaves_non_chinese_groups_whole() {
+        let text = "one two three four five six";
+        let mut rng = Rng::new(13);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+        let mut got: Vec<&str> = out.split(' ').collect();
+        got.sort_unstable();
+        assert_eq!(got, vec!["five", "four", "one", "six", "three", "two"]);
+    }
+
+    /// 分词乱序：整组是标点时不会在结果里留下多余空格。
+    #[test]
+    fn word_mode_drops_separator_only_groups() {
+        let text = "春天，……！燕子";
+        let mut rng = Rng::new(17);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+        assert!(!out.contains("  "), "不该有连续空格：{out}");
+        assert!(
+            !out.starts_with(' ') && !out.ends_with(' '),
+            "首尾不该有空格：{out}"
+        );
+    }
+
+    /// 分词乱序：中文组不超过 4 个字就整组留着，不再拆成一个个孤字。
+    #[test]
+    fn word_mode_keeps_short_chinese_groups_whole() {
+        // 3 个字与 4 个字 (边界)：整组留着，只跟着组间乱序走。
+        let one = |text: &str| scramble(text, OrderMode::Words, &mut Rng::new(7));
+        assert_eq!(one("很不错"), "很不错");
+        assert_eq!(
+            one("很不错啊"),
+            "很不错啊",
+            "4 个字正好是边界，仍然整组留着"
+        );
+
+        // 5 个字起才分词：中文长组内会出现空格 (词与词之间排开)。
+        assert!(one("春天的脚步近了").contains(' '), "长组照旧分词");
+    }
+
+    /// 组里有汉字才分词：中英混排的组也要切开。
+    #[test]
+    fn han_characters_decide_whether_a_group_is_split() {
+        assert!(has_han("Rust语言"));
+        assert!(!has_han("iPhone16"), "纯英数不算中文组");
+        let text = "Rust语言 很不错";
+        let mut rng = Rng::new(19);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+        assert!(out.contains("Rust") && out.contains("语言"), "{out}");
+    }
+
+    /// 设置页下拉菜单的三项：文字与顺序都钉住，配置里的字面量也在这里定。
+    #[test]
+    fn order_modes_map_to_menu_labels() {
+        assert_eq!(
+            OrderMode::all().map(|mode| mode.label()),
+            ["正常顺序", "简单乱序", "分词乱序"]
+        );
+        assert_eq!(OrderMode::default(), OrderMode::Normal);
+        assert_eq!(
+            serde_json::to_string(&OrderMode::Words).unwrap(),
+            "\"words\""
+        );
+    }
+}
