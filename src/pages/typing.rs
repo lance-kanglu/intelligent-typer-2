@@ -457,8 +457,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
             .min_w(px(0.))
             .h_full()
             .child(article_panel(app, window, cx))
-            // 静态分隔线：默认模式保留这条线，但不接拖动。
-            .child(div().w_full().h(px(1.)).flex_shrink_0().bg(palette.border))
+            // 分隔线由录入区自己的上边框提供；这里不再补一条，否则会叠成双线。
             .child(
                 div()
                     .w_full()
