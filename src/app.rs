@@ -389,13 +389,13 @@ impl SettingsPanel {
         config: &Config,
         weak: WeakEntity<AppView>,
     ) -> Self {
-        let config_field = TextField::readonly(
+        let config_field = TextField::disabled(
             window,
             cx,
             crate::config::native_path(&paths.config),
             "配置文件路径",
         );
-        let articles_field = TextField::readonly(
+        let articles_field = TextField::disabled(
             window,
             cx,
             crate::config::native_path(&paths.articles),

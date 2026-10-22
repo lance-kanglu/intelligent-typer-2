@@ -73,7 +73,7 @@ impl TextField {
         Self { state, field }
     }
 
-    /// 只读的单行框 (路径那三行)。
+    /// 只读的单行框 (码表路径那一行)。
     pub fn readonly(
         window: &mut Window,
         cx: &mut Context<crate::app::AppView>,
@@ -89,6 +89,22 @@ impl TextField {
             DoubleBorderInput::new(state.clone(), window, cx)
                 .map_input(|input| input.readonly(true))
         });
+        Self { state, field }
+    }
+
+    /// 禁用的单行框：整块压暗、不接鼠标与键盘 (配置文件与文章目录那两行)。
+    pub fn disabled(
+        window: &mut Window,
+        cx: &mut Context<crate::app::AppView>,
+        value: impl Into<String>,
+        placeholder: &'static str,
+    ) -> Self {
+        let value = value.into();
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        if !value.is_empty() {
+            state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
+        }
+        let field = cx.new(|cx| DoubleBorderInput::new(state.clone(), window, cx).disabled(true));
         Self { state, field }
     }
 
