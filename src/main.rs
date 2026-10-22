@@ -9,8 +9,8 @@
 //! - [`config`]：配置、数据目录与 AI 配置
 //! - [`app`] / [`pages`] / [`theme`]：GPUI 界面
 
-// Windows 下不弹出附带的控制台窗口 (仅 release 时生效)。
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Windows 下不弹出附带的控制台窗口：调试构建也一样。
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ai;
 mod app;
