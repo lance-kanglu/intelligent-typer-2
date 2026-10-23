@@ -62,7 +62,7 @@
 
 - [ ] `utils/check.ps1:2` — 引用的 `TODO.md 的 R-1` 已不存在（TODO.md 曾在 `40f0caa`/`7cd6c07` 清理）；`utils/window_capture.py:9` 引用的 `同目录的 SKILL.md` 从未入库。两处失效引用应改掉（本文件重建后可改为指向对应条目）。
 
-- [ ] `utils/build.ps1:48-65` — 用三条正则解析 `Cargo.toml` 取 exe 名与版本，脆弱（改 `version.workspace = true`、调段顺序、多行字符串都会取错值）。建议改用 `cargo metadata --no-deps --format-version 1`。
+- [x] `utils/build.ps1:48-65` — 用三条正则解析 `Cargo.toml` 取 exe 名与版本，脆弱（改 `version.workspace = true`、调段顺序、多行字符串都会取错值）。建议改用 `cargo metadata --no-deps --format-version 1`。
 
 - [ ] `README.md:91` — 引号内 UI 文案与实际不符：README 写「原文 N 字，将保留 20000 字」，实际弹窗（`src/article/mod.rs:520-524`）是「《{}》原文 {} 字，超过上限 {} 字，继续导入只会保留前 {} 字」。既然加引号应逐字一致。
 

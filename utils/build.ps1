@@ -42,27 +42,27 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# exe 名从 Cargo.toml 反推 (单一来源)：有 [[bin]] 段就用它的 name，否则用包名。
-# 只复制这一个文件、不用 *.exe 通配 —— bin 改名后 cargo 不会删掉旧产物，
-# 两个 exe 一起进 dist 会让 drop.ps1 推出错误的项目名 (安装目录与快捷方式都会跟着错)。
-$CargoToml = Get-Content -LiteralPath 'Cargo.toml' -Raw -Encoding UTF8
-if ($CargoToml -match '(?ms)^\[\[bin\]\].*?^\s*name\s*=\s*"([^"]+)"') {
-    $ExeName = $Matches[1]
-} elseif ($CargoToml -match '(?ms)^\[package\].*?^\s*name\s*=\s*"([^"]+)"') {
-    $ExeName = $Matches[1]
-} else {
-    Write-Host '没能从 Cargo.toml 读到可执行文件名 (既没有 [[bin]] 段，也没有 [package] 的 name) ！'
+# exe 名与版本交给 cargo metadata 解析：让 cargo 自己按 Cargo.toml 的规则理解
+# (version.workspace = true、段顺序、多行字符串都不会取错)，不再用正则手啃 TOML。
+$MetadataJson = (& cargo metadata --no-deps --locked --format-version 1) -join [Environment]::NewLine
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "读取 cargo metadata 失败 (退出码 $LASTEXITCODE) ！"
     exit 1
 }
-
-# 版本号同样以 Cargo.toml 为唯一来源：build.rs 会把它写进 exe 的版本资源，
-# 打完包再读回来核对一次，免得版本号改了却没重新编资源。
-if ($CargoToml -match '(?ms)^\[package\].*?^\s*version\s*=\s*"([^"]+)"') {
-    $CargoVersion = $Matches[1]
-} else {
-    Write-Host '没能从 Cargo.toml 读到 [package] 的 version ！'
+$Metadata = $MetadataJson | ConvertFrom-Json
+$Manifest = [System.IO.Path]::GetFullPath((Join-Path $ProjectRoot 'Cargo.toml'))
+$Package = @($Metadata.packages | Where-Object { $_.manifest_path -eq $Manifest }) | Select-Object -First 1
+if ($null -eq $Package) {
+    Write-Host "cargo metadata 里没有找到当前包的清单：$Manifest"
     exit 1
 }
+$Bin = @($Package.targets | Where-Object { $_.kind -contains 'bin' }) | Select-Object -First 1
+if ($null -eq $Bin) {
+    Write-Host '当前包没有可执行目标 (需要在 Cargo.toml 里声明 [[bin]]) ！'
+    exit 1
+}
+$ExeName = $Bin.name
+$CargoVersion = $Package.version
 
 $Exe = Join-Path 'target\release' "$ExeName.exe"
 if (-not (Test-Path -LiteralPath $Exe)) {
