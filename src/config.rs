@@ -365,6 +365,17 @@ impl Default for UiConfig {
     }
 }
 
+/// 配置里的码表路径处于哪种状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DictPathState {
+    /// 配置了，且文件存在。
+    Configured(PathBuf),
+    /// 配置了，但文件现在不在：改名、拔了移动硬盘或网络盘离线都算。
+    Missing(PathBuf),
+    /// 从没配置过，可以自动探测小狼毫的设定。
+    Unset,
+}
+
 /// 全部持久化配置。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -406,13 +417,21 @@ impl Config {
         Ok(())
     }
 
-    /// 当前配置指向的码表文件：配置里的路径存在就直接用，否则按小狼毫的设定推导。
-    pub fn resolve_dict_path(&self) -> Option<PathBuf> {
-        let configured = PathBuf::from(self.dict_path.trim());
-        if configured.is_file() {
-            return Some(configured);
+    /// 当前配置指向的码表路径处于哪种状态。
+    ///
+    /// 「从没配置」与「配置了但文件不在」要分开：前者可以自动探测小狼毫的设定，
+    /// 后者必须报错并保留原路径，不能拿猜到的路径把用户的选择覆盖掉。
+    pub fn dict_path_state(&self) -> DictPathState {
+        let configured = self.dict_path.trim();
+        if configured.is_empty() {
+            return DictPathState::Unset;
         }
-        Self::guess_dict_path()
+        let path = PathBuf::from(configured);
+        if path.is_file() {
+            DictPathState::Configured(path)
+        } else {
+            DictPathState::Missing(path)
+        }
     }
 
     pub fn guess_dict_path() -> Option<PathBuf> {
@@ -539,6 +558,32 @@ mod tests {
             provider.models_endpoint(),
             "https://api.deepseek.com/models"
         );
+    }
+
+    /// 从没配置、配置了且存在、配置了但不存在，三种状态要分得清。
+    #[test]
+    fn dict_path_state_distinguishes_unset_from_missing() {
+        let dir = std::env::temp_dir().join(format!(
+            "intelligent-typer-2-dict-state-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("test.dict.yaml");
+        fs::write(&file, "---\nname: test\n...\n").unwrap();
+
+        let mut config = Config::default();
+        assert_eq!(config.dict_path_state(), DictPathState::Unset);
+
+        config.dict_path = native_path(&file);
+        assert_eq!(
+            config.dict_path_state(),
+            DictPathState::Configured(file.clone())
+        );
+
+        let missing = dir.join("gone.dict.yaml");
+        config.dict_path = native_path(&missing);
+        assert_eq!(config.dict_path_state(), DictPathState::Missing(missing));
     }
 
     #[test]

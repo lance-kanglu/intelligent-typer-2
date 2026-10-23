@@ -22,7 +22,8 @@ use gpui_kit_skeuomorph::{
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, PendingImport, UNFAMILIAR_TITLE};
 use crate::config::{
-    AiCacheKey, AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
+    AiCacheKey, AiProvider, AutoSpaceMode, Config, DictPathState, FontTier, InputHeightMode, Paths,
+    UiConfig,
 };
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
@@ -603,6 +604,8 @@ pub struct SettingsPanel {
     pub open_articles: Entity<GradientButton>,
     pub copy_articles: Entity<GradientButton>,
     pub browse_dict: Entity<GradientButton>,
+    /// 「自动探测」：清掉手动选的路径，按小狼毫的设定重找一张码表。
+    pub auto_dict: Entity<GradientButton>,
     pub reload_dict: Entity<GradientButton>,
 }
 
@@ -658,6 +661,9 @@ impl SettingsPanel {
         };
         let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, _window, cx| {
             this.browse_dict(cx)
+        });
+        let auto_dict = sk_button(cx, weak.clone(), "自动探测", |this, window, cx| {
+            this.detect_dict(window, cx)
         });
         let reload_dict = sk_button(cx, weak.clone(), "刷新", |this, window, cx| {
             this.load_dict(window, cx)
@@ -786,6 +792,7 @@ impl SettingsPanel {
             open_articles,
             copy_articles,
             browse_dict,
+            auto_dict,
             reload_dict,
         }
     }
@@ -910,9 +917,8 @@ impl AppView {
         {
             config.ui.font_tier = tier;
         }
-        if let Some(path) = config.resolve_dict_path() {
-            config.dict_path = crate::config::native_path(&path);
-        }
+        // 码表路径不在这里预解析：`load_dict` 会区分「从没配置」与「配置了但文件不在」，
+        // 后者必须报错，不能把猜到的路径写回配置。
         let initial_section = std::env::var(SECTION_ENV)
             .ok()
             .and_then(|value| value.trim().parse::<usize>().ok())
@@ -1509,12 +1515,31 @@ impl AppView {
     // ---------------------------------------------------------------- 码表
 
     pub fn load_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.config.resolve_dict_path() else {
-            self.dict_status = DictStatus::None;
-            self.set_error("没有找到码表：到「设置 → 路径」选择一张 .dict.yaml", cx);
-            return;
+        let path = match self.config.dict_path_state() {
+            DictPathState::Configured(path) => path,
+            DictPathState::Unset => {
+                // 从没配置过：继续自动探测小狼毫的设定，探测到的路径等加载成功再写回。
+                let Some(path) = Config::guess_dict_path() else {
+                    self.dict_status = DictStatus::None;
+                    self.set_error("没有找到码表：到「设置 → 路径」选择一张 .dict.yaml", cx);
+                    return;
+                };
+                path
+            }
+            DictPathState::Missing(path) => {
+                // 配置过但文件不在：明确报错并保留原路径，绝不拿猜到的路径覆盖用户的选择。
+                self.dict_status = DictStatus::Failed(format!("{} 不存在", path.display()));
+                self.set_error(
+                    format!(
+                        "配置的码表不存在：{}。请重新「浏览」选择，或点「自动探测」按小狼毫的设定重找",
+                        path.display()
+                    ),
+                    cx,
+                );
+                cx.notify();
+                return;
+            }
         };
-        self.config.dict_path = crate::config::native_path(&path);
         self.dict_status = DictStatus::Loading(path.display().to_string());
         let loading = self.dict_status.label();
         self.set_status(loading, cx);
@@ -1558,6 +1583,13 @@ impl AppView {
         // 输入框里显示的是最终那条路径。
         let value = self.config.dict_path.clone();
         self.settings.dict_field.set(value, window, cx);
+    }
+
+    /// 「自动探测」：清掉配置里的码表路径，按小狼毫的设定重新找一张。
+    pub fn detect_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.dict_path.clear();
+        self.save_config(cx);
+        self.load_dict(window, cx);
     }
 
     // ---------------------------------------------------------------- 文章与会话

@@ -309,6 +309,7 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
         palette,
         vec![
             app.settings.browse_dict.clone().into_any_element(),
+            app.settings.auto_dict.clone().into_any_element(),
             app.settings.reload_dict.clone().into_any_element(),
         ],
     )))
