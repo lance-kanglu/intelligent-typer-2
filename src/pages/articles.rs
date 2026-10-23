@@ -629,17 +629,6 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                     app.ai.tokenize_limit.field.clone(),
                 ))),
         )
-        .when(app.ai_models_loading(), |this| {
-            this.child(
-                div()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child("正在获取模型列表…"),
-            )
-        })
-        .when_some(app.ai.model_error.clone(), |this, error| {
-            this.child(div().text_xs().text_color(palette.danger).child(error))
-        })
         .child(
             v_flex()
                 .w_full()
@@ -1191,9 +1180,10 @@ impl AppView {
         };
         // 启动不再自动拉模型：名单为空时先请用户刷新或改用手动输入，别拿空模型名去请求。
         if !self.ai.manual_model && self.ai.model_options.is_empty() {
-            self.ai.model_error =
-                Some("还没有模型列表：点「获取」获取，或勾选「手动输入模型名称」".into());
-            cx.notify();
+            self.set_error(
+                "还没有模型列表：点「获取」获取，或勾选「手动输入模型名称」",
+                cx,
+            );
             return;
         }
         let model = if self.ai.manual_model {

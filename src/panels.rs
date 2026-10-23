@@ -124,8 +124,6 @@ pub struct AiPanel {
     pub model_options: Vec<String>,
     /// 正在拉取模型列表的配置，避免同一份配置重复发请求。
     pub model_loading: HashSet<AiCacheKey>,
-    /// 模型列表的失败信息：只在 AI 面板里显示，不写全局状态栏。
-    pub model_error: Option<SharedString>,
     /// 「获取」：只拉当前配置，不看缓存。
     pub refresh_button: Entity<GradientButton>,
     pub coverage: Entity<GradientSelect>,
@@ -373,7 +371,6 @@ impl AiPanel {
             model_cache: HashMap::new(),
             model_options: Vec::new(),
             model_loading: HashSet::new(),
-            model_error: None,
             refresh_button,
             coverage,
             effort,

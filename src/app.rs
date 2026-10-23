@@ -1956,7 +1956,7 @@ impl AppView {
     /// 把模型下拉切到 `name` 这份配置的模型列表：有缓存就直接用，没有就后台拉取。
     ///
     /// 启动时不调用这里：只在切换配置、新增配置与手动「获取」时才发请求。
-    /// 失败只写 [`AiPanel::model_error`]，不动全局状态栏。
+    /// 拉取进度由状态栏按 [`Self::ai_models_loading`] 推导，结果 (成功条数或失败原因) 也写状态栏。
     pub(crate) fn load_ai_models(&mut self, name: String, cx: &mut Context<Self>) {
         if name.is_empty() {
             return;
@@ -1967,7 +1967,6 @@ impl AppView {
         // 缓存与去重都按「地址 + Key」算：同名配置换了地址或 Key 就该重新拉。
         let key = provider.cache_key();
         if let Some(models) = self.ai.model_cache.get(&key).cloned() {
-            self.ai.model_error = None;
             self.apply_model_options(&name, &models, cx);
             return;
         }
@@ -1975,12 +1974,13 @@ impl AppView {
             return;
         }
         self.ai.model_loading.insert(key.clone());
-        self.ai.model_error = None;
         self.ai.model_options.clear();
         self.ai.model.update(cx, |select, cx| {
             select.set_options(Vec::<String>::new(), cx);
             select.clear_selected(cx);
         });
+        // 状态栏从 `model_loading` 推导进度，这里主动重绘一次让提示立即出现。
+        cx.notify();
         self.run_background(
             cx,
             move || crate::ai::fetch_models(&provider),
@@ -1997,15 +1997,18 @@ impl AppView {
                             this.ai.model_cache.insert(key.clone(), models.clone());
                         }
                         if unchanged && this.config.ui.ai_provider == name {
-                            this.ai.model_error = None;
                             this.apply_model_options(&name, &models, cx);
+                            this.set_status(
+                                format!("已获取「{name}」的 {} 个模型", models.len()),
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
                         crate::applog::write(&format!("获取模型列表失败：{name}：{error}"));
-                        // 只有仍是当前配置时才把错误摆到面板上，过期的失败直接丢掉。
+                        // 只有仍是当前配置时才把错误摆到状态栏，过期的失败直接丢掉。
                         if unchanged && this.config.ui.ai_provider == name {
-                            this.ai.model_error = Some(format!("获取模型列表失败：{error}").into());
+                            this.set_error(format!("获取模型列表失败：{error}"), cx);
                         }
                     }
                 }
@@ -2032,16 +2035,15 @@ impl AppView {
     pub fn refresh_ai_models(&mut self, cx: &mut Context<Self>) {
         let name = self.config.ui.ai_provider.clone();
         let Some(provider) = self.config.ai_provider(&name).cloned() else {
-            self.ai.model_error = Some("还没有 AI 配置，先到「设置 → AI 配置」新增一条".into());
-            cx.notify();
+            self.set_error("还没有 AI 配置，先到「设置 → AI 配置」新增一条", cx);
             return;
         };
         self.ai.model_cache.remove(&provider.cache_key());
         self.load_ai_models(name, cx);
     }
 
-    /// 当前配置的模型列表是否正在拉取。
-    pub fn ai_models_loading(&self) -> bool {
+    /// 当前配置的模型列表是否正在拉取：状态栏据此显示进度。
+    fn ai_models_loading(&self) -> bool {
         self.config
             .ai_provider(&self.config.ui.ai_provider)
             .is_some_and(|provider| self.ai.model_loading.contains(&provider.cache_key()))
@@ -2369,7 +2371,6 @@ impl AppView {
             self.ai.model_cache.remove(&key);
             self.ai.model_loading.remove(&key);
         }
-        self.ai.model_error = None;
         if self.config.ui.ai_provider == name {
             self.config.ui.ai_provider.clear();
         }
@@ -2560,16 +2561,18 @@ impl AppView {
         };
         let count = self.repo.items().len();
         // 配置写盘失败一直挂在状态栏上：其它成功提示盖得掉 `status`，盖不掉这一条。
-        let (message, color) = match &self.save_error {
-            Some(error) => (error.clone(), palette.danger),
-            None => (
-                self.status.clone(),
-                if self.status_error {
-                    palette.danger
-                } else {
-                    palette.status_text
-                },
-            ),
+        // 模型列表的拉取进度直接由状态推导：请求结束就自动消失，不会留下过期的「正在获取」。
+        let (message, color) = if let Some(error) = &self.save_error {
+            (error.clone(), palette.danger)
+        } else if self.ai_models_loading() {
+            (SharedString::from("正在获取模型列表…"), palette.status_text)
+        } else {
+            let color = if self.status_error {
+                palette.danger
+            } else {
+                palette.status_text
+            };
+            (self.status.clone(), color)
         };
         div()
             .h(px(layout::STATUS_BAR_HEIGHT))
