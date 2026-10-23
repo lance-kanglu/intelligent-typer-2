@@ -86,7 +86,7 @@
 
 - [x] 导出写盘用 `std::fs::write` 直写（`src/app.rs:1549、2216`）而非项目口径的 `fsutil::write_atomic`。目标是用户自选路径、风险低，但与全项目原子写不一致（可留注释说明例外原因）。
 
-- [ ] 测试覆盖缺口：`app.rs`(2637 行)、`panels.rs`、`pages/typing.rs`、`pages/settings.rs`、`theme.rs`、`icon_toggle.rs`、`ui/widgets.rs` 全部 0 测试；`Config::load/save` 的磁盘往返与「解析失败→备份」路径无测试（`src/config.rs:470-597` 只测了枚举标签与 serde 默认值）。核心纯逻辑覆盖很好（打字引擎 40、文章 34、码表 31、分词、AI 解析都有测试），缺的是配置 IO 与 UI 协调层——优先补 P1 里 config 读失败那条的测试。
+- [x] 测试覆盖缺口 — 已补 `Config` 读写/备份/只读三条，以及 `app::startup_warning`、`theme::mode_index`；剩下的 `app` / `panels` / `pages` 是 UI 协调层，依赖 gpui 渲染环境，暂以手动核对与 `utils/check.ps1` 兜底。
 
 - [x] `build.rs:44` — doc 示例 `2.1.0` 已过时（现版本 2.2.0）；`build.rs:46-54` `version_words` 对预发布版本如 `2.2.0-beta.1` 会把 `1` 当第 4 段 build 号，版本资源语义错误（当前版本号规范下不触发）。
 

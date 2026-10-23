@@ -190,3 +190,15 @@ fn apply_primary(primary: Option<u32>, cx: &mut App) {
 pub fn mode_index(mode: ThemeMode) -> usize {
     if mode.is_dark() { 1 } else { 0 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::mode_index;
+    use gpui_kit::component::ThemeMode;
+
+    #[test]
+    fn mode_index_matches_the_segmented_control() {
+        assert_eq!(mode_index(ThemeMode::Light), 0);
+        assert_eq!(mode_index(ThemeMode::Dark), 1);
+    }
+}

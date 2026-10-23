@@ -2865,3 +2865,45 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::startup_warning;
+    use std::path::PathBuf;
+
+    #[test]
+    fn startup_warning_is_none_without_problems() {
+        assert!(startup_warning(None, &[], &[]).is_none());
+    }
+
+    /// 配置警告、文章目录问题与损坏文件要拼在同一条状态栏消息里。
+    #[test]
+    fn startup_warning_joins_config_issues_and_corrupt_files() {
+        let issues = vec!["读取文章目录失败".to_string()];
+        let corrupt = vec![(PathBuf::from("a.json"), "解析失败".to_string())];
+        let text = startup_warning(Some("配置解析失败".into()), &issues, &corrupt).unwrap();
+        assert!(text.contains("配置解析失败"), "{text}");
+        assert!(text.contains("读取文章目录失败"), "{text}");
+        assert!(text.contains("1 篇文章文件损坏"), "{text}");
+        assert!(text.contains("a.json"), "{text}");
+    }
+
+    /// 状态栏只有一行：超过三个损坏文件时只点名前三个，其余用「等」带过。
+    #[test]
+    fn startup_warning_names_at_most_three_corrupt_files() {
+        let corrupt: Vec<_> = (0..5)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("f{index}.json")),
+                    "解析失败".to_string(),
+                )
+            })
+            .collect();
+        let text = startup_warning(None, &[], &corrupt).unwrap();
+        assert!(text.contains("5 篇文章文件损坏"), "{text}");
+        assert!(text.contains("f0.json"), "{text}");
+        assert!(text.contains("f2.json"), "{text}");
+        assert!(!text.contains("f3.json"), "只点名前三个：{text}");
+        assert!(text.ends_with('等'), "还有更多时要带「等」：{text}");
+    }
+}
