@@ -206,7 +206,7 @@
   - 编辑/删除其他文章不影响当前会话。
 - **验收**：保存当前文章后，打字页立即显示新正文并从头开始；删除当前文章后，打字页不再显示已删除内容。
 
-### P3-8 没有设置 gpui-component 的中文 locale
+### ✅ P3-8 没有设置 gpui-component 的中文 locale
 
 - **现状**：没有调用 `set_locale("zh-CN")`；gpui-component 的 fallback 是 `en`，文本编辑右键菜单等内置文案会显示英文。
 - **位置**：`src/main.rs` 的 `gpui_kit::init(cx)` 之后。

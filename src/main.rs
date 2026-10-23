@@ -50,6 +50,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            // 组件内置文案 (文本编辑右键菜单、表格菜单等) 默认是英文，统一切成中文。
+            gpui_kit::component::set_locale("zh-CN");
 
             // 启动主题要在开窗之前算好：第一帧就是对的，不会先闪一帧默认浅色。
             let startup = theme::StartupTheme::resolve(cx);
