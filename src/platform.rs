@@ -160,6 +160,15 @@ static KEYS: Mutex<KeyState> = Mutex::new(KeyState {
     pending: VecDeque::new(),
 });
 
+/// 队列上限：正常每 200ms 就被界面取空一次；万一取键的一方停摆，也不能让钩子
+/// 回调无限吃内存。超了丢最旧的键，留下最近的。
+const KEY_PENDING_MAX: usize = 4096;
+
+/// 钩子回调与 [`KeyListener::take`] / [`KeyListener::set_active`] 共用这把锁。
+///
+/// **持锁期间不得做任何可能抽到消息泵的事** (`cx.notify`、`window.update`、
+/// 再次 `lock`)：`std::sync::Mutex` 不可重入，同线程重入会直接死锁。回调里只改
+/// ctrl / win / 队列；`take` 与 `set_active` 的持锁段同样只碰 [`KeyState`]。
 fn key_state() -> std::sync::MutexGuard<'static, KeyState> {
     // 钩子回调里不能 panic (跨 FFI 边界 panic 会直接终止进程)；真被毒了也照常取用，
     // 宁可少记几下也不要整个程序挂掉。
@@ -275,6 +284,9 @@ fn record_key(vk: u16, down: bool) {
         _ => {
             if down && state.active {
                 let shortcut = state.ctrl || state.win;
+                if state.pending.len() >= KEY_PENDING_MAX {
+                    state.pending.pop_front();
+                }
                 state.pending.push_back(RawKey { vk, shortcut });
             }
         }
@@ -712,6 +724,23 @@ impl TitlebarAppearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 队列有上限：取键的一方停摆时丢最旧的键，不让钩子回调无限吃内存。
+    #[test]
+    fn pending_keys_are_capped() {
+        {
+            let mut state = key_state();
+            state.active = true;
+            state.pending.clear();
+        }
+        for _ in 0..KEY_PENDING_MAX + 10 {
+            record_key(0x41, true);
+        }
+        let mut state = key_state();
+        assert_eq!(state.pending.len(), KEY_PENDING_MAX);
+        state.pending.clear();
+        state.active = false;
+    }
 
     #[test]
     fn display_version_drops_a_trailing_zero() {
