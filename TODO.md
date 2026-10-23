@@ -213,7 +213,7 @@
 - **方向 (建议)**：在 `init` 之后调用 `gpui_kit::component::set_locale("zh-CN")`；检查文本编辑右键菜单、表格内置菜单等是否都变成中文。
 - **验收**：中文界面下不再出现内置控件的英文菜单。
 
-### P3-9 注释里的文档引用已经失效
+### ✅ P3-9 注释里的文档引用已经失效
 
 - **现状**：注释引用了 `docs/typing.md`、`docs/decisions.md`、`docs/ui.md`、`utils/preview.py`，这些都不存在；`platform.rs` 还在用旧名 `TyperApp`。
 - **位置**：`src/typing/keys.rs`、`src/typing/engine.rs`、`src/platform.rs`。

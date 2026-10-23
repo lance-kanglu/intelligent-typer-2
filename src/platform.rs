@@ -169,8 +169,9 @@ impl KeyListener {
 
     /// 打开 / 关上「收按键」。
     ///
-    /// 由 `TyperApp::refresh_activity` 跟着计时那条链路一起拨 (窗口在前台 && 在打字页
-    /// && 焦点在录入框)，所以设置页上的输入、切到别的程序之后的按键都不进队列。
+    /// 由 [`crate::app::AppView::refresh_activity`] 跟着计时那条链路一起拨
+    /// (窗口在前台 && 在打字页 && 焦点在录入框)，所以设置页上的输入、切到别的程序
+    /// 之后的按键都不进队列。
     pub fn set_active(&self, active: bool) {
         if self.hook.is_none() {
             return;
@@ -237,7 +238,7 @@ fn pressed(vk: u16) -> bool {
 ///
 /// 版本取 `Cargo.toml` 的 `version` (编译期注入 [`env!`] 的 `CARGO_PKG_VERSION`)，
 /// 展示时**末位为 0 则省略** (1.17.0 → `v1.17`)，与 README 的版本写法一致。
-/// 抓图脚本 (`utils/preview.py`) 按程序名前缀找窗口，版本号怎么变都不影响它。
+/// 抓图脚本 (`utils/window_capture.py`) 按映像名找窗口，版本号怎么变都不影响它。
 pub fn window_title() -> String {
     format!("智能跟打器 v{}", display_version(env!("CARGO_PKG_VERSION")))
 }
@@ -353,10 +354,10 @@ fn reg_dword(subkey: &str, value: &str) -> Option<u32> {
 
 // -------------------------------------------------------------- 顶栏背景材质 (Mica)
 
-// 工具条那一条 (客户区最上面 `TOOLBAR_HEIGHT` 那 50 逻辑像素) 不铺自己的底色，
+// 工具条那一条 (客户区最上面 48 逻辑像素，见 `ui::layout::TOP_BAR_HEIGHT`) 不铺自己的底色，
 // 透出 DWM 画在窗口背后的系统材质 Mica —— 与 Windows 11 自己的标题栏是同一种材质
-// (2026-10 用户要求，做法与实测见 docs/ui.md 的「顶栏的背景材质」)。系统不支持时
-// (见 [`mica_supported`]) 整条链路不启用，顶栏照旧铺面板色。
+// (2026-10 用户要求；DWM 调用就在下面 [`apply_mica`] 与 [`mica_supported`] 里)。
+// 系统不支持时整条链路不启用，顶栏照旧铺面板色。
 
 /// `DWMWA_SYSTEMBACKDROP_TYPE`：系统背景材质，Windows 11 22H2 (build 22621) 起才有。
 const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;

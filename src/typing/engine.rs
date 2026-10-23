@@ -409,9 +409,8 @@ impl Session {
         }
 
         // 判定时机：用户已经打到下一个字 (或整篇打完) 才算一次错误。
-        // 预编辑期间平台不发 `InputEvent::Change` (见 `app::practice::ime_preedit`)，
-        // 所以未上屏的预编辑字符不会走到这里；这条延迟是防线，防的是任何路径下
-        // 中间态文字被同步进来时误判 (见 docs/decisions.md「预编辑与 Change」)。
+        // 预编辑期间平台不发 `InputEvent::Change`，未上屏的预编辑字符不会走到这里；
+        // 这条延迟是第二道防线，防的是任何路径下中间态文字被同步进来时误判。
         let walked_to_end = i >= self.target.len();
         let all_matched = mismatches.is_empty();
         for (at, typed_at) in mismatches {

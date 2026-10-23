@@ -7,8 +7,8 @@
 //! `VK_PROCESSKEY`，GPUI 查 `MapVirtualKeyW` 得到 0，事件连应用层都到不了 (实测)。
 //!
 //! 不在这份账里的按键：空格、回车、Tab、Esc、方向键、功能键、编辑键 (退格单列)、
-//! 修饰键本身，以及 Ctrl / Win 组合出来的快捷键。判定规则与它的边界见
-//! [docs/typing.md](../../docs/typing.md) 的「统计口径」。
+//! 修饰键本身，以及 Ctrl / Win 组合出来的快捷键。判定规则就在 [`classify`] 里：
+//! 它只看这一段文字会不会真的落到屏幕上。
 
 /// 一次按键在统计里的归属。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
