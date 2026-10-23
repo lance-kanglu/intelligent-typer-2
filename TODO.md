@@ -240,7 +240,7 @@
 - **方向 (待确认)**：公开发布前决定是否购买代码签名证书；若不签，至少在 README/发布页说明「Windows 可能提示未知发布者」，并给出 SHA256 供校验。
 - **验收**：发布说明写清签名状态与校验方式。
 
-### R-4 版本资源信息
+### ✅ R-4 版本资源信息
 
 - **现状**：exe 的 `FileDescription` / `ProductName` 还是包名 `intelligent-typer-2`，`CompanyName` 为空。
 - **方向 (建议)**：在 `build.rs` 里用 `winresource` 补 `ProductName`、`FileDescription`、`CompanyName`、`LegalCopyright`、`FileVersion` / `ProductVersion`。
