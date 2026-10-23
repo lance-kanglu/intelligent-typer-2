@@ -56,8 +56,24 @@ static START: [f64; NUM_STATES] = [
 ];
 
 /// 发射概率：`EMIT[状态][字符]`，jieba 训练数据导出的 JSON。
+///
+/// 数据是 `include_str!` 编进来的，解析失败只可能是构建产物损坏。这时退化为空表，
+/// [`available`] 随之为假，分词跳过 HMM、未登录词整段保留，而不是让「分词」按钮 panic。
 static EMIT: LazyLock<[HashMap<char, f64>; NUM_STATES]> = LazyLock::new(|| {
-    let raw: serde_json::Value = serde_json::from_str(EMIT_DATA).expect("prob_emit.json 解析失败");
+    parse_emit(EMIT_DATA).unwrap_or_else(|| std::array::from_fn(|_| HashMap::new()))
+});
+
+/// 解析内嵌的发射概率；失败返回 `None` 并写日志，调用方据此跳过 HMM。
+fn parse_emit(data: &str) -> Option<[HashMap<char, f64>; NUM_STATES]> {
+    let raw: serde_json::Value = match serde_json::from_str(data) {
+        Ok(raw) => raw,
+        Err(error) => {
+            crate::applog::write(&format!(
+                "[错误] 内嵌 HMM 参数解析失败，分词将跳过未登录词切分：{error}"
+            ));
+            return None;
+        }
+    };
     let mut emit: [HashMap<char, f64>; NUM_STATES] = std::array::from_fn(|_| HashMap::new());
     for (name, index) in [("B", B), ("M", M), ("E", E), ("S", S)] {
         let Some(state) = raw.get(name).and_then(|value| value.as_object()) else {
@@ -69,10 +85,15 @@ static EMIT: LazyLock<[HashMap<char, f64>; NUM_STATES]> = LazyLock::new(|| {
             }
         }
     }
-    emit
-});
+    Some(emit)
+}
 
 const EMIT_DATA: &str = include_str!("data/prob_emit.json");
+
+/// 内嵌 HMM 参数是否可用；不可用时调用方应跳过 HMM，把未登录词整段保留。
+pub fn available() -> bool {
+    EMIT[B].len() > 1000
+}
 
 /// 某个状态下这个字符的发射概率 (没见过的字符按负无穷算)。
 fn get_emit(state: usize, c: char) -> f64 {
@@ -196,6 +217,13 @@ mod tests {
     }
 
     /// 切出来的片段必须首尾相接、覆盖整段。
+    /// 内嵌参数损坏时返回 `None`，不会 panic。
+    #[test]
+    fn broken_emit_data_degrades_instead_of_panicking() {
+        assert!(parse_emit("{ 不是 JSON").is_none());
+        assert!(parse_emit(r#"{"B":{"中":-1.0}}"#).is_some());
+    }
+
     #[test]
     fn cuts_cover_the_whole_run() {
         let chars: Vec<char> = "杭研大厦量子纠缠".chars().collect();

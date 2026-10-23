@@ -128,7 +128,7 @@ fn segment_cjk_block(chars: &[char], dict: &Dictionary) -> Vec<String> {
     let mut result = Vec::new();
     for (start, end) in segments {
         let word: String = chars[start..end].iter().collect();
-        if !dict.is_word(&word) && word.chars().count() > 1 {
+        if !dict.is_word(&word) && word.chars().count() > 1 && hmm::available() {
             let word_chars: Vec<char> = word.chars().collect();
             for (start, end) in hmm::hmm_cut(&word_chars) {
                 result.push(word_chars[start..end].iter().collect());

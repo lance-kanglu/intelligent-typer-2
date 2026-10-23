@@ -72,7 +72,7 @@
 
 - [ ] `src/main.rs:99` — 启动路径 `expect("打开主窗口失败")`：release 是 `windows_subsystem = "windows"`，panic hook 只写日志，用户看不到任何界面就退出。建议弹系统错误框再退出。
 
-- [ ] `src/cn_seg/hmm.rs:60` — LazyLock 初始化 `expect("prob_emit.json 解析失败")`：内嵌数据损坏时点「分词」直接 panic。可退化为「跳过 HMM」并提示。
+- [x] `src/cn_seg/hmm.rs:60` — LazyLock 初始化 `expect("prob_emit.json 解析失败")`：内嵌数据损坏时点「分词」直接 panic。可退化为「跳过 HMM」并提示。
 
 - [ ] `src/applog.rs:46-50` — `let _ = OpenOptions…write_all` 吞掉日志写失败；日志是 release 下唯一诊断渠道，日志本身失败时应至少向 stderr/调试输出 fallback 一次。
 
