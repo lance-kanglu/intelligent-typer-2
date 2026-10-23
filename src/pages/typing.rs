@@ -504,7 +504,7 @@ fn article_text(
                 ..Default::default()
             };
         }
-        // 打过且打对的用 success，打过但打错的用 danger，还没打到的固定 `#a1a1a1`。
+        // 打过且打对的用 success，打过但打错的用 danger，还没打到的用调色板的 article_dim。
         let color = match session.states[index] {
             CharState::Correct => palette.success,
             CharState::Wrong => palette.danger,

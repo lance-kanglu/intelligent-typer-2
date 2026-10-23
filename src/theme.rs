@@ -76,7 +76,10 @@ pub struct Palette {
     /// 当前单元的高亮底 / 字色 (按主题色 brightness(0.90) 推导)。
     pub cursor_bg: Hsla,
     pub cursor_fg: Hsla,
-    /// 文章里还没打到的字的颜色：固定 `#a1a1a1`。
+    /// 文章里还没打到的字的颜色。
+    ///
+    /// 它正是用户要读的那一大片：浅色底用 `#767676` (对白底约 4.5:1)，
+    /// 深色底沿用 `#a1a1a1` (对比度已经够，也保留了原来的层次)。
     pub article_dim: Hsla,
     /// 录入区正文颜色：浅色 `#333333`、深色 `#fafafa`。
     pub input_text: Hsla,
@@ -119,7 +122,11 @@ impl Palette {
             danger: theme.danger,
             cursor_bg,
             cursor_fg,
-            article_dim: rgb(0xa1a1a1).into(),
+            article_dim: if dark {
+                rgb(0xa1a1a1).into()
+            } else {
+                rgb(0x767676).into()
+            },
             input_text: if dark {
                 rgb(0xfafafa).into()
             } else {
