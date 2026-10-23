@@ -365,17 +365,14 @@ fn split_handle(
 fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let viewport_h = window.viewport_size().height.as_f32();
-    // 中间区实际可用高度：扣掉顶栏与状态栏。
-    let center_h = (viewport_h - layout::TOP_BAR_HEIGHT - layout::STATUS_BAR_HEIGHT).max(0.0);
     // 默认高度：按窗口高度的固定比例；自定义模式换成拖动记住的高度。
     let default_h = (viewport_h * 0.34).clamp(150., 320.);
     if app.config.ui.input_height_mode != InputHeightMode::Custom {
-        let article_h = (center_h - default_h).max(0.0);
         return v_flex()
             .flex_1()
             .min_w(px(0.))
             .h_full()
-            .child(article_panel(app, window, cx, article_h))
+            .child(article_panel(app, window, cx))
             // 分隔线由录入区自己的上边框提供；这里不再补一条，否则会叠成双线。
             .child(
                 div()
@@ -389,6 +386,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
 
     // 自定义上限跟着窗口走：扣掉顶栏与状态栏后，给文章区留出至少 120px，最高 600px。
     // 窗口再矮也不能让上限低于录入区自己的 120px 下限，否则 clamp 会把文章区吃光。
+    let center_h = (viewport_h - layout::TOP_BAR_HEIGHT - layout::STATUS_BAR_HEIGHT).max(0.0);
     let max_input_h =
         (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(layout::ARTICLE_MIN_HEIGHT, 600.0);
     let saved = if app.config.ui.input_height > 0.0 {
@@ -396,8 +394,6 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
     } else {
         default_h
     };
-    // 拖动分隔条本身占 1px，先扣掉，文章视口才不会被多出来的那一行挤到录入区上。
-    let article_h = (center_h - saved - 1.0).max(0.0);
     let weak = cx.entity().downgrade();
     v_flex()
         .flex_1()
@@ -428,7 +424,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                 .child(
                     resizable_panel()
                         .size_range(px(120.)..px(2000.))
-                        .child(article_panel(app, window, cx, article_h)),
+                        .child(article_panel(app, window, cx)),
                 )
                 .child(
                     resizable_panel()
@@ -440,12 +436,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
         .into_any_element()
 }
 
-fn article_panel(
-    app: &AppView,
-    window: &mut Window,
-    _cx: &mut Context<AppView>,
-    available_h: f32,
-) -> AnyElement {
+fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let Some((article, session)) = app.article.as_ref().zip(app.session.as_ref()) else {
         return v_flex()
@@ -468,23 +459,16 @@ fn article_panel(
         .current_hint(app.hint_mode())
         .map(|hint| hint.char_len())
         .unwrap_or(1);
-    // 视口高度对齐到整行：底部不再出现被切开的半行字，余下的几像素留成空白。
-    let line_h = article_line_height(window, app.font_size());
-    let (viewport_h, _) =
-        layout::aligned_viewport_height(available_h, line_h, layout::ARTICLE_PAD_Y);
     div()
         .relative()
         .flex_1()
         .min_h(px(0.))
         .w_full()
-        .overflow_hidden()
         .bg(palette.panel)
         .child(
             div()
                 .id("article-scroll")
-                .w_full()
-                .h(px(viewport_h))
-                .flex_shrink_0()
+                .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&app.typing.article_scroll)
                 .px(px(layout::ARTICLE_PAD_X))
@@ -499,19 +483,6 @@ fn article_panel(
             ),
         )
         .into_any_element()
-}
-
-/// 文章正文的单行高度：与 [`shape_row_table`] 里的算法保持一致 (相对行距后按设备像素取整)。
-fn article_line_height(window: &Window, font_size: f32) -> f32 {
-    let style = TextStyle {
-        font_size: px(font_size).into(),
-        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
-        ..Default::default()
-    };
-    let size = style.font_size.to_pixels(window.rem_size());
-    window
-        .pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()))
-        .as_f32()
 }
 
 fn article_text(

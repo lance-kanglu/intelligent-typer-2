@@ -59,24 +59,6 @@ pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
     row_starts.partition_point(|&start| start <= byte)
 }
 
-/// 把文章视口的高度向下对齐到整行，返回 `(滚动区高度, 底部余量)`。
-///
-/// 视口高度不是行高的整数倍时，最下面那一行会被切成半行，看起来像渲染 bug。
-/// 这里只保留顶部内边距，让视口底边正好落在某一行的底边：注意不能再加底部内边距，
-/// 否则下一行的顶部会从那一段留白里露出来。余下的高度留成底部空白。
-pub fn aligned_viewport_height(available: f32, line_h: f32, pad_y: f32) -> (f32, f32) {
-    if available <= 0.0 || line_h <= 0.0 {
-        return (available.max(0.0), 0.0);
-    }
-    let inner = available - pad_y;
-    if inner < line_h {
-        return (available, 0.0);
-    }
-    let rows = (inner / line_h).floor();
-    let scroll = (rows * line_h + pad_y).min(available);
-    (scroll, (available - scroll).max(0.0))
-}
-
 /// 一篇文章的折行结果。
 #[derive(Default)]
 pub struct RowTable {
@@ -172,18 +154,6 @@ mod tests {
         assert_eq!(auto_collapse(false, 600.0), (true, false));
         assert_eq!(auto_collapse(false, 800.0), (true, false));
         assert_eq!(auto_collapse(false, 950.0), (false, false));
-    }
-
-    #[test]
-    fn article_viewport_aligns_to_whole_lines() {
-        // 可用 300px、行高 27.3、顶部留白 16：10 行 = 273，视口 289，余 11 留给底部。
-        let (scroll, filler) = aligned_viewport_height(300.0, 27.3, 16.0);
-        let rows = (scroll - 16.0) / 27.3;
-        assert!((rows - rows.floor()).abs() < 1e-4, "滚动区应是整行：{rows}");
-        assert!((scroll + filler - 300.0).abs() < 1e-3);
-        // 放不下一整行时按原高度走，不去掉内容。
-        assert_eq!(aligned_viewport_height(40.0, 27.3, 16.0), (40.0, 0.0));
-        assert_eq!(aligned_viewport_height(0.0, 27.3, 16.0), (0.0, 0.0));
     }
 
     #[test]
