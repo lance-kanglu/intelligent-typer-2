@@ -176,6 +176,10 @@ pub struct AppView {
     pub dict_buckets: Option<[usize; 10]>,
     /// 码表加载的请求序号：连续换表时只认最后一次的结果。
     dict_token: u64,
+    /// 有一次码表加载正在后台跑：期间再换表就排队，不并发解压同一个目录。
+    dict_loading: bool,
+    /// 加载中又来了新请求：当前这次结束后按最新配置重来。
+    dict_reload_pending: bool,
     pub palette: Palette,
     /// 当前深浅色：启动时取系统外观，之后跟随系统变化，除非用户在顶栏手动选过。
     pub mode: ThemeMode,
@@ -504,6 +508,8 @@ impl AppView {
             dict_status: DictStatus::None,
             dict_buckets: None,
             dict_token: 0,
+            dict_loading: false,
+            dict_reload_pending: false,
             palette,
             mode,
             primary,
@@ -936,6 +942,10 @@ impl AppView {
     // ---------------------------------------------------------------- 码表
 
     pub fn load_dict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 每次请求都领一个递增序号：在途的旧加载回来时序号已经过期，结果直接丢掉，
+        // 免得它把后选的码表覆盖掉、还把旧路径写回配置。
+        self.dict_token = self.dict_token.wrapping_add(1);
+        let token = self.dict_token;
         let path = match self.config.dict_path_state() {
             DictPathState::Configured(path) => path,
             DictPathState::Unset => {
@@ -961,10 +971,16 @@ impl AppView {
                 return;
             }
         };
-        // 每次加载领一个递增序号：先发起的慢加载回来时序号已经过期，结果直接丢掉，
-        // 免得它把后选的码表覆盖掉、还把旧路径写回配置。
-        self.dict_token = self.dict_token.wrapping_add(1);
-        let token = self.dict_token;
+        // 上一次加载还在解压 / 读表：排队，等它结束后按最新配置重来。
+        // 两个任务同时对同一个 `schemas/<包名>` 目录做 remove_dir_all + extract_all，
+        // 会互相删掉对方刚写进去的文件。
+        if self.dict_loading {
+            self.dict_reload_pending = true;
+            self.dict_status = DictStatus::Loading(path.display().to_string());
+            self.set_status(self.dict_status.label(), cx);
+            return;
+        }
+        self.dict_loading = true;
         self.dict_status = DictStatus::Loading(path.display().to_string());
         let loading = self.dict_status.label();
         self.set_status(loading, cx);
@@ -983,6 +999,13 @@ impl AppView {
                 Ok::<_, String>((resolved, Arc::new(dict), buckets))
             },
             move |this, result, window, cx| {
+                this.dict_loading = false;
+                // 加载期间又换了表：当前这次结果作废，按最新配置重新来一次。
+                if this.dict_reload_pending {
+                    this.dict_reload_pending = false;
+                    this.load_dict(window, cx);
+                    return;
+                }
                 // 过期请求连失败一起丢掉：用户已经在等后选的那一张表了。
                 if this.dict_token != token {
                     return;

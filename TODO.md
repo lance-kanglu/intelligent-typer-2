@@ -9,7 +9,7 @@
 - [x] **配置读失败被当成「没有配置」，下一次保存会覆盖用户原配置** — `src/config.rs:392-394`
   `let Ok(text) = fs::read_to_string(...) else { return (Self::default(), None) }` 对**一切**读错误（权限、文件被杀软/同步工具占用）都静默回退默认值且不提示；全项目 22 处 `save_config` 任一改动都会把「默认值+本次改动」写盘覆盖真实配置。只有解析失败（`src/config.rs:397-407`）才备份 `config.json.bak`，读失败路径既无备份也无警告。应区分 `NotFound` 与其它 IO 错误，后者必须报错并禁止本次写盘。
 
-- [ ] **码表加载的序号防竞态只丢弃过期「结果」，不取消在途磁盘工作；连续触发会并发解压同一目录** — `src/app.rs:939-961`、`src/rime/mod.rs:88-92`
+- [x] **码表加载的序号防竞态只丢弃过期「结果」，不取消在途磁盘工作；连续触发会并发解压同一目录** — `src/app.rs:939-961`、`src/rime/mod.rs:88-92`
   `dict_token` 保证 UI 只认最后一次结果，但 `load_dict` 每次都新起 `run_background` 任务，两个在途任务会对同一 `schemas/<包名>` 执行 `remove_dir_all` + `extract_all`（`src/rime/archive.rs:171-193`），交错执行会互相删对方刚写的文件。应在发起新加载时取消/排队旧解压任务，或让解压目录按 token 命名。
 
 - [x] **`read_dir` 失败静默返回空文章库，内存与磁盘状态分叉** — `src/article/mod.rs:219-221`
