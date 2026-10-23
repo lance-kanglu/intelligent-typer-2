@@ -406,29 +406,9 @@ impl ArticleRepo {
         Ok(true)
     }
 
-    /// 从本地文件导入一篇文章 (.txt / .md)。Markdown 的格式字符会被移除。
-    pub fn import_file(&mut self, path: &Path) -> Result<String> {
-        let raw = fs::read(path).with_context(|| format!("读取文件失败: {}", path.display()))?;
-        let text = decode_text(&raw);
-        let is_markdown = path.extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-        });
-        let text = if is_markdown {
-            markdown_to_text(&text)
-        } else {
-            text
-        };
-        let content = normalise_content(&text);
-        if content.trim().is_empty() {
-            bail!("文件 {} 中没有可用文字", path.display());
-        }
-        let title = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_else(|| "未命名".into());
-        let (content, _truncated) = cap_content(&content, IMPORT_CHAR_CAP);
-        let mut article = Article::new(title, content, ArticleSource::Imported);
-        // 导入同名时自动加序号，别悄悄覆盖已有文章。
+    /// 把一份已经读入、规整好的文件落盘。重名时自动加序号，不覆盖已有文章。
+    pub fn commit_import(&mut self, pending: PendingImport) -> Result<String> {
+        let mut article = Article::new(pending.title, pending.content, ArticleSource::Imported);
         let base = article.title.clone();
         let mut index = 2;
         while self.title_exists(&article.title, None) {
@@ -511,7 +491,71 @@ impl ArticleRepo {
 }
 
 /// 导入文章的字数上限 (按非空白字符计)。
-pub const IMPORT_CHAR_CAP: usize = 5000;
+pub const IMPORT_CHAR_CAP: usize = 20_000;
+
+/// 一篇已读入、规整好、但还没落盘的导入文章。
+///
+/// 先由 [`prepare_import`] 读出来，超过上限时让用户决定「截断继续」还是「取消」，
+/// 确认后才交给 [`ArticleRepo::commit_import`]：取消时文件与文章库都不动。
+#[derive(Clone, Debug)]
+pub struct PendingImport {
+    pub title: String,
+    /// 已按 [`IMPORT_CHAR_CAP`] 裁剪过的正文。
+    pub content: String,
+    /// 原文的非空白字符数。
+    pub total_chars: usize,
+    /// 保留部分的非空白字符数。
+    pub kept_chars: usize,
+    pub truncated: bool,
+}
+
+impl PendingImport {
+    /// 弹窗里的说明：原文多少字、会保留多少字。
+    pub fn truncated_message(&self) -> String {
+        format!(
+            "《{}》原文 {} 字，超过上限 {} 字，继续导入只会保留前 {} 字。\n\
+             点「取消」则跳过这一篇，文件与文章库都不会改动。",
+            self.title, self.total_chars, IMPORT_CHAR_CAP, self.kept_chars
+        )
+    }
+}
+
+/// 读取并规整一篇待导入的文件；超过上限时只裁剪、不落盘。
+pub fn prepare_import(path: &Path) -> Result<PendingImport> {
+    let raw = fs::read(path).with_context(|| format!("读取文件失败: {}", path.display()))?;
+    let text = decode_text(&raw);
+    let is_markdown = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"));
+    let text = if is_markdown {
+        markdown_to_text(&text)
+    } else {
+        text
+    };
+    let content = normalise_content(&text);
+    if content.trim().is_empty() {
+        bail!("文件 {} 中没有可用文字", path.display());
+    }
+    let total_chars = non_whitespace_count(&content);
+    let (content, truncated) = cap_content(&content, IMPORT_CHAR_CAP);
+    let kept_chars = non_whitespace_count(&content);
+    let title = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "未命名".into());
+    Ok(PendingImport {
+        title,
+        content,
+        total_chars,
+        kept_chars,
+        truncated,
+    })
+}
+
+/// 非空白字符数：导入上限与提示里的「多少字」都按这个口径算。
+pub fn non_whitespace_count(content: &str) -> usize {
+    content.chars().filter(|ch| !ch.is_whitespace()).count()
+}
 
 /// 把正文裁到至多 `cap` 个非空白字符，返回裁剪结果与「是否裁过」。
 pub fn cap_content(content: &str, cap: usize) -> (String, bool) {
@@ -923,6 +967,54 @@ mod tests {
             corrupt: Vec::new(),
             revision: 0,
         }
+    }
+
+    fn temp_text_file(dir_name: &str, file_name: &str, content: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "intelligent-typer-2-{dir_name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(file_name);
+        fs::write(&path, content).unwrap();
+        path
+    }
+
+    /// 导入上限按非空白字符算：超长时能拿到原文与保留字数，落盘的只有前 20000 字。
+    #[test]
+    fn overlong_import_reports_the_cap_and_only_saves_the_head() {
+        let path = temp_text_file(
+            "import-cap",
+            "长文.txt",
+            &format!("{}\n{}", "甲".repeat(IMPORT_CHAR_CAP), "乙".repeat(5)),
+        );
+        let pending = prepare_import(&path).unwrap();
+        assert!(pending.truncated);
+        assert_eq!(pending.total_chars, IMPORT_CHAR_CAP + 5);
+        assert_eq!(pending.kept_chars, IMPORT_CHAR_CAP);
+        assert!(
+            pending.truncated_message().contains("原文 20005 字"),
+            "提示要写清原文字数：{}",
+            pending.truncated_message()
+        );
+        assert!(pending.truncated_message().contains("前 20000 字"));
+
+        let mut repo = temp_repo("import-cap-repo");
+        let id = repo.commit_import(pending).unwrap();
+        let article = repo.get(&id).unwrap();
+        assert_eq!(article.char_count_without_newlines(), IMPORT_CHAR_CAP);
+    }
+
+    /// 没到上限的文件不触发截断，正文原样保留。
+    #[test]
+    fn short_import_is_not_truncated() {
+        let path = temp_text_file("import-short", "短文.txt", "天地玄黄\n宇宙洪荒");
+        let pending = prepare_import(&path).unwrap();
+        assert!(!pending.truncated);
+        assert_eq!(pending.total_chars, 8);
+        assert_eq!(pending.content, "天地玄黄\n宇宙洪荒");
+        assert!(pending.truncated_message().contains("原文 8 字"));
     }
 
     #[test]

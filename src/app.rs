@@ -3,7 +3,7 @@
 //! 页面各自的排版在 [`crate::pages`] 下；这里只留跨域的核心：窗口、配置、文章库、
 //! 码表、当前会话、面板开关、主题与背景任务管道。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use gpui_kit_skeuomorph::{
 };
 
 use crate::article::scramble::{Rng, scramble};
-use crate::article::{Article, ArticleRepo, OrderMode, UNFAMILIAR_TITLE};
+use crate::article::{Article, ArticleRepo, OrderMode, PendingImport, UNFAMILIAR_TITLE};
 use crate::config::{
     AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
 };
@@ -46,6 +46,26 @@ pub const SECTION_ENV: &str = "ITYPER2_SECTION";
 pub enum ConfirmAction {
     OverwriteArticle,
     ClearArticleEditor,
+    /// 导入超长文件：确认只保留前 [`crate::article::IMPORT_CHAR_CAP`] 个字。
+    TruncatedImport,
+}
+
+/// 一批正在导入的文件：普通文件直接落盘，超长的逐个等用户确认。
+#[derive(Default)]
+struct ImportBatch {
+    queue: VecDeque<PendingImport>,
+    /// 正在等用户确认截断的那一篇。
+    pending: Option<PendingImport>,
+    imported: usize,
+    /// 确认按上限保留的篇数。
+    truncated: usize,
+    /// 用户点了「取消」的篇数。
+    cancelled: usize,
+    /// 扩展名不认识、没去读的文件数。
+    skipped: usize,
+    failed: usize,
+    errors: Vec<String>,
+    last_id: Option<String>,
 }
 
 /// 自绘的模态对话框：重命名与两类确认。
@@ -822,6 +842,8 @@ pub struct AppView {
     pub dict_panel: DictPanel,
     pub settings: SettingsPanel,
     pub dialog: Option<DialogState>,
+    /// 正在处理的一批导入文件；空闲时为 `None`。
+    import_batch: Option<ImportBatch>,
     pub unfamiliar_view: Entity<TextareaState>,
     pub unfamiliar_field: Entity<DoubleBorderInput>,
     keys: KeyListener,
@@ -1054,8 +1076,8 @@ impl AppView {
             })
         };
 
-        let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, _window, cx| {
-            this.close_dialog(cx)
+        let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, window, cx| {
+            this.close_dialog(window, cx)
         });
         let dialog_confirm_disabled =
             cx.new(|_| GradientButton::new().primary().label("确定").disabled(true));
@@ -1133,6 +1155,7 @@ impl AppView {
             dict_panel,
             settings,
             dialog: None,
+            import_batch: None,
             unfamiliar_view,
             unfamiliar_field,
             keys: KeyListener::new(),
@@ -1899,9 +1922,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut imported = 0usize;
-        let mut skipped = 0usize;
-        let mut last_id = None;
+        let mut batch = ImportBatch::default();
         for path in paths {
             let is_text = path.extension().is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("txt")
@@ -1909,42 +1930,109 @@ impl AppView {
                     || ext.eq_ignore_ascii_case("markdown")
             });
             if !is_text {
-                skipped += 1;
+                batch.skipped += 1;
                 continue;
             }
-            match self.repo.import_file(&path) {
-                Ok(id) => {
-                    imported += 1;
-                    last_id = Some(id);
-                }
+            match crate::article::prepare_import(&path) {
+                Ok(pending) => batch.queue.push_back(pending),
                 Err(error) => {
-                    skipped += 1;
-                    self.set_error(format!("导入 {} 失败：{error}", path.display()), cx);
+                    batch.failed += 1;
+                    batch.errors.push(format!("{}：{error}", path.display()));
                 }
             }
         }
-        if let Some(id) = last_id
-            && let Some(article) = self.repo.get(&id).cloned()
+        self.import_batch = Some(batch);
+        self.continue_import(window, cx);
+    }
+
+    /// 依次导入：普通文件直接落盘，超长的先弹确认，确认或取消后接着下一篇。
+    fn continue_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        loop {
+            let Some(next) = self
+                .import_batch
+                .as_mut()
+                .and_then(|batch| batch.queue.pop_front())
+            else {
+                self.finish_import(window, cx);
+                return;
+            };
+            if next.truncated {
+                let title = format!("导入《{}》会被截断", next.title);
+                let message = next.truncated_message();
+                if let Some(batch) = self.import_batch.as_mut() {
+                    batch.pending = Some(next);
+                }
+                self.open_confirm(title, message, ConfirmAction::TruncatedImport, cx);
+                return;
+            }
+            self.save_import(next);
+        }
+    }
+
+    /// 落盘一篇已经确认过的导入；失败只记在批次里，等收尾一次性提示。
+    fn save_import(&mut self, pending: PendingImport) {
+        let title = pending.title.clone();
+        let truncated = pending.truncated;
+        let outcome = self.repo.commit_import(pending);
+        let Some(batch) = self.import_batch.as_mut() else {
+            return;
+        };
+        match outcome {
+            Ok(id) => {
+                batch.imported += 1;
+                if truncated {
+                    batch.truncated += 1;
+                }
+                batch.last_id = Some(id);
+            }
+            Err(error) => {
+                batch.failed += 1;
+                batch.errors.push(format!("《{title}》：{error}"));
+            }
+        }
+    }
+
+    /// 一批导入处理完：把最后一篇载入编辑器，并在状态栏交代总数与截断情况。
+    fn finish_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(batch) = self.import_batch.take() else {
+            return;
+        };
+        if let Some(id) = batch.last_id.as_deref()
+            && let Some(article) = self.repo.get(id).cloned()
         {
             self.editor.load(&article, window, cx);
         }
-        if imported > 0 {
-            self.set_status(
-                format!(
-                    "已导入 {imported} 篇{}",
-                    if skipped > 0 {
-                        format!("，跳过 {skipped} 个文件")
-                    } else {
-                        String::new()
-                    }
-                ),
-                cx,
-            );
-        } else if skipped > 0 {
-            self.set_error(
-                "没有导入任何文章：只支持纯文本 (.txt) 与 Markdown (.md) 文件",
-                cx,
-            );
+        let mut parts: Vec<String> = Vec::new();
+        if batch.imported > 0 {
+            parts.push(format!("已导入 {} 篇", batch.imported));
+            if batch.truncated > 0 {
+                parts.push(format!(
+                    "其中 {} 篇超过 {} 字，已按上限保留",
+                    batch.truncated,
+                    crate::article::IMPORT_CHAR_CAP
+                ));
+            }
+        }
+        if batch.cancelled > 0 {
+            parts.push(format!("取消 {} 篇超长文章", batch.cancelled));
+        }
+        if batch.skipped > 0 {
+            parts.push(format!("跳过 {} 个非文本文件", batch.skipped));
+        }
+        if batch.failed > 0 {
+            let first = batch.errors.first().cloned().unwrap_or_default();
+            parts.push(format!("{} 个文件导入失败：{first}", batch.failed));
+        }
+        if parts.is_empty() {
+            self.set_status("没有可导入的文件", cx);
+        } else if batch.imported == 0 && (batch.failed > 0 || batch.skipped > 0) {
+            let mut message = parts.join("；");
+            if batch.skipped > 0 && batch.failed == 0 {
+                message.push_str("：只支持纯文本 (.txt) 与 Markdown (.md) 文件");
+            }
+            self.set_error(message, cx);
+        } else {
+            self.set_status(parts.join("；"), cx);
         }
         cx.notify();
     }
@@ -2060,9 +2148,28 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn close_dialog(&mut self, cx: &mut Context<Self>) {
+    /// 关掉对话框。导入截断的确认框被关掉 (= 点「取消」或按 Esc) 时，
+    /// 这一篇不落盘，接着处理批次里的下一篇。
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cancelled_import = matches!(
+            &self.dialog,
+            Some(DialogState::Confirm {
+                action: ConfirmAction::TruncatedImport,
+                ..
+            })
+        );
         self.dialog = None;
         self.dialog_sub = None;
+        if cancelled_import {
+            let cancelled = self
+                .import_batch
+                .as_mut()
+                .is_some_and(|batch| batch.pending.take().is_some());
+            if cancelled && let Some(batch) = self.import_batch.as_mut() {
+                batch.cancelled += 1;
+            }
+            self.continue_import(window, cx);
+        }
         cx.notify();
     }
 
@@ -2121,6 +2228,16 @@ impl AppView {
                 ConfirmAction::ClearArticleEditor => {
                     self.editor.clear(window, cx);
                     self.set_status("已清空文章编辑", cx);
+                }
+                ConfirmAction::TruncatedImport => {
+                    let pending = self
+                        .import_batch
+                        .as_mut()
+                        .and_then(|batch| batch.pending.take());
+                    if let Some(pending) = pending {
+                        self.save_import(pending);
+                    }
+                    self.continue_import(window, cx);
                 }
             },
         }
@@ -2584,7 +2701,7 @@ impl AppView {
         }
         if keystroke.key == "escape" {
             if self.dialog.is_some() {
-                self.close_dialog(cx);
+                self.close_dialog(window, cx);
             } else if self.quick_settings_open {
                 // Esc 先收起快捷设置，别把它当成「重来」。
                 self.close_quick_settings(cx);

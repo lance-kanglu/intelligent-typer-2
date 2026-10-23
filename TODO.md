@@ -33,7 +33,7 @@
   - 切换配置时拉取新配置的模型，旧配置的结果不会覆盖新配置；
   - 模型缓存不会把同名但地址/Key 已变的配置混用。
 
-### P1-2 导入文章静默截断
+### ✅ P1-2 导入文章静默截断
 
 - **现状**：`import_file` 调用 `cap_content(content, 5000)`，返回的 `_truncated` 被丢弃；UI 只说「已导入」，README 也没有写这个上限。导入长文时后半篇无声消失。
 - **位置**：`src/article/mod.rs` 的 `import_file` / `cap_content` / `IMPORT_CHAR_CAP`。
