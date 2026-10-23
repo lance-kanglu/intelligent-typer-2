@@ -70,7 +70,7 @@
 
 - [ ] `README.md:5,154` — 版本写法 `v2.2` 与 `Cargo.toml:3` 的 `2.2.0` 不完全一致；更新说明 `README.md:180,207` 混用 `v2.2`/`v2.1`/`v2.0.1`/`v2`。建议统一 `v2.2.0`。
 
-- [ ] `src/main.rs:99` — 启动路径 `expect("打开主窗口失败")`：release 是 `windows_subsystem = "windows"`，panic hook 只写日志，用户看不到任何界面就退出。建议弹系统错误框再退出。
+- [x] `src/main.rs:99` — 启动路径 `expect("打开主窗口失败")`：release 是 `windows_subsystem = "windows"`，panic hook 只写日志，用户看不到任何界面就退出。建议弹系统错误框再退出。
 
 - [x] `src/cn_seg/hmm.rs:60` — LazyLock 初始化 `expect("prob_emit.json 解析失败")`：内嵌数据损坏时点「分词」直接 panic。可退化为「跳过 HMM」并提示。
 

@@ -100,6 +100,30 @@ unsafe extern "system" {
     ) -> isize;
     fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
     fn GetAsyncKeyState(vk: i32) -> i16;
+    fn MessageBoxW(
+        owner: *mut core::ffi::c_void,
+        text: *const u16,
+        caption: *const u16,
+        flags: u32,
+    ) -> i32;
+}
+
+/// 启动失败之类连界面都还没起来时的错误：弹一个系统消息框，别让进程静默退出。
+///
+/// release 是 `windows_subsystem = "windows"`，没有控制台，panic hook 也只写日志；
+/// 用户看到的就是「双击没反应」。这里用 `MB_ICONERROR | MB_SETFOREGROUND` 把原因
+/// 直接摆到屏幕最前面。
+pub fn show_error_dialog(title: &str, message: &str) {
+    let title = to_wide(title);
+    let message = to_wide(message);
+    unsafe {
+        MessageBoxW(
+            ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            0x0000_0010 | 0x0001_0000,
+        );
+    }
 }
 
 /// `KBDLLHOOKSTRUCT`：钩子回调给的那一条按键 (24 字节)。

@@ -80,7 +80,7 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            let opened = gpui_kit::open_window(options, cx, |window, cx| {
                 // 挂材质要排在界面之前：主题同步要按 mica_active 决定根表面透不透明。
                 platform::apply_mica(window);
                 // 主题 + 系统主题色 + 根表面处理；返回内容区要用的不透明调色板。
@@ -95,7 +95,16 @@ fn main() {
                         cx,
                     )
                 })
-            })
-            .expect("打开主窗口失败");
+            });
+            if let Err(error) = opened {
+                let message = format!(
+                    r"智能跟打器启动失败：{error}
+
+日志：%APPDATA%\intelligent-typer-2\app.log"
+                );
+                applog::write(&format!("[错误] 打开主窗口失败：{error}"));
+                platform::show_error_dialog("智能跟打器", &message);
+                std::process::exit(1);
+            }
         });
 }
