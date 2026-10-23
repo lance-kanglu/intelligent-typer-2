@@ -82,7 +82,7 @@
 
 - [x] 平台耦合：非 Windows 无法编译，且 `cfg` 分支是死代码 — `src/platform.rs` 整个模块无 `#[cfg(windows)]`，`src/main.rs:26` 无条件 `mod platform;`，而 `src/config.rs:13-21` 又写了 `cfg(not(windows))` 的 `native_path`（永远编译不到）。要么用 `#[cfg(windows)]` + stub 真正做编译隔离，要么在 Cargo.toml/README 明确「仅 Windows target」并删掉死分支。
 
-- [ ] `src/typing/engine.rs:166、271-278` — `error_units(&self)` 用 `RefCell` 做 memo：`borrow()` 与 `borrow_mut()` 紧邻使用，当前安全，但任何让 `compute_error_units` 链路再调 `error_units` 的改动都会运行时双重借用 panic，也让 `Session` 失去自动 `Send`。
+- [x] `src/typing/engine.rs:166、271-278` — `error_units(&self)` 用 `RefCell` 做 memo：`borrow()` 与 `borrow_mut()` 紧邻使用，当前安全，但任何让 `compute_error_units` 链路再调 `error_units` 的改动都会运行时双重借用 panic，也让 `Session` 失去自动 `Send`。
 
 - [ ] 导出写盘用 `std::fs::write` 直写（`src/app.rs:1549、2216`）而非项目口径的 `fsutil::write_atomic`。目标是用户自选路径、风险低，但与全项目原子写不一致（可留注释说明例外原因）。
 

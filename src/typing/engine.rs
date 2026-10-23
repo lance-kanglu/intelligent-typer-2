@@ -10,7 +10,6 @@
 //! 暂停的那段时长不计入用时。**计时的开关只归它管** —— 文本同步与按键都不得把
 //! 暂停中的表重新拉起来。
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -163,7 +162,10 @@ pub struct Session {
     paused: bool,
     /// [`Self::error_units`] 的结果记忆：结果只由 (提示粒度, 错误位置表) 决定，
     /// 两者都没变就不再整篇重切 (渲染每帧都要这份列表)。换码表时作废。
-    error_units_cache: RefCell<Option<ErrorUnitsMemo>>,
+    ///
+    /// 用普通 `Option` 而不是 `RefCell`：`error_units` 改成 `&mut self` 后，缓存
+    /// 只在独占借用下读写，不会出现「算缓存时又回头读缓存」的双重借用 panic。
+    error_units_cache: Option<ErrorUnitsMemo>,
     dict: Option<Arc<RimeDict>>,
 }
 
@@ -189,7 +191,7 @@ impl Session {
             active: Duration::ZERO,
             active_since: None,
             paused: false,
-            error_units_cache: RefCell::new(None),
+            error_units_cache: None,
             dict: None,
         }
     }
@@ -198,7 +200,7 @@ impl Session {
     pub fn attach_dict(&mut self, dict: Arc<RimeDict>) {
         self.dict = Some(dict);
         // 单元的切分与收录都看码表，换了表记忆就不作数了。
-        self.error_units_cache.borrow_mut().take();
+        self.error_units_cache = None;
     }
 
     pub fn is_finished(&self) -> bool {
@@ -267,15 +269,15 @@ impl Session {
     ///
     /// 结果按 (提示粒度, 错误位置表) 记忆：侧栏每帧都要这份列表，而它只在判出
     /// 新错误、换码表、重来时才真的变 (见 [`Self::error_units_cache`])。
-    pub fn error_units(&self, mode: HintMode) -> Vec<String> {
-        if let Some((cached_mode, cached_order, cached)) = self.error_units_cache.borrow().as_ref()
+    pub fn error_units(&mut self, mode: HintMode) -> Vec<String> {
+        if let Some((cached_mode, cached_order, cached)) = self.error_units_cache.as_ref()
             && *cached_mode == mode
             && *cached_order == self.error_order
         {
             return cached.clone();
         }
         let out = self.compute_error_units(mode);
-        *self.error_units_cache.borrow_mut() = Some((mode, self.error_order.clone(), out.clone()));
+        self.error_units_cache = Some((mode, self.error_order.clone(), out.clone()));
         out
     }
 
@@ -518,7 +520,7 @@ impl Session {
         self.states.iter_mut().for_each(|s| *s = CharState::Pending);
         self.tallied.iter_mut().for_each(|t| *t = false);
         self.error_order.clear();
-        self.error_units_cache.borrow_mut().take();
+        self.error_units_cache = None;
         self.pos = 0;
         self.stats = TypingStats::default();
         self.auto_fill.clear();
@@ -1121,6 +1123,13 @@ mod tests {
     }
 
     /// 结果记忆不得把新错误挡在外面：错误表一变、提示粒度一换都要重新算。
+    /// 缓存改成普通 `Option` 后，`Session` 仍然可以跨线程传递 (回归守卫)。
+    #[test]
+    fn session_stays_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Session>();
+    }
+
     #[test]
     fn error_units_cache_stays_fresh_across_updates() {
         let mut s = session("工期");
