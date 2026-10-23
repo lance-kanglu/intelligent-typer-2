@@ -13,6 +13,10 @@
 // Windows 下 release 不弹控制台；debug 保留控制台，方便看 panic 回溯与日志。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// 仅支持 Windows target：platform 模块直接调用 Win32 API (DWM、键盘钩子、文件对话框)。
+#[cfg(not(windows))]
+compile_error!("智能跟打器只支持 Windows target：src/platform.rs 直接调用 Win32 API。");
+
 mod ai;
 mod app;
 mod applog;

@@ -80,7 +80,7 @@
 
 - [x] `src/platform.rs:125-136、239-251` — 钩子回调里 `KEYS.lock()` 依赖「锁内不做消息泵」这一隐式约定防同线程重入死锁（`std::sync::Mutex` 不可重入）。当前持锁段确实安全，但前提没写进注释；重构（持锁时 `cx.notify`/`window.update`）会引入死锁。顺带 `record_key` 的 `pending` 无上限，可加防御。
 
-- [ ] 平台耦合：非 Windows 无法编译，且 `cfg` 分支是死代码 — `src/platform.rs` 整个模块无 `#[cfg(windows)]`，`src/main.rs:26` 无条件 `mod platform;`，而 `src/config.rs:13-21` 又写了 `cfg(not(windows))` 的 `native_path`（永远编译不到）。要么用 `#[cfg(windows)]` + stub 真正做编译隔离，要么在 Cargo.toml/README 明确「仅 Windows target」并删掉死分支。
+- [x] 平台耦合：非 Windows 无法编译，且 `cfg` 分支是死代码 — `src/platform.rs` 整个模块无 `#[cfg(windows)]`，`src/main.rs:26` 无条件 `mod platform;`，而 `src/config.rs:13-21` 又写了 `cfg(not(windows))` 的 `native_path`（永远编译不到）。要么用 `#[cfg(windows)]` + stub 真正做编译隔离，要么在 Cargo.toml/README 明确「仅 Windows target」并删掉死分支。
 
 - [ ] `src/typing/engine.rs:166、271-278` — `error_units(&self)` 用 `RefCell` 做 memo：`borrow()` 与 `borrow_mut()` 紧邻使用，当前安全，但任何让 `compute_error_units` 链路再调 `error_units` 的改动都会运行时双重借用 panic，也让 `Session` 失去自动 `Send`。
 

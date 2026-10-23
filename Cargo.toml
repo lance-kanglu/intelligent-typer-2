@@ -1,4 +1,5 @@
 [package]
+# 仅支持 Windows target：src/platform.rs 直接调用 Win32 API。
 name = "intelligent-typer-2"
 version = "2.2.0"
 edition = "2024"

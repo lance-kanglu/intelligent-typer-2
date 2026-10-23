@@ -9,15 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::article::OrderMode;
 use crate::typing::HintMode;
 
-/// 路径在输入框与 `config.json` 里的写法：跟着平台的本地分隔符走。
-#[cfg(windows)]
+/// 路径在输入框与 `config.json` 里的写法：统一按 Windows 的反斜杠。
+///
+/// 本项目只支持 Windows target，见 `src/main.rs` 顶部的 `compile_error!`。
 pub fn native_path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
-}
-
-#[cfg(not(windows))]
-pub fn native_path(path: &Path) -> String {
-    path.display().to_string().replace('\\', "/")
 }
 
 /// 应用的数据目录布局。
@@ -711,11 +707,8 @@ mod tests {
     }
 
     #[test]
-    fn native_path_uses_platform_separator() {
+    fn native_path_uses_windows_separator() {
         let path = Path::new("a").join("b");
-        #[cfg(windows)]
         assert_eq!(native_path(&path), "a\\b");
-        #[cfg(not(windows))]
-        assert_eq!(native_path(&path), "a/b");
     }
 }
