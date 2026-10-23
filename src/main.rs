@@ -8,12 +8,14 @@
 //! - [`ai`]：调用 OpenAI 兼容接口生成练习文章
 //! - [`config`]：配置、数据目录与 AI 配置
 //! - [`app`] / [`pages`] / [`theme`]：GPUI 界面
+//! - [`applog`]：写入 `%APPDATA%\intelligent-typer-2\app.log` 的运行日志
 
-// Windows 下不弹出附带的控制台窗口：调试构建也一样。
-#![cfg_attr(windows, windows_subsystem = "windows")]
+// Windows 下 release 不弹控制台；debug 保留控制台，方便看 panic 回溯与日志。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod ai;
 mod app;
+mod applog;
 mod article;
 mod cn_seg;
 mod config;
@@ -29,6 +31,21 @@ mod ui;
 use gpui_kit::*;
 
 fn main() {
+    // 日志要抢在任何可能 panic 的代码之前就位：数据目录建不出来时退化为不写日志。
+    if let Ok(paths) = config::Paths::resolve() {
+        applog::init(paths.root.join("app.log"));
+    }
+    applog::install_panic_hook();
+    applog::write(&format!(
+        "应用启动：v{}，{}",
+        env!("CARGO_PKG_VERSION"),
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    ));
+
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {

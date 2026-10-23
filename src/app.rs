@@ -1412,7 +1412,10 @@ impl AppView {
     }
 
     pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.status = message.into();
+        let message = message.into();
+        // 状态栏会被下一次操作覆盖，日志不会：报障时至少还有这里可查。
+        crate::applog::write(&format!("[错误] {message}"));
+        self.status = message;
         self.status_error = true;
         cx.notify();
     }
@@ -1686,6 +1689,7 @@ impl AppView {
                         this.settings
                             .dict_field
                             .set(this.config.dict_path.clone(), window, cx);
+                        crate::applog::write(&format!("码表已加载：{}", this.config.dict_path));
                         this.set_status(format!("码表已加载：{}", this.config.dict_path), cx);
                     }
                     Err(error) => {
@@ -2100,6 +2104,7 @@ impl AppView {
                 Ok(pending) => batch.queue.push_back(pending),
                 Err(error) => {
                     batch.failed += 1;
+                    crate::applog::write(&format!("读取导入文件失败：{}：{error}", path.display()));
                     batch.errors.push(format!("{}：{error}", path.display()));
                 }
             }
@@ -2150,6 +2155,7 @@ impl AppView {
             }
             Err(error) => {
                 batch.failed += 1;
+                crate::applog::write(&format!("保存导入文章失败：《{title}》：{error}"));
                 batch.errors.push(format!("《{title}》：{error}"));
             }
         }
@@ -2478,6 +2484,7 @@ impl AppView {
                         }
                     }
                     Err(error) => {
+                        crate::applog::write(&format!("获取模型列表失败：{name}：{error}"));
                         // 只有仍是当前配置时才把错误摆到面板上，过期的失败直接丢掉。
                         if unchanged && this.config.ui.ai_provider == name {
                             this.ai.model_error = Some(format!("获取模型列表失败：{error}").into());

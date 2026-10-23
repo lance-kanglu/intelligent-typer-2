@@ -142,7 +142,7 @@
 - **方向 (已确认)**：**保留 Mica，接受 ClearType 关闭**。不再改实现，只在 README 或注释里说明这一取舍，避免以后误以为文字发虚是渲染 bug。
 - **验收**：文档中有明确说明；100% 缩放下的中文正文观感已被接受。
 
-### P2-8 没有日志、panic hook，debug 也没有控制台
+### ✅ P2-8 没有日志、panic hook，debug 也没有控制台
 
 - **现状**：`windows_subsystem = "windows"` 对 debug 同样生效；全仓库没有生产日志与 panic hook。后台任务失败、panic、启动异常都只剩一个状态栏字符串，用户报障时拿不到现场。
 - **位置**：`src/main.rs` 的 `windows_subsystem`；`src/app.rs` 的 `run_background`；各处的 `set_error`。

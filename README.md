@@ -127,6 +127,7 @@ cargo build --release
 | `%APPDATA%\intelligent-typer-2\config.json` | 字号、码表路径、默认提示词、AI 配置、上次打开的文章 |
 | `%APPDATA%\intelligent-typer-2\articles\` | 每篇文章一个 JSON 文件 |
 | `%APPDATA%\intelligent-typer-2\schemas\` | 方案压缩包解压出来的码表 |
+| `%APPDATA%\intelligent-typer-2\app.log` | 运行日志：启动、写盘失败、码表与 AI 请求失败、panic；超过 2 MB 换成 `app.log.1` |
 
 配置与文章都先写同目录的临时文件、刷盘后再换名覆盖：写到一半崩溃或断电不会留下半截 JSON，原文件仍是完整的上一版。
 
@@ -139,6 +140,7 @@ cargo build --release
 - **AI 生成报 404**：接口地址通常要以服务商要求的路径结尾，多数兼容接口需要带 `/v1`。
 - **不熟字词文章被删掉了**：下次打错或打得慢时程序会自动重建它。
 - **启动后状态栏提示文章文件损坏**：`articles` 目录里那个 `.json` 读不出来或解析失败，程序已跳过它并在状态栏点名；修好或删掉那个文件即可，其它文章不受影响。
+- **程序闪退或后台报错**：先看 `%APPDATA%\intelligent-typer-2\app.log`，启动、写盘失败、码表与 AI 请求失败、panic 都记在这里；debug 构建另外保留控制台，能直接看到 panic 回溯。
 - **状态栏一直显示「保存配置失败」**：配置目录不可写，改动不会被记住；恢复目录权限后再改一次配置即可，成功保存后提示自动撤下。
 
 ## 更新说明
