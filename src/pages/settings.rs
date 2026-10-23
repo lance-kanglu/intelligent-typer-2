@@ -497,14 +497,12 @@ impl AppView {
         self.set_status(format!("已复制{what}"), cx);
     }
 
-    pub fn browse_dict(&mut self, cx: &mut Context<Self>) {
-        // 文件对话框会跑自己的模态消息循环，必须在专用线程上弹。
+    pub fn browse_dict(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // 文件对话框会跑自己的模态消息循环，必须在专用线程上弹；owner 只传 HWND 数值。
+        let owner = crate::platform::window_handle_id(window);
         self.run_background(
             cx,
-            || {
-                // 传 0 当 owner：没有宿主窗口时对话框仍能弹出来。
-                crate::platform::open_dict_dialog(0)
-            },
+            move || crate::platform::open_dict_dialog(owner),
             |this, path, window, cx| {
                 if let Some(path) = path {
                     this.config.dict_path = native_path(&path);

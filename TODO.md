@@ -76,7 +76,7 @@
 
 - [x] `src/applog.rs:46-50` — `let _ = OpenOptions…write_all` 吞掉日志写失败；日志是 release 下唯一诊断渠道，日志本身失败时应至少向 stderr/调试输出 fallback 一次。
 
-- [ ] `src/platform.rs:567` — 文档引用不存在的 `window_handle_id`（stale doc）；实际 `src/pages/settings.rs:488` 传 `owner = 0`，文件对话框没有宿主 HWND，可能被主窗口挡住且不居中。
+- [x] `src/platform.rs:567` — 文档引用不存在的 `window_handle_id`（stale doc）；实际 `src/pages/settings.rs:488` 传 `owner = 0`，文件对话框没有宿主 HWND，可能被主窗口挡住且不居中。
 
 - [ ] `src/platform.rs:125-136、239-251` — 钩子回调里 `KEYS.lock()` 依赖「锁内不做消息泵」这一隐式约定防同线程重入死锁（`std::sync::Mutex` 不可重入）。当前持锁段确实安全，但前提没写进注释；重构（持锁时 `cx.notify`/`window.update`）会引入死锁。顺带 `record_key` 的 `pending` 无上限，可加防御。
 

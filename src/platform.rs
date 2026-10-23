@@ -46,6 +46,13 @@ unsafe extern "system" {
 ///
 /// `Window` 自己也有个同名的 `window_handle` (返回 gpui 的 `AnyWindowHandle`)，
 /// 所以要显式走 `HasWindowHandle` 这个 trait。
+/// 主窗口的 HWND 数值：跨线程传给 [`open_dict_dialog`] 当 owner。
+///
+/// 传 0 虽然也能弹出对话框，但它不属于主窗口：可能被主窗口挡住，也不会居中。
+pub fn window_handle_id(window: &Window) -> isize {
+    hwnd_of(window).map_or(0, |hwnd| hwnd as isize)
+}
+
 fn hwnd_of(window: &Window) -> Option<*mut core::ffi::c_void> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::Win32(win32) = handle.as_raw() else {

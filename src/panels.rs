@@ -606,8 +606,8 @@ impl SettingsPanel {
                 this.copy_text(path.clone(), "文章目录", cx)
             })
         };
-        let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, _window, cx| {
-            this.browse_dict(cx)
+        let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, window, cx| {
+            this.browse_dict(window, cx)
         });
         let auto_dict = sk_button(cx, weak.clone(), "自动探测", |this, window, cx| {
             this.detect_dict(window, cx)
