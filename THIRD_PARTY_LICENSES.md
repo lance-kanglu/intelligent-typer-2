@@ -4,7 +4,7 @@
 
 本项目自身以 MIT 许可发布，条款见 [LICENSE](LICENSE)；手写的第三方来源说明与 rust-cn-seg / jieba 的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-共 417 个 crate。
+共 419 个 crate。
 
 ## 依赖清单
 
@@ -275,6 +275,7 @@
 | `rustix` | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Apache-2.0 |
 | `rustls` | 0.23.46 | Apache-2.0 OR ISC OR MIT | Apache-2.0 |
 | `rustls-pki-types` | 1.15.1 | MIT OR Apache-2.0 | Apache-2.0 |
+| `rustls-platform-verifier` | 0.7.1 | MIT OR Apache-2.0 | Apache-2.0 |
 | `rustls-webpki` | 0.103.16 | ISC | ISC |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | Apache-2.0 |
 | `rustybuzz` | 0.20.1 | MIT | MIT |
@@ -399,6 +400,7 @@
 | `windows-result` | 0.4.1 | MIT OR Apache-2.0 | Apache-2.0 |
 | `windows-strings` | 0.1.0 | MIT OR Apache-2.0 | Apache-2.0 |
 | `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | Apache-2.0 |
+| `windows-sys` | 0.52.0 | MIT OR Apache-2.0 | Apache-2.0 |
 | `windows-sys` | 0.60.2 | MIT OR Apache-2.0 | Apache-2.0 |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | Apache-2.0 |
 | `windows-targets` | 0.52.6 | MIT OR Apache-2.0 | Apache-2.0 |
@@ -629,6 +631,7 @@
 - `rustc_version 0.4.1`：Copyright (c) 2016 The Rust Project Developers
 - `rustls 0.23.46`：Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>；Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 - `rustls-pki-types 1.15.1`：Copyright 2023 Dirkjan Ochtman；Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
+- `rustls-platform-verifier 0.7.1`：Copyright (c) 2022 1Password
 - `rustls-webpki 0.103.16`：Copyright 2015 Brian Smith.
 - `rustybuzz 0.20.1`：Copyright (c) 2020 Yevhenii Reizner
 - `same-file 1.0.6`：Copyright (c) 2017 Andrew Gallant
@@ -839,6 +842,7 @@
 - `windows-result 0.4.1` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
 - `windows-strings 0.1.0` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
 - `windows-strings 0.5.1` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
+- `windows-sys 0.52.0` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
 - `windows-sys 0.60.2` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
 - `windows-sys 0.61.2` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
 - `windows-targets 0.52.6` (MIT OR Apache-2.0)：https://github.com/microsoft/windows-rs
@@ -859,7 +863,7 @@
 
 ### Apache-2.0
 
-适用 274 个 crate：accesskit、accesskit_consumer、accesskit_windows、adler2、annotate-snippets、anstyle、anyhow、arc-swap、arraydeque、arrayvec、async-channel、async-executor、async-fs、async-io、async-lock、async-net、async-process、async-task、atomic-waker、autocfg、backtrace、base64、bit_field、bitflags、block-buffer、blocking、bstr、bytemuck、cc、cfg-if、chrono、concurrent-queue、const-oid、core_detect、cpufeatures、crc32fast、crossbeam-deque、crossbeam-epoch、crossbeam-utils、crypto-common、ctor、data-url、digest、dirs、dirs-sys、displaydoc、dunce、dyn-clone、either、encoding_rs、encoding_rs_io、enumn、equivalent、errno、etagere、euclid、event-listener、event-listener-strategy、fastrand、fdeflate、find-msvc-tools、flate2、flume、form_urlencoded、futf、futures、futures-channel、futures-core、futures-executor、futures-io、futures-lite、futures-macro、futures-sink、futures-task、futures-util、getrandom、gif、glob、gpui-base、gpui-component、gpui-component-macros、gpui-kit、gpui-kit-assets、gpui-pre、gpui-pre-collections、gpui-pre-derive-refineable、gpui-pre-http-client、gpui-pre-macros、gpui-pre-platform、gpui-pre-refineable、gpui-pre-scheduler、gpui-pre-shared-string、gpui-pre-sum-tree、gpui-pre-util、gpui-pre-windows、gpui-pre-ztracing、gpui-pre-ztracing-macro、granit-parser、half、hash32、hashbrown、heapless、heck、html5ever、http、httparse、hybrid-array、idna、idna_adapter、image、image-webp、indexmap、inventory、itertools、itoa、kurbo、libc、link-section、linktime-proc-macro、lock_api、log、lyon、lyon_algorithms、lyon_geom、lyon_path、lyon_tessellation、mac、markup5ever、markup5ever_rcdom、memmap2、mime、miniz_oxide、moxcms、multiversion_no_op、nohash-hasher、normpath、notify-types、num-complex、num-traits、num_cpus、once_cell、parking、parking_lot、parking_lot_core、paste、percent-encoding、pin-project、pin-project-internal、pin-project-lite、piper、png、polling、pollster、polycool、ppv-lite86、proc-macro-crate、proc-macro2、profiling、profiling-procmacros、pxfm、qoi、quick-error、quote、rand、rand_chacha、rand_core、raw-window-handle、rayon、rayon-core、ref-cast、ref-cast-impl、regex、regex-automata、regex-syntax、resvg、ring、ropey、roxmltree、rustc-demangle、rustc-hash、rustc_version、rustix、rustls、rustls-pki-types、rustversion、ryu、scopeguard、semver、serde、serde-saphyr、serde_core、serde_derive、serde_derive_internals、serde_json、serde_repr、serde_spanned、serde_urlencoded、sha2、shellexpand、shlex、simdutf8、similar、simplecss、siphasher、smallvec、smol、smol_str、stable_deref_trait、static_assertions、str_indices、string_cache、string_cache_codegen、svg_fmt、svgtypes、syn、tendril、thiserror、thiserror-impl、tinyvec、toml、toml_datetime、toml_edit、toml_parser、toml_write、toml_writer、triomphe、ttf-parser、typenum、unicase、unicode-bidi、unicode-bidi-mirroring、unicode-ccc、unicode-id、unicode-ident、unicode-linebreak、unicode-properties、unicode-script、unicode-segmentation、unicode-vo、unicode-width、ureq、ureq-proto、url、usvg、utf-8、utf8-zero、utf8_iter、uuid、version_check、waker-fn、web-time、weezl、windows、windows-collections、windows-core、windows-future、windows-implement、windows-interface、windows-link、windows-numerics、windows-registry、windows-result、windows-strings、windows-sys、windows-targets、windows-threading、windows_x86_64_msvc、xml5ever、zerocopy、zerocopy-derive、zeroize、zune-core、zune-inflate、zune-jpeg。
+适用 275 个 crate：accesskit、accesskit_consumer、accesskit_windows、adler2、annotate-snippets、anstyle、anyhow、arc-swap、arraydeque、arrayvec、async-channel、async-executor、async-fs、async-io、async-lock、async-net、async-process、async-task、atomic-waker、autocfg、backtrace、base64、bit_field、bitflags、block-buffer、blocking、bstr、bytemuck、cc、cfg-if、chrono、concurrent-queue、const-oid、core_detect、cpufeatures、crc32fast、crossbeam-deque、crossbeam-epoch、crossbeam-utils、crypto-common、ctor、data-url、digest、dirs、dirs-sys、displaydoc、dunce、dyn-clone、either、encoding_rs、encoding_rs_io、enumn、equivalent、errno、etagere、euclid、event-listener、event-listener-strategy、fastrand、fdeflate、find-msvc-tools、flate2、flume、form_urlencoded、futf、futures、futures-channel、futures-core、futures-executor、futures-io、futures-lite、futures-macro、futures-sink、futures-task、futures-util、getrandom、gif、glob、gpui-base、gpui-component、gpui-component-macros、gpui-kit、gpui-kit-assets、gpui-pre、gpui-pre-collections、gpui-pre-derive-refineable、gpui-pre-http-client、gpui-pre-macros、gpui-pre-platform、gpui-pre-refineable、gpui-pre-scheduler、gpui-pre-shared-string、gpui-pre-sum-tree、gpui-pre-util、gpui-pre-windows、gpui-pre-ztracing、gpui-pre-ztracing-macro、granit-parser、half、hash32、hashbrown、heapless、heck、html5ever、http、httparse、hybrid-array、idna、idna_adapter、image、image-webp、indexmap、inventory、itertools、itoa、kurbo、libc、link-section、linktime-proc-macro、lock_api、log、lyon、lyon_algorithms、lyon_geom、lyon_path、lyon_tessellation、mac、markup5ever、markup5ever_rcdom、memmap2、mime、miniz_oxide、moxcms、multiversion_no_op、nohash-hasher、normpath、notify-types、num-complex、num-traits、num_cpus、once_cell、parking、parking_lot、parking_lot_core、paste、percent-encoding、pin-project、pin-project-internal、pin-project-lite、piper、png、polling、pollster、polycool、ppv-lite86、proc-macro-crate、proc-macro2、profiling、profiling-procmacros、pxfm、qoi、quick-error、quote、rand、rand_chacha、rand_core、raw-window-handle、rayon、rayon-core、ref-cast、ref-cast-impl、regex、regex-automata、regex-syntax、resvg、ring、ropey、roxmltree、rustc-demangle、rustc-hash、rustc_version、rustix、rustls、rustls-pki-types、rustls-platform-verifier、rustversion、ryu、scopeguard、semver、serde、serde-saphyr、serde_core、serde_derive、serde_derive_internals、serde_json、serde_repr、serde_spanned、serde_urlencoded、sha2、shellexpand、shlex、simdutf8、similar、simplecss、siphasher、smallvec、smol、smol_str、stable_deref_trait、static_assertions、str_indices、string_cache、string_cache_codegen、svg_fmt、svgtypes、syn、tendril、thiserror、thiserror-impl、tinyvec、toml、toml_datetime、toml_edit、toml_parser、toml_write、toml_writer、triomphe、ttf-parser、typenum、unicase、unicode-bidi、unicode-bidi-mirroring、unicode-ccc、unicode-id、unicode-ident、unicode-linebreak、unicode-properties、unicode-script、unicode-segmentation、unicode-vo、unicode-width、ureq、ureq-proto、url、usvg、utf-8、utf8-zero、utf8_iter、uuid、version_check、waker-fn、web-time、weezl、windows、windows-collections、windows-core、windows-future、windows-implement、windows-interface、windows-link、windows-numerics、windows-registry、windows-result、windows-strings、windows-sys、windows-targets、windows-threading、windows_x86_64_msvc、xml5ever、zerocopy、zerocopy-derive、zeroize、zune-core、zune-inflate、zune-jpeg。
 
 ````text
                               Apache License

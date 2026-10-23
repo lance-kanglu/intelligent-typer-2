@@ -5,7 +5,7 @@
 //! `choices[0].message.content`)，不对服务商做任何特判；请求体里那几个「可以不发」
 //! 的字段被 400/422 顶回来时会自动摘掉重发一次。
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
@@ -17,6 +17,26 @@ use crate::config::{AiProvider, CoverageMode, ReasoningEffort};
 
 /// 重试退避基数：第 n 次重试等 800ms × 2^(n-1)，通过 `attempt.min(2)` 封顶到 3.2 秒。
 const RETRY_BACKOFF_MS: u64 = 800;
+
+/// 所有 AI 请求共用的 HTTP agent。
+///
+/// 根证书显式走系统证书库 (`RootCerts::PlatformVerifier`)：`rustls` 特性默认带的
+/// webpki-roots 只认 Mozilla 内置根，自签证书或企业 MITM 代理会握手失败。共享一个
+/// agent 也让多次请求复用连接池。
+static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .new_agent()
+});
+
+fn http() -> &'static ureq::Agent {
+    &HTTP
+}
 
 /// 用户点了「取消」：与网络失败区分开，界面据此显示「已取消」而不是报错。
 #[derive(Debug)]
@@ -167,7 +187,7 @@ pub fn fetch_models(provider: &AiProvider) -> Result<Vec<String>> {
         bail!("API Key 不能为空");
     }
     let url = provider.models_endpoint();
-    let mut resp = ureq::get(&url)
+    let mut resp = http().get(&url)
         .header(
             "Authorization",
             &format!("Bearer {}", provider.api_key.trim()),
@@ -243,7 +263,7 @@ fn post_chat(
             Some(text) => text.clone(),
             None => serde_json::to_string(body)?,
         };
-        let mut resp = match ureq::post(&url)
+        let mut resp = match http().post(&url)
             .header(
                 "Authorization",
                 &format!("Bearer {}", provider.api_key.trim()),

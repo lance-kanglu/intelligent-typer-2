@@ -31,7 +31,10 @@ flate2 = "1"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+# TLS 根证书走系统证书库 (Windows 的「受信任的根证书颁发机构」)，而不是内置的
+# webpki-roots：企业 MITM 代理或自签的内网 AI 服务把根证书装进系统就能用。
+# charset：响应头声明非 UTF-8 时按声明的字符集解码，而不是直接按 UTF-8 读。
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "charset", "gzip"] }
 
 [build-dependencies]
 # 把 icon.ico 编进 exe 的资源段：GPUI 在 Windows 上会读模块里的图标资源 (ID 1)
