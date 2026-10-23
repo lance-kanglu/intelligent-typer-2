@@ -23,7 +23,7 @@
 
 ## 优先级 P2：吞错误与可维护性
 
-- [ ] `src/article/mod.rs:431` — `install_seeds` 里 `let _ = self.save(article)` 吞掉内置文章写盘失败；磁盘只读/满时用户只看到空文章库。对比 `restore_seeds`（449-451）会统计成功数，口径不一致。至少写 `applog` 并提示。
+- [x] `src/article/mod.rs:431` — `install_seeds` 里 `let _ = self.save(article)` 吞掉内置文章写盘失败；磁盘只读/满时用户只看到空文章库。对比 `restore_seeds`（449-451）会统计成功数，口径不一致。至少写 `applog` 并提示。
 
 - [ ] `src/pages/articles.rs:1094-1095` — 批量生成用 `is_err()` 丢弃 anyhow 根本原因，只显示「写入《…》失败」，与其它路径 `format!("…：{error}")` 的口径不一致。应带上具体错误。
 

@@ -184,8 +184,17 @@ impl ArticleRepo {
         // 旧版内置文章的标题迁移：已有文章库里那一篇也要跟着改名。
         repo.migrate_seed_title("通用规范汉字表", "一级字表");
         if repo.items.is_empty() && !paths.seed.join(".seeded").exists() {
-            repo.install_seeds();
-            let _ = fs::write(paths.seed.join(".seeded"), b"1");
+            // 有一篇没写成功就不落「已安装」标记：下次启动 items 仍为空，会再试一次。
+            // 全部成功才落标记，磁盘满或只读的首次启动不至于把内置文章永久跳过。
+            if repo.install_seeds() == 0 {
+                let marker = paths.seed.join(".seeded");
+                if let Err(error) = fs::write(&marker, b"1") {
+                    crate::applog::write(&format!(
+                        "[错误] 写入首启标记 {} 失败：{error}",
+                        marker.display()
+                    ));
+                }
+            }
             repo.reload();
         }
         repo.sort_items();
@@ -444,13 +453,24 @@ impl ArticleRepo {
         self.save(article)
     }
 
-    pub fn install_seeds(&mut self) {
+    /// 首次启动时安装内置文章，返回写盘失败的篇数。
+    ///
+    /// 失败不能静默吞掉：列表会空着，用户只看到「没有文章」。每一篇都要写日志，
+    /// 并汇总进 [`ArticleRepo::startup_issues`]，由启动后的状态栏一次性提示。
+    pub fn install_seeds(&mut self) -> usize {
         let now = now_secs();
+        let mut failed = 0usize;
         for (index, (title, _tags, content)) in SEED_ARTICLES.iter().enumerate() {
             let mut article = Article::new(*title, *content, ArticleSource::Builtin);
             article.created_at = now.saturating_sub(index as u64);
-            let _ = self.save(article);
+            if let Err(error) = self.save(article) {
+                failed += 1;
+                let message = format!("写入内置文章《{title}》失败：{error}");
+                crate::applog::write(&format!("[错误] {message}"));
+                self.issues.push(message);
+            }
         }
+        failed
     }
 
     /// 把缺的内置示例补回来，返回补了几篇。
@@ -1104,6 +1124,30 @@ mod tests {
         // 启动时 reload 可能被调用多次 (装完内置文章还会再来一次)。
         repo.reload();
         assert_eq!(repo.startup_issues().len(), 1, "同一条错误不要重复堆积");
+    }
+
+    /// 内置文章安装成功返回 0，失败则逐篇记日志与启动提示，不能静默当空库。
+    #[test]
+    fn install_seeds_reports_write_failures() {
+        let mut repo = temp_repo("seeds-ok");
+        assert_eq!(repo.install_seeds(), 0);
+        assert_eq!(repo.items().len(), SEED_ARTICLES.len());
+        assert!(repo.startup_issues().is_empty());
+
+        // 把文章目录换成同名文件，让每一篇的写盘都失败。
+        let mut broken = temp_repo("seeds-fail");
+        fs::remove_dir_all(&broken.dir).unwrap();
+        fs::write(&broken.dir, b"not a directory").unwrap();
+        assert_eq!(broken.install_seeds(), SEED_ARTICLES.len());
+        assert_eq!(broken.startup_issues().len(), SEED_ARTICLES.len());
+        assert!(
+            broken
+                .startup_issues()
+                .iter()
+                .all(|issue| issue.contains("写入内置文章")),
+            "{:?}",
+            broken.startup_issues()
+        );
     }
 
     /// 「撤销删除」按钮的可用态：删除前没有，删除后有，撤销后又没有。
