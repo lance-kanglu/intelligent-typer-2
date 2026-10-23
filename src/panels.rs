@@ -146,6 +146,42 @@ const AI_PARAM_SELECT_WIDTH: f32 = 160.;
 /// 设置页五个「打字」下拉的宽度。
 const SETTINGS_SELECT_WIDTH: f32 = 200.;
 
+/// 在一组枚举值里找当前值的位置，找不到时用 `fallback`。
+fn option_index<T: PartialEq>(options: &[T], current: &T, fallback: usize) -> usize {
+    options
+        .iter()
+        .position(|option| option == current)
+        .unwrap_or(fallback)
+}
+
+/// 生成一枚枚举下拉：`labels` 是显示文字，选中后把 `options` 里对应的值交给 `handler`。
+fn enum_select<T, H>(
+    cx: &mut Context<AppView>,
+    weak: WeakEntity<AppView>,
+    width: f32,
+    options: Vec<T>,
+    labels: Vec<&'static str>,
+    selected: usize,
+    handler: H,
+) -> Entity<GradientSelect>
+where
+    T: Copy + 'static,
+    H: Fn(&mut AppView, T, &mut Window, &mut Context<AppView>) + 'static,
+{
+    cx.new(move |_| {
+        let weak = weak.clone();
+        GradientSelect::new(px(width), labels)
+            .selected(selected)
+            .on_select(move |index, window, cx| {
+                let Some(value) = options.get(index).copied() else {
+                    return;
+                };
+                weak.update(cx, |this, cx| handler(this, value, window, cx))
+                    .ok();
+            })
+    })
+}
+
 impl AiPanel {
     pub(crate) fn new(
         window: &mut Window,
@@ -340,26 +376,12 @@ impl QuickSettings {
         weak: WeakEntity<AppView>,
         config: &Config,
     ) -> Self {
-        let font_index = FontTier::all()
-            .iter()
-            .position(|tier| *tier == config.ui.font_tier)
-            .unwrap_or(1);
-        let order_index = OrderMode::all()
-            .iter()
-            .position(|mode| *mode == config.ui.order_mode)
-            .unwrap_or(0);
-        let hint_index = HintMode::all()
-            .iter()
-            .position(|mode| *mode == config.ui.hint_mode)
-            .unwrap_or(0);
-        let auto_space_index = AutoSpaceMode::all()
-            .iter()
-            .position(|mode| *mode == config.ui.auto_space)
-            .unwrap_or(0);
-        let input_height_index = InputHeightMode::all()
-            .iter()
-            .position(|mode| *mode == config.ui.input_height_mode)
-            .unwrap_or(0);
+        let font_index = option_index(&FontTier::all(), &config.ui.font_tier, 1);
+        let order_index = option_index(&OrderMode::all(), &config.ui.order_mode, 0);
+        let hint_index = option_index(&HintMode::all(), &config.ui.hint_mode, 0);
+        let auto_space_index = option_index(&AutoSpaceMode::all(), &config.ui.auto_space, 0);
+        let input_height_index =
+            option_index(&InputHeightMode::all(), &config.ui.input_height_mode, 0);
 
         let font = {
             let weak = weak.clone();
@@ -460,26 +482,11 @@ impl QuickSettings {
     }
 
     pub(crate) fn sync(&self, ui: &UiConfig, cx: &mut App) {
-        let font = FontTier::all()
-            .iter()
-            .position(|tier| *tier == ui.font_tier)
-            .unwrap_or(1);
-        let order = OrderMode::all()
-            .iter()
-            .position(|mode| *mode == ui.order_mode)
-            .unwrap_or(0);
-        let hint = HintMode::all()
-            .iter()
-            .position(|mode| *mode == ui.hint_mode)
-            .unwrap_or(0);
-        let auto_space = AutoSpaceMode::all()
-            .iter()
-            .position(|mode| *mode == ui.auto_space)
-            .unwrap_or(0);
-        let input_height = InputHeightMode::all()
-            .iter()
-            .position(|mode| *mode == ui.input_height_mode)
-            .unwrap_or(0);
+        let font = option_index(&FontTier::all(), &ui.font_tier, 1);
+        let order = option_index(&OrderMode::all(), &ui.order_mode, 0);
+        let hint = option_index(&HintMode::all(), &ui.hint_mode, 0);
+        let auto_space = option_index(&AutoSpaceMode::all(), &ui.auto_space, 0);
+        let input_height = option_index(&InputHeightMode::all(), &ui.input_height_mode, 0);
 
         self.font
             .update(cx, |group, cx| group.set_selected(font, cx));
@@ -583,98 +590,45 @@ impl SettingsPanel {
         let reload_dict = sk_button(cx, weak.clone(), "刷新", |this, window, cx| {
             this.load_dict(window, cx)
         });
-        let initial_tier = config.ui.font_tier;
-        let font_select = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(SETTINGS_SELECT_WIDTH),
-                    FontTier::all().map(|tier| tier.label()),
-                )
-                .selected(
-                    FontTier::all()
-                        .iter()
-                        .position(|tier| *tier == initial_tier)
-                        .unwrap_or(1),
-                )
-                .on_select(move |index, _, cx| {
-                    let Some(tier) = FontTier::all().get(index).copied() else {
-                        return;
-                    };
-                    weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
-                        .ok();
-                })
-            })
-        };
-        let initial_order = config.ui.order_mode;
-        let order_select = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(SETTINGS_SELECT_WIDTH),
-                    OrderMode::all().map(|mode| mode.label()),
-                )
-                .selected(
-                    OrderMode::all()
-                        .iter()
-                        .position(|mode| *mode == initial_order)
-                        .unwrap_or(0),
-                )
-                .on_select(move |index, window, cx| {
-                    let Some(mode) = OrderMode::all().get(index).copied() else {
-                        return;
-                    };
-                    weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
-                        .ok();
-                })
-            })
-        };
-        let initial_hint = config.ui.hint_mode;
-        let hint_select = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(SETTINGS_SELECT_WIDTH),
-                    HintMode::all().map(|mode| mode.label()),
-                )
-                .selected(
-                    HintMode::all()
-                        .iter()
-                        .position(|mode| *mode == initial_hint)
-                        .unwrap_or(0),
-                )
-                .on_select(move |index, _, cx| {
-                    let Some(mode) = HintMode::all().get(index).copied() else {
-                        return;
-                    };
-                    weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
-                        .ok();
-                })
-            })
-        };
-        let initial_auto_space = config.ui.auto_space;
-        let auto_space_select = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(SETTINGS_SELECT_WIDTH),
-                    AutoSpaceMode::all().map(|mode| mode.label()),
-                )
-                .selected(
-                    AutoSpaceMode::all()
-                        .iter()
-                        .position(|mode| *mode == initial_auto_space)
-                        .unwrap_or(0),
-                )
-                .on_select(move |index, window, cx| {
-                    let Some(mode) = AutoSpaceMode::all().get(index).copied() else {
-                        return;
-                    };
-                    weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
-                        .ok();
-                })
-            })
-        };
+        let font_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            FontTier::all().to_vec(),
+            FontTier::all().iter().map(|tier| tier.label()).collect(),
+            option_index(&FontTier::all(), &config.ui.font_tier, 1),
+            |this, tier, _window, cx| this.set_font_tier(tier, cx),
+        );
+        let order_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            OrderMode::all().to_vec(),
+            OrderMode::all().iter().map(|mode| mode.label()).collect(),
+            option_index(&OrderMode::all(), &config.ui.order_mode, 0),
+            |this, mode, window, cx| this.set_order_mode(mode, window, cx),
+        );
+        let hint_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            HintMode::all().to_vec(),
+            HintMode::all().iter().map(|mode| mode.label()).collect(),
+            option_index(&HintMode::all(), &config.ui.hint_mode, 0),
+            |this, mode, _window, cx| this.set_hint_mode(mode, cx),
+        );
+        let auto_space_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            AutoSpaceMode::all().to_vec(),
+            AutoSpaceMode::all()
+                .iter()
+                .map(|mode| mode.label())
+                .collect(),
+            option_index(&AutoSpaceMode::all(), &config.ui.auto_space, 0),
+            |this, mode, window, cx| this.set_auto_space(mode, window, cx),
+        );
         let prompt = AreaField::new(
             window,
             cx,
@@ -682,29 +636,18 @@ impl SettingsPanel {
             "可用 {{主题}} 这样的占位符",
             6,
         );
-        let initial_input_height = config.ui.input_height_mode;
-        let input_height_select = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(SETTINGS_SELECT_WIDTH),
-                    InputHeightMode::all().map(|mode| mode.label()),
-                )
-                .selected(
-                    InputHeightMode::all()
-                        .iter()
-                        .position(|mode| *mode == initial_input_height)
-                        .unwrap_or(0),
-                )
-                .on_select(move |index, _window, cx| {
-                    let Some(mode) = InputHeightMode::all().get(index).copied() else {
-                        return;
-                    };
-                    weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
-                        .ok();
-                })
-            })
-        };
+        let input_height_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            InputHeightMode::all().to_vec(),
+            InputHeightMode::all()
+                .iter()
+                .map(|mode| mode.label())
+                .collect(),
+            option_index(&InputHeightMode::all(), &config.ui.input_height_mode, 0),
+            |this, mode, _window, cx| this.set_input_height_mode(mode, cx),
+        );
         Self {
             config_field,
             articles_field,

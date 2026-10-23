@@ -48,7 +48,7 @@
   - `src/pages/articles.rs:784` 硬编码了 `src/ui/layout.rs:66` 的 `TABLE_ROW_HEIGHT`（32）与边框 2，改行高会漏改；
   - `TABLE_MAX_HEIGHT` 同名不同值定义两次：`src/pages/articles.rs:30`（320.）与 `src/pages/settings.rs:28`（300.），应改名或统一。
 
-- [ ] `src/panels.rs:333-352` 与 `453-472`、`577-682` — 复制粘贴的控件构造：`QuickSettings::new` 与 `sync` 各写一遍相同的 5 组 `all().iter().position(...)`；`SettingsPanel::new` 里 5 个 `GradientSelect` 除标签外逐行相同。应提为 `index_of` 与 `enum_select`。
+- [x] `src/panels.rs:333-352` 与 `453-472`、`577-682` — 复制粘贴的控件构造：`QuickSettings::new` 与 `sync` 各写一遍相同的 5 组 `all().iter().position(...)`；`SettingsPanel::new` 里 5 个 `GradientSelect` 除标签外逐行相同。应提为 `index_of` 与 `enum_select`。
 
 - [x] `utils/check.ps1:42` — `cargo clippy --all-targets` 不带 `-- -D warnings`，Clippy 警告不会让检查失败；三步都无 `--locked`，`Cargo.lock` 漂移不会被发现；不跑 `cargo build --release`，`build.rs` 的 winresource/版本资源不在检查覆盖内。建议 clippy 加 `-D warnings`、各步加 `--locked`。
 
