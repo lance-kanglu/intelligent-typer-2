@@ -1,4 +1,4 @@
-# 编译脚本：cargo build --release，把可执行文件归拢到 dist\，最后自检 PE 头。
+﻿# 编译脚本：cargo build --release，把可执行文件归拢到 dist\，最后自检 PE 头。
 #
 # 用法 (在项目根目录)：
 #   pwsh -NoProfile -File .\utils\build.ps1
