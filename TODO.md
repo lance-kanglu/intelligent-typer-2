@@ -223,7 +223,7 @@
 
 ## 发布工程
 
-### R-1 CI：明确不做
+### ✅ R-1 CI：明确不做
 
 - **决定**：不引入 CI。项目不承担 CI 费用，继续保持本地手动跑 `cargo fmt --check`、`cargo clippy --all-targets`、`cargo test`。
 - **可选替代**：写一个 `utils/check.ps1` 顺序跑这三条命令，仍然只在本地执行，不接任何托管服务。此脚本是否要做，待定。
