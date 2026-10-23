@@ -33,7 +33,7 @@ use crate::ui::widgets::TextField;
 
 use crate::pages::articles::{AnalysisTable, ArticlesTable, articles_page};
 use crate::pages::settings::{AiConfigTable, PendingAi, settings_page};
-use crate::pages::typing::typing_page;
+use crate::pages::typing::{quick_settings_overlay, typing_page};
 use crate::panels::{AiPanel, ArticleEditor, DictPanel, QuickSettings, SettingsPanel, sk_button};
 
 /// 截图核对用的环境变量：启动时覆盖字号档位、把页面滚到某一节。
@@ -2740,6 +2740,11 @@ impl Render for AppView {
                             .child(content),
                     )
                     .child(self.status_bar()),
+            )
+            // 快捷设置挂在裁切层之外：面板要探进顶栏、贴着按钮，放进页面容器会被裁掉顶边。
+            .when(
+                self.page == Page::Typing && self.quick_settings_open,
+                |this| this.child(quick_settings_overlay(self, cx)),
             )
             .child(dialog)
     }

@@ -22,6 +22,10 @@ use crate::ui::layout;
 
 /// 「快捷设置」面板的宽度：五组单选并排成五列，最长的「仅分词乱序时开启」也放得下。
 const QUICK_SETTINGS_WIDTH: f32 = 540.;
+/// 面板顶边相对页面顶边的位置：顶栏 48 高 (含下边框 1px，内容区 47)，按钮 34 高且
+/// 居中，按钮底边在页面顶边上方 7.5px；面板光环画在版面盒外 1px，取 -4.5 时画出来
+/// 正好隔 2px，与下拉框到弹出菜单的间距一致。
+const QUICK_SETTINGS_TOP: f32 = -4.5;
 
 /// 默认录入区高度：窗口高度的 34%，夹在 150~320px 之间。
 const INPUT_HEIGHT_RATIO: f32 = 0.34;
@@ -51,10 +55,6 @@ pub fn typing_page(
     page = page.child(center_column(app, window, cx));
     if right {
         page = page.child(right_column(app, cx));
-    }
-    // 快捷设置盖在整页内容上：点面板外面收起，面板本身挡住这些点击。
-    if app.quick_settings_open {
-        page = page.child(quick_settings_overlay(app, cx));
     }
     page.into_any_element()
 }
@@ -303,12 +303,18 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
 // ---------------------------------------------------------------- 快捷设置
 
 /// 快捷设置的点击遮罩：盖住整页内容，点空白处收起面板；面板本身用 `occlude` 挡开这一层。
-fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
+///
+/// 这一层挂在根视图上、不在页面容器里：页面容器为了裁掉窄窗口溢出的侧栏开了
+/// `overflow_hidden`，面板要往上探进顶栏、与按钮只留 2px，挂在里面会被裁掉顶边。
+pub fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     div()
         .id("quick-settings-overlay")
         .absolute()
-        .inset_0()
+        .left_0()
+        .right_0()
+        .top(px(layout::TOP_BAR_HEIGHT))
+        .bottom(px(layout::STATUS_BAR_HEIGHT))
         .occlude()
         .on_any_mouse_down(cx.listener(|this, _, _, cx| this.close_quick_settings(cx)))
         .child(quick_settings_panel(app, palette, cx))
@@ -321,7 +327,7 @@ fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppVie
     h_flex()
         .id("quick-settings-panel")
         .absolute()
-        .top(px(8.))
+        .top(px(QUICK_SETTINGS_TOP))
         .right(px(16.))
         .w(px(QUICK_SETTINGS_WIDTH))
         .items_start()
