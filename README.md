@@ -140,7 +140,8 @@ pwsh -NoProfile -File .\utils\check.ps1
 | `%APPDATA%\intelligent-typer-2\config.json` | 字号、码表路径、默认提示词、AI 配置、上次打开的文章 |
 | `%APPDATA%\intelligent-typer-2\articles\` | 每篇文章一个 JSON 文件 |
 | `%APPDATA%\intelligent-typer-2\schemas\` | 方案压缩包解压出来的码表 |
-| `%APPDATA%\intelligent-typer-2\app.log` | 运行日志：启动、写盘失败、码表与 AI 请求失败、panic；超过 2 MB 换成 `app.log.1` |
+| `%APPDATA%\intelligent-typer-2\seed\` | 首次启动标记 (`.seeded`)：记住内置文章是否已经装过 |
+| `%APPDATA%\intelligent-typer-2\app.log` | 运行日志：启动、写盘失败、码表与 AI 请求失败、panic；每次启动时检查，超过 2 MB 就把旧日志换成 `app.log.1` (单次长会话内不轮转) |
 
 配置与文章都先写同目录的临时文件、刷盘后再换名覆盖：写到一半崩溃或断电不会留下半截 JSON，原文件仍是完整的上一版。
 

@@ -66,7 +66,7 @@
 
 - [x] `README.md:91` — 引号内 UI 文案与实际不符：README 写「原文 N 字，将保留 20000 字」，实际弹窗（`src/article/mod.rs:520-524`）是「《{}》原文 {} 字，超过上限 {} 字，继续导入只会保留前 {} 字」。既然加引号应逐字一致。
 
-- [ ] `README.md:140` — 日志轮转描述不精确：实际只在**启动时**检查并轮转（`src/applog.rs:22-27`），`write()`（`src/applog.rs:37-55`）不看大小，单次长会话可超过 2MB 直到下次启动。另数据路径表漏了 `%APPDATA%\intelligent-typer-2\seed\`（`src/config.rs:40` 创建、`src/article/mod.rs:183-185` 写 `.seeded` 首启标记）。
+- [x] `README.md:140` — 日志轮转描述不精确：实际只在**启动时**检查并轮转（`src/applog.rs:22-27`），`write()`（`src/applog.rs:37-55`）不看大小，单次长会话可超过 2MB 直到下次启动。另数据路径表漏了 `%APPDATA%\intelligent-typer-2\seed\`（`src/config.rs:40` 创建、`src/article/mod.rs:183-185` 写 `.seeded` 首启标记）。
 
 - [x] `README.md:5,154` — 版本写法 `v2.2` 与 `Cargo.toml:3` 的 `2.2.0` 不完全一致；更新说明 `README.md:180,207` 混用 `v2.2`/`v2.1`/`v2.0.1`/`v2`。建议统一 `v2.2.0`。
 
