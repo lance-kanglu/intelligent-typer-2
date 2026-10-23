@@ -22,7 +22,7 @@
 
 ## P1 发布前必修
 
-### P1-1 启动时请求 AI `/models`
+### ✅ P1-1 启动时请求 AI `/models`
 
 - **现状**：只要配置过 AI，`AppView::new` 就会 deferred 调用 `load_ai_models`；`fetch_models` 超时 30 秒。成功提示只在文章页显示，失败却会在任意页面把状态栏刷成红色。
 - **位置**：`src/app.rs` 的 `AppView::new` / `load_ai_models`；`src/ai/mod.rs` 的 `fetch_models`。

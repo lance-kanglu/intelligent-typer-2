@@ -563,6 +563,22 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
     } else {
         app.ai.manual_check_disabled.clone()
     };
+    // 「刷新模型」只在有配置时出现：启动与切换配置之外，模型名单只由这一个按钮拉。
+    let model_field = v_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(4.))
+        .child(div().text_sm().text_color(palette.text).child("模型"))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w(px(0.)).child(model_control))
+                .when(has_provider, |this| {
+                    this.child(app.ai.refresh_button.clone())
+                }),
+        );
 
     section_with_desc_color("AI 生成", desc, desc_color, palette)
         .child(
@@ -576,11 +592,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                     palette,
                     app.ai.provider.clone(),
                 )))
-                .child(
-                    div()
-                        .w(quarter)
-                        .child(field_column("模型", palette, model_control)),
-                )
+                .child(div().w(quarter).child(model_field))
                 .child(
                     div()
                         .flex_1()
@@ -596,6 +608,17 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                     app.ai.tokenize_limit.field.clone(),
                 ))),
         )
+        .when(app.ai_models_loading(), |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("正在获取模型列表…"),
+            )
+        })
+        .when_some(app.ai.model_error.clone(), |this, error| {
+            this.child(div().text_xs().text_color(palette.danger).child(error))
+        })
         .child(
             v_flex()
                 .w_full()
@@ -1117,6 +1140,13 @@ impl AppView {
             self.set_error("选中的 AI 配置不存在，请重新选择", cx);
             return;
         };
+        // 启动不再自动拉模型：名单为空时先请用户刷新或改用手动输入，别拿空模型名去请求。
+        if !self.ai.manual_model && self.ai.model_options.is_empty() {
+            self.ai.model_error =
+                Some("还没有模型列表：点「刷新模型」获取，或勾选「手动输入模型名称」".into());
+            cx.notify();
+            return;
+        }
         let model = if self.ai.manual_model {
             self.ai.model_input.text(cx)
         } else {

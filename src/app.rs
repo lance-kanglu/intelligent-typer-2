@@ -22,7 +22,7 @@ use gpui_kit_skeuomorph::{
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, PendingImport, UNFAMILIAR_TITLE};
 use crate::config::{
-    AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
+    AiCacheKey, AiProvider, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
 };
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
@@ -217,12 +217,17 @@ pub struct AiPanel {
     pub keep_check: Entity<ChoiceCheckbox>,
     pub units: AreaField,
     pub tokenize_limit: TextField,
-    /// 各配置从服务端取到的模型列表，按配置名缓存。
-    pub model_cache: HashMap<String, Vec<String>>,
+    /// 各配置从服务端取到的模型列表，按「接口地址 + API Key」缓存：
+    /// 同名配置换了地址或 Key 时不会沿用旧名单。
+    pub model_cache: HashMap<AiCacheKey, Vec<String>>,
     /// 当前配置的模型列表，和下拉框的选项保持一致；下拉回调靠它取名字。
     pub model_options: Vec<String>,
-    /// 正在拉取模型列表的配置名，避免同一份配置重复发请求。
-    pub model_loading: HashSet<String>,
+    /// 正在拉取模型列表的配置，避免同一份配置重复发请求。
+    pub model_loading: HashSet<AiCacheKey>,
+    /// 模型列表的失败信息：只在 AI 面板里显示，不写全局状态栏。
+    pub model_error: Option<SharedString>,
+    /// 「刷新模型」：只拉当前配置，不看缓存。
+    pub refresh_button: Entity<GradientButton>,
     pub coverage: Entity<GradientSelect>,
     pub effort: Entity<GradientSelect>,
     pub topic: TextField,
@@ -348,6 +353,16 @@ impl AiPanel {
                     })
             })
         };
+        let refresh_button = {
+            let weak = weak.clone();
+            cx.new(move |_| {
+                GradientButton::new()
+                    .label("刷新模型")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.refresh_ai_models(cx)).ok();
+                    })
+            })
+        };
         let units = AreaField::new(window, cx, "", "要练习的字词，以空格分隔词", 4);
         let tokenize_limit =
             TextField::new(window, cx, DEFAULT_TOKENIZE_LIMIT.to_string(), "200", false);
@@ -388,6 +403,8 @@ impl AiPanel {
             model_cache: HashMap::new(),
             model_options: Vec::new(),
             model_loading: HashSet::new(),
+            model_error: None,
+            refresh_button,
             coverage,
             effort,
             topic,
@@ -1294,15 +1311,11 @@ impl AppView {
         this.refresh_unfamiliar_view(window, cx);
         this.start_ticker(cx);
         this.load_dict(window, cx);
-        // 有配置就先拉一次模型名单：启动时自动选中的那一份也要换成服务端返回的模型。
-        if !this.ai.provider_names.is_empty() {
-            if !this.ai.provider_names.contains(&this.config.ui.ai_provider) {
-                this.config.ui.ai_provider = this.ai.provider_names[0].clone();
-            }
-            cx.defer_in(window, |this, _window, cx| {
-                let name = this.config.ui.ai_provider.clone();
-                this.load_ai_models(name, cx);
-            });
+        // 启动不联网：只把选中的配置名修成有效的，模型名单等切换配置或点「刷新模型」再拉。
+        if !this.ai.provider_names.is_empty()
+            && !this.ai.provider_names.contains(&this.config.ui.ai_provider)
+        {
+            this.config.ui.ai_provider = this.ai.provider_names[0].clone();
         }
         if initial_section > 0 {
             // 截图核对：等这一帧排完再滚，元素还没挂到树上时滚动会被丢掉。
@@ -2215,9 +2228,8 @@ impl AppView {
                     if self.config.ui.ai_provider == old_name {
                         self.config.ui.ai_provider = new_name.clone();
                     }
-                    if let Some(models) = self.ai.model_cache.remove(&old_name) {
-                        self.ai.model_cache.insert(new_name.clone(), models);
-                    }
+                    // 模型缓存按「地址 + Key」存，改名不影响它，`sync_ai_providers`
+                    // 会按新名字把同一份缓存重新装上。
                     self.sync_ai_providers(cx);
                     self.save_config(cx);
                     self.set_status(format!("配置已重命名为「{new_name}」"), cx);
@@ -2268,64 +2280,82 @@ impl AppView {
     }
 
     /// 把模型下拉切到 `name` 这份配置的模型列表：有缓存就直接用，没有就后台拉取。
+    ///
+    /// 启动时不调用这里：只在切换配置、新增配置与手动「刷新模型」时才发请求。
+    /// 失败只写 [`AiPanel::model_error`]，不动全局状态栏。
     fn load_ai_models(&mut self, name: String, cx: &mut Context<Self>) {
         if name.is_empty() {
-            return;
-        }
-        if let Some(models) = self.ai.model_cache.get(&name).cloned() {
-            self.apply_model_options(&name, &models, cx);
-            return;
-        }
-        if self.ai.model_loading.contains(&name) {
             return;
         }
         let Some(provider) = self.config.ai_provider(&name).cloned() else {
             return;
         };
-        // 拉取期间配置可能被删掉、改名，或删掉后重建；回来时按地址与 Key 认一下，
-        // 避免把旧配置的模型名单装到同名的新配置上。
-        let signature = (provider.base_url.clone(), provider.api_key.clone());
-        self.ai.model_loading.insert(name.clone());
+        // 缓存与去重都按「地址 + Key」算：同名配置换了地址或 Key 就该重新拉。
+        let key = provider.cache_key();
+        if let Some(models) = self.ai.model_cache.get(&key).cloned() {
+            self.ai.model_error = None;
+            self.apply_model_options(&name, &models, cx);
+            return;
+        }
+        if self.ai.model_loading.contains(&key) {
+            return;
+        }
+        self.ai.model_loading.insert(key.clone());
+        self.ai.model_error = None;
         self.ai.model_options.clear();
         self.ai.model.update(cx, |select, cx| {
             select.set_options(Vec::<String>::new(), cx);
             select.clear_selected(cx);
         });
-        if self.page == Page::Articles {
-            self.set_status(format!("正在获取「{name}」的模型列表…"), cx);
-        }
         self.run_background(
             cx,
             move || crate::ai::fetch_models(&provider),
             move |this, result, _window, cx| {
-                this.ai.model_loading.remove(&name);
-                let unchanged = this.config.ai_provider(&name).is_some_and(|provider| {
-                    provider.base_url == signature.0 && provider.api_key == signature.1
-                });
+                this.ai.model_loading.remove(&key);
+                // 回来时再认一次：配置可能被删掉、改名，也可能换了地址或 Key。
+                let unchanged = this
+                    .config
+                    .ai_provider(&name)
+                    .is_some_and(|provider| provider.cache_key() == key);
                 match result {
                     Ok(models) => {
                         if unchanged {
-                            this.ai.model_cache.insert(name.clone(), models.clone());
+                            this.ai.model_cache.insert(key.clone(), models.clone());
                         }
                         if unchanged && this.config.ui.ai_provider == name {
+                            this.ai.model_error = None;
                             this.apply_model_options(&name, &models, cx);
-                            if this.page == Page::Articles {
-                                this.set_status(
-                                    format!("已获取「{name}」的 {} 个模型", models.len()),
-                                    cx,
-                                );
-                            }
                         }
                     }
                     Err(error) => {
+                        // 只有仍是当前配置时才把错误摆到面板上，过期的失败直接丢掉。
                         if unchanged && this.config.ui.ai_provider == name {
-                            this.set_error(format!("获取模型列表失败：{error}"), cx);
+                            this.ai.model_error = Some(format!("获取模型列表失败：{error}").into());
                         }
                     }
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// 「刷新模型」：跳过缓存，重新请求当前配置的模型列表。
+    pub fn refresh_ai_models(&mut self, cx: &mut Context<Self>) {
+        let name = self.config.ui.ai_provider.clone();
+        let Some(provider) = self.config.ai_provider(&name).cloned() else {
+            self.ai.model_error = Some("还没有 AI 配置，先到「设置 → AI 配置」新增一条".into());
+            cx.notify();
+            return;
+        };
+        self.ai.model_cache.remove(&provider.cache_key());
+        self.load_ai_models(name, cx);
+    }
+
+    /// 当前配置的模型列表是否正在拉取。
+    pub fn ai_models_loading(&self) -> bool {
+        self.config
+            .ai_provider(&self.config.ui.ai_provider)
+            .is_some_and(|provider| self.ai.model_loading.contains(&provider.cache_key()))
     }
 
     /// 把服务端返回的模型列表装进下拉框；当前模型不在名单里时按需选第一个。
@@ -2403,8 +2433,17 @@ impl AppView {
                 .provider
                 .update(cx, |select, cx| select.set_selected(index, cx));
         }
+        // 只应用已有缓存，不发请求：切换配置时由下拉自己的回调去拉，新增配置时用
+        // 「测试」刚拿到的名单，删除 / 改名后就等用户点「刷新模型」。
         let name = self.config.ui.ai_provider.clone();
-        self.load_ai_models(name, cx);
+        let cached = self
+            .config
+            .ai_provider(&name)
+            .and_then(|provider| self.ai.model_cache.get(&provider.cache_key()).cloned());
+        match cached {
+            Some(models) => self.apply_model_options(&name, &models, cx),
+            None => self.clear_model_options(cx),
+        }
     }
 
     /// 「新增配置」与「复制」共用的一行：三个输入框 + 测试 + 取消。
@@ -2544,7 +2583,7 @@ impl AppView {
                         }
                         this.ai
                             .model_cache
-                            .insert(provider.name.clone(), models.clone());
+                            .insert(provider.cache_key(), models.clone());
                         this.settings.pending_ai = None;
                         this.sync_ai_providers(cx);
                         this.save_config(cx);
@@ -2566,9 +2605,17 @@ impl AppView {
     }
 
     pub fn remove_ai(&mut self, name: &str, cx: &mut Context<Self>) {
+        // 缓存按「地址 + Key」存，删配置时顺手把那一份的缓存也清掉。
+        let removed_key = self
+            .config
+            .ai_provider(name)
+            .map(|provider| provider.cache_key());
         self.config.ai.retain(|provider| provider.name != name);
-        self.ai.model_cache.remove(name);
-        self.ai.model_loading.remove(name);
+        if let Some(key) = removed_key {
+            self.ai.model_cache.remove(&key);
+            self.ai.model_loading.remove(&key);
+        }
+        self.ai.model_error = None;
         if self.config.ui.ai_provider == name {
             self.config.ui.ai_provider.clear();
         }

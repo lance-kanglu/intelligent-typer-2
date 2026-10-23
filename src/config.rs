@@ -120,7 +120,20 @@ impl std::fmt::Debug for AiProvider {
     }
 }
 
+/// 模型缓存的键：接口地址 + API Key。
+///
+/// 只用配置名做键会在「同名配置换了地址或 Key」时继续用旧名单，所以缓存跟着这两个走。
+pub type AiCacheKey = (String, String);
+
 impl AiProvider {
+    /// 这份配置的模型缓存键。地址与 Key 都去掉首尾空白，避免同一份配置两种写法。
+    pub fn cache_key(&self) -> AiCacheKey {
+        (
+            self.base_url.trim().to_string(),
+            self.api_key.trim().to_string(),
+        )
+    }
+
     /// 拼接 chat/completions 端点，兼容用户填写带或不带 `/v1` 的根地址。
     pub fn chat_endpoint(&self) -> String {
         let base = self.base_url.trim().trim_end_matches('/');
