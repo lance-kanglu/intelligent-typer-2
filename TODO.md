@@ -25,7 +25,7 @@
 
 - [x] `src/article/mod.rs:431` — `install_seeds` 里 `let _ = self.save(article)` 吞掉内置文章写盘失败；磁盘只读/满时用户只看到空文章库。对比 `restore_seeds`（449-451）会统计成功数，口径不一致。至少写 `applog` 并提示。
 
-- [ ] `src/pages/articles.rs:1094-1095` — 批量生成用 `is_err()` 丢弃 anyhow 根本原因，只显示「写入《…》失败」，与其它路径 `format!("…：{error}")` 的口径不一致。应带上具体错误。
+- [x] `src/pages/articles.rs:1094-1095` — 批量生成用 `is_err()` 丢弃 anyhow 根本原因，只显示「写入《…》失败」，与其它路径 `format!("…：{error}")` 的口径不一致。应带上具体错误。
 
 - [ ] `src/app.rs:2207-2233` 与 `src/app.rs:1538-1570` — `export_article` 与 `export_editor` 约 30 行复制粘贴，且错误处理不一致：前者 `else { None }` 静默吞掉保存对话框的 `Ok(Err(_))`，后者会 `set_error`。应抽成 `export_text(content, suggested_name)` 统一行为。
 

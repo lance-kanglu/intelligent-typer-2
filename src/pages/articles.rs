@@ -1091,8 +1091,8 @@ impl AppView {
         let mut error: Option<String> = None;
         for (index, content) in packed.into_iter().enumerate() {
             let title = format!("码表 {code_len} 码 {label} ({:02}/{total:02})", index + 1);
-            if self.repo.save_by_title(&title, &content).is_err() {
-                error = Some(format!("写入《{title}》失败"));
+            if let Err(save_error) = self.repo.save_by_title(&title, &content) {
+                error = Some(format!("写入《{title}》失败：{save_error}"));
                 break;
             }
             saved += 1;
