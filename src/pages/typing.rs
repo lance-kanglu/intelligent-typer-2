@@ -46,7 +46,7 @@ pub fn typing_page(
 
     let mut page = h_flex().relative().size_full().min_h(px(0.));
     if left {
-        page = page.child(left_column(app, cx));
+        page = page.child(left_column(app));
     }
     page = page.child(center_column(app, window, cx));
     if right {
@@ -61,7 +61,7 @@ pub fn typing_page(
 
 // ---------------------------------------------------------------- 左栏
 
-fn left_column(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
+fn left_column(app: &AppView) -> AnyElement {
     let palette = app.palette;
     v_flex()
         .id("typing-left")
@@ -72,7 +72,7 @@ fn left_column(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
         .border_r_1()
         .border_color(palette.border)
         .child(article_info_section(app, palette))
-        .child(prompt_section(app, cx))
+        .child(prompt_section(app))
         .child(unfamiliar_section(app))
         .into_any_element()
 }
@@ -198,7 +198,7 @@ fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
+fn prompt_section(app: &AppView) -> AnyElement {
     let palette = app.palette;
     let hint = app
         .session
@@ -216,7 +216,6 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .as_ref()
         .map(|hint| hint.others.join(" "))
         .unwrap_or_default();
-    let _ = cx;
     v_flex()
         .w_full()
         .flex_shrink_0()
@@ -485,7 +484,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
 
 fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
-    let Some((article, session)) = app.article.as_ref().zip(app.session.as_ref()) else {
+    let Some((_article, session)) = app.article.as_ref().zip(app.session.as_ref()) else {
         return v_flex()
             .flex_1()
             .min_h(px(0.))
@@ -501,7 +500,6 @@ fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>
             )
             .into_any_element();
     };
-    let _ = article;
     let unit_len = session
         .current_hint(app.hint_mode())
         .map(|hint| hint.char_len())

@@ -299,6 +299,7 @@ pub fn articles_page(
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     sync_article_table(app, cx);
+    sync_analysis_table(app, cx);
     let palette = app.palette;
     let show_nav = app.left_visible(window);
     // AI 生成里的四个控件各占一行的四分之一，宽度按右栏可用宽度算。
@@ -339,7 +340,7 @@ pub fn articles_page(
             article_list_section(app, cx),
             article_editor_section(app, palette),
             ai_section(app, palette, quarter, has_provider),
-            dict_section(app, palette, quarter),
+            dict_section(app, palette, quarter, cx),
         ],
     ))
     .into_any_element()
@@ -394,6 +395,18 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
 }
 
 /// 文章库版本变了就把表格快照换成新的；版本没变时什么都不做。
+/// 码长分析结果的行数缓存：分析、清空或换码表后都要重新同步。
+fn sync_analysis_table(app: &mut AppView, cx: &mut Context<AppView>) {
+    let rows = app.dict_panel.rows.len();
+    let table = app.analysis_table.clone();
+    table.update(cx, |table, tcx| {
+        if table.delegate().rows() != rows {
+            table.delegate_mut().set_rows(rows);
+            tcx.notify();
+        }
+    });
+}
+
 fn sync_article_table(app: &mut AppView, cx: &mut Context<AppView>) {
     let revision = app.repo.revision();
     if app.article_table.read(cx).delegate().revision() == revision {
@@ -685,7 +698,12 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
 
 // ---------------------------------------------------------------- 码表生成
 
-fn dict_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
+fn dict_section(
+    app: &AppView,
+    palette: Palette,
+    quarter: Pixels,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     // 码长分布是加载码表时算好的缓存：这里每帧只读，8 万条的码表也不会卡输入。
     let buckets = app.dict_buckets;
     let dict_name = app
@@ -763,7 +781,7 @@ fn dict_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement 
                     .mt(px(BLOCK_GAP))
                     .child(format!("分析结果 ({} 码)", code_len)),
             )
-            .child(analysis_table(app));
+            .child(analysis_table(app, cx));
     }
     blocks.into_any_element()
 }
@@ -784,10 +802,11 @@ fn bucket_row(label_text: &'static str, value: usize, palette: Palette) -> AnyEl
         .into_any_element()
 }
 
-fn analysis_table(app: &AppView) -> AnyElement {
+fn analysis_table(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     // 表头与每条结果各占 DataTable 的行高，再加上下边框；结果最多 4 条，
     // 按内容定高，不像参考页那样固定 300px 留一片空斑马纹。
-    let height = layout::content_table_height(app.dict_panel.rows.len());
+    let rows = app.analysis_table.read(cx).delegate().rows_count(cx);
+    let height = layout::content_table_height(rows);
     div()
         .w_full()
         .h(px(height))
@@ -830,11 +849,21 @@ fn resolve_article_count(chars: usize, per: usize, raw: usize) -> usize {
 /// 码长分析结果表格的委托：行直接读分析结果。
 pub struct AnalysisTable {
     view: WeakEntity<AppView>,
+    /// 行数缓存：渲染期间从表格里问行数时不再读 AppView，避免重入 panic。
+    rows: usize,
 }
 
 impl AnalysisTable {
     pub fn new(view: WeakEntity<AppView>) -> Self {
-        Self { view }
+        Self { view, rows: 0 }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows;
     }
 }
 
@@ -843,11 +872,8 @@ impl TableDelegate for AnalysisTable {
         5
     }
 
-    fn rows_count(&self, cx: &App) -> usize {
-        let Some(view) = self.view.upgrade() else {
-            return 0;
-        };
-        view.read(cx).dict_panel.rows.len()
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {

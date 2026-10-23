@@ -41,11 +41,21 @@ pub struct PendingAi {
 /// 「AI 配置」表格的委托：行直接读配置与正在填写的新增行。
 pub struct AiConfigTable {
     view: WeakEntity<AppView>,
+    /// 行数缓存：渲染期间从表格里问行数时不再读 AppView，避免重入 panic。
+    rows: usize,
 }
 
 impl AiConfigTable {
     pub fn new(view: WeakEntity<AppView>) -> Self {
-        Self { view }
+        Self { view, rows: 0 }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows;
     }
 }
 
@@ -54,12 +64,8 @@ impl TableDelegate for AiConfigTable {
         4
     }
 
-    fn rows_count(&self, cx: &App) -> usize {
-        let Some(view) = self.view.upgrade() else {
-            return 0;
-        };
-        let app = view.read(cx);
-        app.config.ai.len() + usize::from(app.settings.pending_ai.is_some())
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -215,6 +221,7 @@ pub fn settings_page(
     window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
+    sync_ai_table(app, cx);
     let palette = app.palette;
     let show_nav = app.left_visible(window);
     // 打字那四组下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
@@ -400,9 +407,8 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
 
 fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
     // 与文章列表同一套自适应：两条配置也给一个紧凑的表格，不铺满空斑马纹。
-    // 这里不能问表格的 rows_count：它的实现会读 AppView，渲染中再读一次会 panic。
-    let rows = app.config.ai.len() + usize::from(app.settings.pending_ai.is_some());
-    let _ = cx;
+    // 行数取自表格委托的缓存，渲染中不必再读 AppView。
+    let rows = app.ai_table.read(cx).delegate().rows_count(cx);
     section(
         "AI 配置",
         "一份配置对应一个接口地址与 API Key，「测试」会先请求 /models 验证地址与密钥，「保存」只校验三个字段、跳过测试，右击执行更多操作",
@@ -433,6 +439,18 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )
     .into_any_element()
+}
+
+/// 「AI 配置」表格的行数缓存：配置增删、开始或取消新增时都要重新同步。
+fn sync_ai_table(app: &mut AppView, cx: &mut Context<AppView>) {
+    let rows = app.config.ai.len() + usize::from(app.settings.pending_ai.is_some());
+    let table = app.ai_table.clone();
+    table.update(cx, |table, tcx| {
+        if table.delegate().rows() != rows {
+            table.delegate_mut().set_rows(rows);
+            tcx.notify();
+        }
+    });
 }
 
 fn prompt_section(app: &AppView, palette: Palette) -> AnyElement {
