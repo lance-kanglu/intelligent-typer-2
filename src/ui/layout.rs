@@ -28,8 +28,8 @@ pub const TOP_BAR_HEIGHT: f32 = 48.0;
 /// 状态栏高度。
 pub const STATUS_BAR_HEIGHT: f32 = 26.0;
 /// 打字页左 / 右信息栏宽度：两边同宽，正文两侧的留白才对称。
-pub const LEFT_PANEL_WIDTH: f32 = 260.0;
-pub const RIGHT_PANEL_WIDTH: f32 = 260.0;
+pub const LEFT_PANEL_WIDTH: f32 = 262.0;
+pub const RIGHT_PANEL_WIDTH: f32 = 262.0;
 
 /// 窗口窄到这个宽度以下时，打字页自动收起右栏。
 pub const RIGHT_COLLAPSE_WIDTH: f32 = 900.0;
