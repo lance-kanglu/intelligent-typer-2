@@ -15,7 +15,7 @@
 - [ ] **`read_dir` 失败静默返回空文章库，内存与磁盘状态分叉** — `src/article/mod.rs:219-221`
   `let Ok(entries) = fs::read_dir(&self.dir) else { return; }` 之后 `items` 为空且无提示。此时 `title_exists`/`get` 全部失真：「保存」同名文章会新建第二个 id（`make_id` 按时间戳生成），磁盘出现同名重复文件，20000 字导入、`update_best` 都作用在错误的库状态上。至少应置一个「文章库加载失败」的可见状态。
 
-- [ ] **`build.rs` 资源编译失败仅 warning，而 README 主构建路径完全绕开兜底自检** — `build.rs:36-40`、`README.md:22-32`
+- [x] **`build.rs` 资源编译失败仅 warning，而 README 主构建路径完全绕开兜底自检** — `build.rs:36-40`、`README.md:22-32`
   `resource.compile()` 失败只 `cargo:warning` 不 fail 构建；README 教用户的主流程是裸 `cargo build --release` + 直接运行，不经过 `utils/build.ps1:87-115` 的 PE 头/版本自检。没有 MSVC `rc.exe` 的环境（如 GNU 工具链）会**静默**得到无图标、无版本资源的 exe。资源失败应改为构建失败，或 README 注明必须 MSVC 工具链并建议走 `utils\build.ps1`。
 
 - [ ] **`THIRD_PARTY_NOTICES.md` 对二进制分发的许可义务不完整** — `THIRD_PARTY_NOTICES.md:24-27`

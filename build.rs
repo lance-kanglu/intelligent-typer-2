@@ -34,9 +34,14 @@ fn main() {
                 version_words(version),
             );
         if let Err(err) = resource.compile() {
-            // 找不到 rc.exe 之类的问题不该让整个构建失败，但要喊出来，
-            // 免得默默产出一个没有图标、也没有版本信息的 exe。
-            println!("cargo:warning=编译资源失败 (exe 会没有图标与版本信息): {err}");
+            // 资源编译失败必须让构建失败：静默产出没有图标与版本信息的 exe，
+            // 只有双击看标题栏、或右键属性时才暴露，比构建失败难查得多。
+            // 最常见的原因是当前工具链没有 MSVC 的 rc.exe。
+            panic!(
+                "编译 Windows 资源失败：{err}\n\
+                 资源编译需要 MSVC 工具链的 rc.exe (GNU 工具链没有它)，\
+                 请改用 MSVC 工具链构建，或用 utils\\build.ps1 走带自检的发布流程。"
+            );
         }
     }
 }

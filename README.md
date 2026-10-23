@@ -11,7 +11,7 @@
 | 程序 | 版本 | 说明 |
 | --- | :-: | --- |
 | Windows | 10 及以上 | GPUI 依赖 DirectX / DirectComposition；Mica 需要 Windows 11 22H2 及以上 |
-| Rust | ≥1.95 | 编译工具链 (edition 2024；gpui 依赖用到 1.95 才稳定的 std API)；用现成 exe 则不需要 |
+| Rust | ≥1.95 | 编译工具链 (edition 2024；gpui 依赖用到 1.95 才稳定的 std API)；需要 MSVC 工具链，图标与版本资源靠它的 `rc.exe` 编进 exe；用现成 exe 则不需要 |
 | Rime 码表 | — | `*.dict.yaml` 或通用码表 `*.txt`，也可直接选 `*.schema.yaml` 方案与 `*.zip` 方案包 |
 | OpenAI 兼容接口 | — | 仅 AI 生成需要；在「设置 → AI 配置」里填写接口地址与 API Key |
 
@@ -24,12 +24,14 @@
 git clone <仓库地址>
 cd intelligent-typer-2
 
-# 2. 编译
+# 2. 编译 (需要 MSVC 工具链；直接分发建议走 utils\build.ps1)
 cargo build --release
 
 # 3. 运行
 .\target\release\IntelligentTyper2.exe
 ```
+
+`build.rs` 会把 `icon.ico` 与版本信息编进 exe。资源编译失败时构建会直接报错退出，不会产出一个没有图标、也没有版本信息的 exe；此时通常是当前工具链不带 MSVC 的 `rc.exe`，换 MSVC 工具链即可。
 
 ### 打包安装 (可选)
 
