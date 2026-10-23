@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AppView;
@@ -31,6 +32,8 @@ pub struct PendingAi {
     pub base_url: crate::ui::widgets::TextField,
     pub api_key: crate::ui::widgets::TextField,
     pub test_button: Entity<gpui_kit_skeuomorph::GradientButton>,
+    /// 跳过 `/models` 测试，只校验三个字段后直接保存。
+    pub save_button: Entity<gpui_kit_skeuomorph::GradientButton>,
     pub cancel_button: Entity<gpui_kit_skeuomorph::GradientButton>,
 }
 
@@ -63,7 +66,7 @@ impl TableDelegate for AiConfigTable {
             0 => Column::new("name", "配置名称").width(px(160.)),
             1 => Column::new("base_url", "接口地址").width(px(320.)),
             2 => Column::new("api_key", "API Key").width(px(290.)),
-            _ => Column::new("actions", "操作").width(px(170.)),
+            _ => Column::new("actions", "操作").width(px(210.)),
         };
         column.resizable(true).movable(false)
     }
@@ -143,6 +146,7 @@ impl TableDelegate for AiConfigTable {
                         .items_center()
                         .gap(px(6.))
                         .child(pending.test_button.clone())
+                        .child(pending.save_button.clone())
                         .child(pending.cancel_button.clone()),
                 )
                 .into_any_element(),
@@ -396,7 +400,7 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
 fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "AI 配置",
-        "一份配置对应一个接口地址与 API Key，「测试」会先请求 /models 验证地址与密钥，通过后将添加此配置，右击执行更多操作",
+        "一份配置对应一个接口地址与 API Key；「测试」会先请求 /models 验证地址与密钥，「保存」只校验三个字段、跳过测试，右击执行更多操作",
         palette,
     )
     .child(
@@ -406,6 +410,16 @@ fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>
             .mt(px(BLOCK_GAP_FIRST))
             .child(app.add_ai_button.clone()),
     )
+    .when_some(app.settings.pending_ai_error.clone(), |this, error| {
+        this.child(
+            div()
+                .w_full()
+                .mt(px(BLOCK_GAP))
+                .text_xs()
+                .text_color(palette.danger)
+                .child(error),
+        )
+    })
     .child(
         div()
             .w_full()

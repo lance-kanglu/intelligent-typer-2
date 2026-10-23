@@ -598,6 +598,8 @@ pub struct SettingsPanel {
     /// 「设置 → 提示词」里的默认提示词，落盘；文章页的提示词框是它的临时副本。
     pub prompt: AreaField,
     pub pending_ai: Option<PendingAi>,
+    /// 「新增配置」那一行的校验 / 测试失败信息：只显示在 AI 配置区，不写全局状态栏。
+    pub pending_ai_error: Option<SharedString>,
     pub testing_ai: bool,
     pub open_config: Entity<GradientButton>,
     pub copy_config: Entity<GradientButton>,
@@ -786,6 +788,7 @@ impl SettingsPanel {
             input_height_select,
             prompt,
             pending_ai: None,
+            pending_ai_error: None,
             testing_ai: false,
             open_config,
             copy_config,
@@ -2533,7 +2536,7 @@ impl AppView {
         }
     }
 
-    /// 「新增配置」与「复制」共用的一行：三个输入框 + 测试 + 取消。
+    /// 「新增配置」与「复制」共用的一行：三个输入框 + 测试 / 保存 / 取消。
     fn pending_ai_row(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2562,6 +2565,17 @@ impl AppView {
                     })
             })
         };
+        let save_button = {
+            let weak = weak.clone();
+            cx.new(|_| {
+                GradientButton::new()
+                    .with_size(gpui_kit::component::Size::Small)
+                    .label("保存")
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |this, cx| this.save_pending_ai(cx)).ok();
+                    })
+            })
+        };
         let cancel_button = {
             let weak = weak;
             cx.new(|_| {
@@ -2578,6 +2592,7 @@ impl AppView {
             base_url,
             api_key,
             test_button,
+            save_button,
             cancel_button,
         }
     }
@@ -2594,6 +2609,7 @@ impl AppView {
             String::new(),
             String::new(),
         ));
+        self.settings.pending_ai_error = None;
         cx.notify();
     }
 
@@ -2619,8 +2635,12 @@ impl AppView {
             provider.base_url,
             provider.api_key,
         ));
+        self.settings.pending_ai_error = None;
         self.set_status(
-            format!("已填入「{}」的副本，测试通过后添加", provider.name),
+            format!(
+                "已填入「{}」的副本，测试通过或直接保存后添加",
+                provider.name
+            ),
             cx,
         );
         cx.notify();
@@ -2628,33 +2648,89 @@ impl AppView {
 
     pub fn cancel_add_ai(&mut self, cx: &mut Context<Self>) {
         self.settings.pending_ai = None;
+        self.settings.pending_ai_error = None;
+        self.set_status("已取消新增配置", cx);
         cx.notify();
+    }
+
+    /// 校验「新增配置」那一行：只要求三个字段非空、名称不与已有配置重复。
+    fn pending_ai_provider(&self, cx: &App) -> Result<AiProvider, String> {
+        let Some(pending) = &self.settings.pending_ai else {
+            return Err("没有正在填写的配置".into());
+        };
+        let name = pending.name.text(cx).trim().to_string();
+        let base_url = pending.base_url.text(cx).trim().to_string();
+        let api_key = pending.api_key.text(cx).trim().to_string();
+        if name.is_empty() || base_url.is_empty() || api_key.is_empty() {
+            return Err("配置名称、接口地址与 API Key 都不能为空".into());
+        }
+        if self.config.ai.iter().any(|provider| provider.name == name) {
+            return Err(format!("已经有同名配置：{name}"));
+        }
+        Ok(AiProvider {
+            name,
+            base_url,
+            api_key,
+        })
+    }
+
+    /// 把「新增配置」那一行落库。`models` 为 `Some` 时顺带写进模型缓存；
+    /// `None` 表示跳过 `/models` 测试，模型名单等用户点「刷新模型」。
+    fn commit_pending_ai(
+        &mut self,
+        provider: AiProvider,
+        models: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.upsert_ai(provider.clone());
+        if self.config.ui.ai_provider.is_empty() {
+            self.config.ui.ai_provider = provider.name.clone();
+        }
+        if let Some(models) = models {
+            self.ai.model_cache.insert(provider.cache_key(), models);
+        }
+        self.settings.pending_ai = None;
+        self.settings.pending_ai_error = None;
+        self.sync_ai_providers(cx);
+        self.save_config(cx);
+    }
+
+    /// 「保存」：不测 `/models`，三个字段填好就加进去。
+    ///
+    /// 兼容不支持 `/models` 的 OpenAI 兼容服务：测试按钮还在，失败只显示在
+    /// AI 配置区里，不会挡住保存。
+    pub fn save_pending_ai(&mut self, cx: &mut Context<Self>) {
+        if self.settings.testing_ai {
+            return;
+        }
+        let provider = match self.pending_ai_provider(cx) {
+            Ok(provider) => provider,
+            Err(message) => {
+                // 字段校验照常走状态栏；行内那一行只留给「测试失败」。
+                self.settings.pending_ai_error = None;
+                self.set_error(message, cx);
+                return;
+            }
+        };
+        let name = provider.name.clone();
+        self.commit_pending_ai(provider, None, cx);
+        self.set_status(format!("「{name}」已添加；点「刷新模型」获取模型列表"), cx);
     }
 
     pub fn test_and_add_ai(&mut self, cx: &mut Context<Self>) {
         if self.settings.testing_ai {
             return;
         }
-        let Some(pending) = &self.settings.pending_ai else {
-            return;
-        };
-        let name = pending.name.text(cx).trim().to_string();
-        let base_url = pending.base_url.text(cx).trim().to_string();
-        let api_key = pending.api_key.text(cx).trim().to_string();
-        if name.is_empty() || base_url.is_empty() || api_key.is_empty() {
-            self.set_error("配置名称、接口地址与 API Key 都不能为空", cx);
-            return;
-        }
-        if self.config.ai.iter().any(|p| p.name == name) {
-            self.set_error(format!("已经有同名配置：{name}"), cx);
-            return;
-        }
-        let provider = AiProvider {
-            name,
-            base_url,
-            api_key,
+        let provider = match self.pending_ai_provider(cx) {
+            Ok(provider) => provider,
+            Err(message) => {
+                self.settings.pending_ai_error = None;
+                self.set_error(message, cx);
+                return;
+            }
         };
         self.settings.testing_ai = true;
+        self.settings.pending_ai_error = None;
         self.set_status("正在测试接口…", cx);
         let test = provider.clone();
         self.run_background(
@@ -2664,27 +2740,19 @@ impl AppView {
                 this.settings.testing_ai = false;
                 match result {
                     Ok(models) => {
-                        this.config.upsert_ai(provider.clone());
-                        if this.config.ui.ai_provider.is_empty() {
-                            this.config.ui.ai_provider = provider.name.clone();
+                        // 测试期间用户点了「取消」：结果丢掉，不偷偷加配置。
+                        if this.settings.pending_ai.is_none() {
+                            cx.notify();
+                            return;
                         }
-                        this.ai
-                            .model_cache
-                            .insert(provider.cache_key(), models.clone());
-                        this.settings.pending_ai = None;
-                        this.sync_ai_providers(cx);
-                        this.save_config(cx);
-                        this.set_status(
-                            format!(
-                                "「{}」已添加：接口返回 {} 个模型",
-                                provider.name,
-                                models.len()
-                            ),
-                            cx,
-                        );
+                        let count = models.len();
+                        let name = provider.name.clone();
+                        this.commit_pending_ai(provider, Some(models), cx);
+                        this.set_status(format!("「{name}」已添加：接口返回 {count} 个模型"), cx);
                     }
                     Err(error) => {
-                        this.set_error(format!("测试失败：{error}"), cx);
+                        this.settings.pending_ai_error = Some(format!("测试失败：{error}").into());
+                        cx.notify();
                     }
                 }
             },

@@ -94,7 +94,7 @@
 - **方向 (建议)**：`Cargo.toml` 加 `rust-version = "1.88"`，README 改成 `≥1.88`；发布前在干净的 1.88 工具链上跑一次 `cargo check`。
 - **验收**：1.88 工具链可编译；更低版本会得到 Cargo 的明确提示，而不是一屏语法错误。
 
-### P2-2 新增 AI 配置必须先通过 `/models` 测试
+### ✅ P2-2 新增 AI 配置必须先通过 `/models` 测试
 
 - **现状**：`test_and_add_ai` 只有在 `/models` 成功时才把配置加入列表；不支持该端点的兼容服务永远加不进去，哪怕 chat 完全可用。
 - **位置**：`src/app.rs` 的 `test_and_add_ai`；`src/ai/mod.rs` 的 `fetch_models`。
