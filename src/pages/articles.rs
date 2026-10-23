@@ -30,6 +30,8 @@ const NAV: Nav = Nav::new(
 
 /// 文章列表最多铺到这么高；再多的行在表格内部滚动。
 const ARTICLES_TABLE_MAX_HEIGHT: f32 = 320.;
+/// 空列表留两行：空状态图标要放得下。
+const ARTICLES_TABLE_EMPTY_ROWS: usize = 2;
 
 /// 「码表生成」里「单篇拟定字符数」的默认值。
 const DEFAULT_ARTICLES_PER: usize = 500;
@@ -363,7 +365,11 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
         div()
             .id("article-table-drop")
             .w_full()
-            .h(px(layout::table_height(rows, ARTICLES_TABLE_MAX_HEIGHT)))
+            .h(px(layout::table_height(
+                rows,
+                ARTICLES_TABLE_EMPTY_ROWS,
+                ARTICLES_TABLE_MAX_HEIGHT,
+            )))
             .mt(px(BLOCK_GAP_FIRST))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);

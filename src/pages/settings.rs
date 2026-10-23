@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -26,6 +26,8 @@ const NAV: Nav = Nav::new(
 
 /// 「AI 配置」表格最多铺到这么高；配置多了在表格内部滚动。
 const AI_TABLE_MAX_HEIGHT: f32 = 300.;
+/// 没有配置时只留一行：不放占位图标，空表与只有一条配置时一样高。
+const AI_TABLE_EMPTY_ROWS: usize = 1;
 
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
@@ -205,14 +207,10 @@ impl TableDelegate for AiConfigTable {
     fn render_empty(
         &mut self,
         _window: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        _cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .text_color(cx.theme().muted_foreground.opacity(0.6))
-            .child(Icon::new(IconName::Inbox).size_12())
+        // 空表只留一行高、不放占位图标：表格上方已有「新增配置」入口。
+        div()
     }
 }
 
@@ -434,7 +432,11 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
     .child(
         div()
             .w_full()
-            .h(px(layout::table_height(rows, AI_TABLE_MAX_HEIGHT)))
+            .h(px(layout::table_height(
+                rows,
+                AI_TABLE_EMPTY_ROWS,
+                AI_TABLE_MAX_HEIGHT,
+            )))
             .mt(px(BLOCK_GAP))
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )

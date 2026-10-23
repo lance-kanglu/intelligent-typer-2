@@ -64,8 +64,6 @@ pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
 
 /// DataTable 的 Medium 行高 (表头也是这个高度)。
 pub const TABLE_ROW_HEIGHT: f32 = 32.;
-/// 空表至少留两行：把空状态放在一个紧凑的框里，不铺满整屏斑马纹。
-const TABLE_MIN_ROWS: usize = 2;
 /// 表格上下边框各 1px。
 const TABLE_BORDER_HEIGHT: f32 = 2.;
 
@@ -74,13 +72,14 @@ pub fn content_table_height(rows: usize) -> f32 {
     TABLE_ROW_HEIGHT * (rows + 1) as f32 + TABLE_BORDER_HEIGHT
 }
 
-/// 按行数算表格高度：空表留两行，有数据时贴着内容、最多 `max_height`。
+/// 按行数算表格高度：空表留 `empty_rows` 行，有数据时贴着内容、最多 `max_height`。
 ///
-/// 有数据时不能多留空白：开启斑马纹的 DataTable 会用假行填满剩余高度，
+/// 空表留几行由调用方定：要用空状态图标就留两行，只要一个紧凑的空框就留一行。
+/// 有数据时不能再多留空白：开启斑马纹的 DataTable 会用假行填满剩余高度，
 /// 每条假行都画一条下边框，最后一条与外框贴在一起，表格底边就多出一条内部横线。
-/// 因此除空表外都按内容定高，让剩余高度为 0 (行数超过上限时留给内部滚动)。
-pub fn table_height(rows: usize, max_height: f32) -> f32 {
-    let rows = if rows == 0 { TABLE_MIN_ROWS } else { rows };
+/// 因此有数据时一律按内容定高，让剩余高度为 0 (行数超过上限时留给内部滚动)。
+pub fn table_height(rows: usize, empty_rows: usize, max_height: f32) -> f32 {
+    let rows = if rows == 0 { empty_rows } else { rows };
     content_table_height(rows).min(max_height)
 }
 
@@ -182,16 +181,23 @@ mod tests {
     }
 
     #[test]
-    fn table_height_follows_row_count_with_min_and_max() {
-        assert!((table_height(0, 320.) - 98.0).abs() < 0.01, "空表也留两行");
+    fn table_height_follows_row_count_with_empty_and_max() {
         assert!(
-            (table_height(1, 320.) - 66.0).abs() < 0.01,
-            "一行就贴着一行"
+            (table_height(0, 1, 320.) - 66.0).abs() < 0.01,
+            "紧凑空表只留一行"
         );
-        assert!((table_height(2, 320.) - 98.0).abs() < 0.01);
-        assert!((table_height(5, 320.) - (32.0 * 6.0 + 2.0)).abs() < 0.01);
         assert!(
-            (table_height(50, 320.) - 320.0).abs() < 0.01,
+            (table_height(0, 2, 320.) - 98.0).abs() < 0.01,
+            "要放空状态图标就留两行"
+        );
+        assert!(
+            (table_height(1, 2, 320.) - 66.0).abs() < 0.01,
+            "有数据时不套用空表行数，一行就贴着一行"
+        );
+        assert!((table_height(2, 2, 320.) - 98.0).abs() < 0.01);
+        assert!((table_height(5, 2, 320.) - (32.0 * 6.0 + 2.0)).abs() < 0.01);
+        assert!(
+            (table_height(50, 2, 320.) - 320.0).abs() < 0.01,
             "超过上限就内部滚动"
         );
     }
@@ -200,16 +206,18 @@ mod tests {
     /// 下边框贴着外框，底边就会多出一条内部横线。
     #[test]
     fn table_height_leaves_no_room_for_filler_rows() {
-        for rows in 1..=40 {
-            for max_height in [66.0, 98.0, 300.0, 320.0] {
-                let height = table_height(rows, max_height);
-                let body = height - TABLE_BORDER_HEIGHT - TABLE_ROW_HEIGHT;
-                let content = TABLE_ROW_HEIGHT * rows as f32;
-                assert!(
-                    body <= content + 0.01,
-                    "rows={rows} max={max_height} 留出了 {:0.1}px 假行空间",
-                    body - content
-                );
+        for empty_rows in [1, 2] {
+            for rows in 1..=40 {
+                for max_height in [66.0, 98.0, 300.0, 320.0] {
+                    let height = table_height(rows, empty_rows, max_height);
+                    let body = height - TABLE_BORDER_HEIGHT - TABLE_ROW_HEIGHT;
+                    let content = TABLE_ROW_HEIGHT * rows as f32;
+                    assert!(
+                        body <= content + 0.01,
+                        "rows={rows} empty={empty_rows} max={max_height} 留出了 {:0.1}px 假行空间",
+                        body - content
+                    );
+                }
             }
         }
     }
