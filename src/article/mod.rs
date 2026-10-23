@@ -1112,9 +1112,10 @@ mod tests {
             ))
             .unwrap();
         let path = repo.dir.join(format!("{id}.json"));
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&path, permissions).unwrap();
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
 
         repo.migrate_seed_title("通用规范汉字表", "一级字表");
         assert_eq!(
@@ -1132,9 +1133,7 @@ mod tests {
         assert_eq!(saved.title, "通用规范汉字表", "磁盘上同样不能改名");
 
         // 恢复可写后重试，内存与磁盘一起改成新标题。
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&path, permissions).unwrap();
+        fs::set_permissions(&path, original).unwrap();
         repo.migrate_seed_title("通用规范汉字表", "一级字表");
         assert_eq!(repo.get(&id).unwrap().title, "一级字表");
         let saved: Article = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

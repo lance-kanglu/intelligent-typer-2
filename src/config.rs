@@ -542,11 +542,13 @@ mod tests {
     #[test]
     fn valid_config_roundtrips_through_disk() {
         let paths = temp_paths("roundtrip");
-        let mut config = Config::default();
-        config.dict_path = "C:\\Rime\\wubi.dict.yaml".into();
+        let mut config = Config {
+            dict_path: "C:\\Rime\\wubi.dict.yaml".into(),
+            last_article: "article-1".into(),
+            ..Config::default()
+        };
         config.ui.font_tier = FontTier::Large;
         config.ui.show_left_panel = false;
-        config.last_article = "article-1".into();
         config.ai.push(AiProvider {
             name: "本地".into(),
             base_url: "http://127.0.0.1:8080/v1".into(),
