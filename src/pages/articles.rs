@@ -9,7 +9,7 @@ use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
 use crate::app::{AppView, DEFAULT_TOKENIZE_LIMIT};
-use crate::article::{Article, ArticleRepo, ArticleSource};
+use crate::article::{Article, ArticleRepo};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
     section, section_with_desc_color,
@@ -330,7 +330,7 @@ pub fn articles_page(
         &app.article_sections,
         [
             article_list_section(app, cx),
-            article_editor_section(app, palette, cx),
+            article_editor_section(app, palette),
             ai_section(app, palette, quarter, has_provider),
             dict_section(app, palette, quarter),
         ],
@@ -396,14 +396,9 @@ fn sync_article_table(app: &mut AppView, cx: &mut Context<AppView>) {
 
 // ---------------------------------------------------------------- 文章编辑
 
-fn article_editor_section(
-    app: &AppView,
-    palette: Palette,
-    cx: &mut Context<AppView>,
-) -> AnyElement {
-    let content = app.editor.content_text(cx);
-    let stats = Article::new("预览", content, ArticleSource::Imported);
-    let composition = stats.composition();
+fn article_editor_section(app: &AppView, palette: Palette) -> AnyElement {
+    // 统计是编辑器在正文变化时算好的快照：这一节每帧只读。
+    let stats = app.editor.stats();
     section(
         "文章编辑",
         "保存时会校验标题，若要另存为请修改标题",
@@ -441,19 +436,19 @@ fn article_editor_section(
                             .gap(px(24.))
                             .child(stat_row(
                                 "字符数",
-                                &stats.char_count().to_string(),
+                                &stats.chars.to_string(),
                                 palette.text,
                                 palette,
                             ))
                             .child(stat_row(
                                 "字词数",
-                                &stats.word_count().to_string(),
+                                &stats.words.to_string(),
                                 palette.text,
                                 palette,
                             ))
                             .child(stat_row(
                                 "段数",
-                                &stats.paragraph_count().to_string(),
+                                &stats.paragraphs.to_string(),
                                 palette.text,
                                 palette,
                             )),
@@ -464,19 +459,19 @@ fn article_editor_section(
                             .gap(px(24.))
                             .child(stat_row(
                                 "一级字表",
-                                &format!("{:.1}%", composition.percentages().0),
+                                &format!("{:.1}%", stats.percentages.0),
                                 palette.accent_bright,
                                 palette,
                             ))
                             .child(stat_row(
                                 "二级字表",
-                                &format!("{:.1}%", composition.percentages().1),
+                                &format!("{:.1}%", stats.percentages.1),
                                 palette.success,
                                 palette,
                             ))
                             .child(stat_row(
                                 "其他字符",
-                                &format!("{:.1}%", composition.percentages().2),
+                                &format!("{:.1}%", stats.percentages.2),
                                 palette.warning,
                                 palette,
                             )),
@@ -686,10 +681,8 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
 // ---------------------------------------------------------------- 码表生成
 
 fn dict_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
-    let buckets = app
-        .dict
-        .as_ref()
-        .map(|dict| analysis::code_len_buckets(dict));
+    // 码长分布是加载码表时算好的缓存：这里每帧只读，8 万条的码表也不会卡输入。
+    let buckets = app.dict_buckets;
     let dict_name = app
         .dict
         .as_ref()

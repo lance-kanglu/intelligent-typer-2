@@ -115,7 +115,7 @@
 - **方向 (建议)**：为每次加载生成递增 token；回调只在 token 仍是最新时应用结果；失败结果同样丢弃过期请求。
 - **验收**：快速连续选择 A、B 两张码表，最终加载结果一定是 B；配置里记录的也是 B。
 
-### P2-5 文章页每帧全表扫描
+### ✅ P2-5 文章页每帧全表扫描
 
 - **现状**：文章页每次渲染都会调用 `code_len_buckets`，它遍历全部编码并对每个编码调用 `lookup`，而 `lookup` 每次都分配一个 `Vec`。9.8 万条的码表在文章页每敲一个键都要全扫一遍。文章编辑器还会每帧 `Article::new` 重新统计字数、成分与段数。
 - **位置**：`src/pages/articles.rs` 的 `dict_section` / `article_editor_section`；`src/rime/analysis.rs` 的 `code_len_buckets`；`src/rime/dict.rs` 的 `lookup` / `codes`。

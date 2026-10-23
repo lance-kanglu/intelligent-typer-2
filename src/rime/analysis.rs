@@ -150,10 +150,10 @@ pub fn pack_articles(entries: &[String], limit: usize, separator: &str) -> Vec<S
 /// 「其他」单独一档是因为界面上只列单码到九码；词条仍按去重后的口径统计。
 pub fn code_len_buckets(dict: &RimeDict) -> [usize; 10] {
     let mut counts = [0usize; 10];
-    for code in dict.codes() {
+    for (code, entries) in dict.code_counts() {
         let len = code.chars().count();
         let slot = if (1..=9).contains(&len) { len - 1 } else { 9 };
-        counts[slot] += dict.lookup(code).len();
+        counts[slot] += entries;
     }
     counts
 }

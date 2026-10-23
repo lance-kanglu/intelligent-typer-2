@@ -209,6 +209,16 @@ impl RimeDict {
         self.by_code.keys().map(|code| &**code)
     }
 
+    /// 每个编码下的词条数，顺序不定。
+    ///
+    /// 只读索引表的长度，不分配 `Vec`：`codes()` + `lookup()` 的写法每遇到一个编码
+    /// 就要收集一次候选，9.8 万条的码表在界面每帧扫一遍会很明显。
+    pub fn code_counts(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.by_code
+            .iter()
+            .map(|(code, indices)| (&**code, indices.len()))
+    }
+
     /// 某个单字的全部编码，按长度升序。
     pub fn codes_for_char(&self, ch: char) -> Vec<&str> {
         self.by_char

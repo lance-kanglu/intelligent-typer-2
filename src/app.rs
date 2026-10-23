@@ -20,7 +20,9 @@ use gpui_kit_skeuomorph::{
 };
 
 use crate::article::scramble::{Rng, scramble};
-use crate::article::{Article, ArticleRepo, OrderMode, PendingImport, UNFAMILIAR_TITLE};
+use crate::article::{
+    Article, ArticleRepo, ArticleSource, OrderMode, PendingImport, UNFAMILIAR_TITLE,
+};
 use crate::config::{
     AiCacheKey, AiProvider, AutoSpaceMode, Config, DictPathState, FontTier, InputHeightMode, Paths,
     UiConfig,
@@ -159,12 +161,25 @@ impl TypingView {
     }
 }
 
+/// 文章编辑器的统计快照：正文没变就不重算。
+#[derive(Clone, Copy, Default)]
+pub struct EditorStats {
+    pub chars: usize,
+    pub words: usize,
+    pub paragraphs: usize,
+    /// 一级字表 / 二级字表 / 其他字符的百分比。
+    pub percentages: (f32, f32, f32),
+}
+
 /// 文章页的编辑器状态。
 pub struct ArticleEditor {
     pub title: TextField,
     pub content: AreaField,
     /// 当前编辑的是哪一篇；为空表示新文章。
     pub loaded_id: Option<String>,
+    /// 上一次统计对应的正文；与当前正文相同就复用 `stats`。
+    stats_source: String,
+    stats: EditorStats,
 }
 
 impl ArticleEditor {
@@ -176,6 +191,8 @@ impl ArticleEditor {
             title,
             content,
             loaded_id: None,
+            stats_source: String::new(),
+            stats: EditorStats::default(),
         }
     }
 
@@ -183,12 +200,37 @@ impl ArticleEditor {
         self.title.set(article.title.clone(), window, cx);
         self.content.set(article.content.clone(), window, cx);
         self.loaded_id = Some(article.id.clone());
+        self.refresh_stats(cx);
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.title.set("", window, cx);
         self.content.set("", window, cx);
         self.loaded_id = None;
+        self.refresh_stats(cx);
+    }
+
+    /// 正文变化后重算字数、字词数、段数与成分；正文没变就直接返回。
+    ///
+    /// 统计要扫全篇，不能每帧都算 —— 长文章里每敲一个字都会重排一次界面。
+    pub fn refresh_stats(&mut self, cx: &App) {
+        let content = self.content.text(cx);
+        if self.stats_source == content {
+            return;
+        }
+        let article = Article::new("预览", content.clone(), ArticleSource::Imported);
+        let composition = article.composition();
+        self.stats = EditorStats {
+            chars: article.char_count(),
+            words: article.word_count(),
+            paragraphs: article.paragraph_count(),
+            percentages: composition.percentages(),
+        };
+        self.stats_source = content;
+    }
+
+    pub fn stats(&self) -> &EditorStats {
+        &self.stats
     }
 
     pub fn title_text(&self, cx: &App) -> String {
@@ -834,6 +876,8 @@ pub struct AppView {
     pub analysis_table: Entity<TableState<AnalysisTable>>,
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
+    /// 码表加载时算好的「各码长词条数」：文章页每帧只读这一份，不再全表扫描。
+    pub dict_buckets: Option<[usize; 10]>,
     /// 码表加载的请求序号：连续换表时只认最后一次的结果。
     dict_token: u64,
     pub palette: Palette,
@@ -1159,6 +1203,7 @@ impl AppView {
             analysis_table,
             dict: None,
             dict_status: DictStatus::None,
+            dict_buckets: None,
             dict_token: 0,
             palette,
             mode,
@@ -1253,8 +1298,9 @@ impl AppView {
         let editor_content = this.editor.content.state.clone();
         let editor_sub = cx.subscribe(
             &editor_content,
-            |_this: &mut Self, _state, event: &InputEvent, cx| {
+            |this: &mut Self, _state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.editor.refresh_stats(cx);
                     cx.notify();
                 }
             },
@@ -1617,10 +1663,10 @@ impl AppView {
                 // 方案文件与方案包都先落到一张码表；解析出来的这条路径才是配置该记的。
                 let resolved = crate::rime::resolve_dict_source(&path_for_work, &schemas)
                     .map_err(|error| error.to_string())?;
-                let dict = RimeDict::load(&resolved)
-                    .map(Arc::new)
-                    .map_err(|error| error.to_string())?;
-                Ok::<_, String>((resolved, dict))
+                let dict = RimeDict::load(&resolved).map_err(|error| error.to_string())?;
+                // 码长分布只在加载时算一次，跟码表一起带回界面线程。
+                let buckets = crate::rime::analysis::code_len_buckets(&dict);
+                Ok::<_, String>((resolved, Arc::new(dict), buckets))
             },
             move |this, result, window, cx| {
                 // 过期请求连失败一起丢掉：用户已经在等后选的那一张表了。
@@ -1628,10 +1674,11 @@ impl AppView {
                     return;
                 }
                 match result {
-                    Ok((resolved, dict)) => {
+                    Ok((resolved, dict, buckets)) => {
                         this.config.dict_path = crate::config::native_path(&resolved);
                         this.save_config(cx);
                         this.dict_status = DictStatus::Ready(dict.stats());
+                        this.dict_buckets = Some(buckets);
                         this.dict = Some(dict.clone());
                         if let Some(session) = this.session.as_mut() {
                             session.attach_dict(dict);
