@@ -27,7 +27,7 @@
 
 - [x] `src/pages/articles.rs:1094-1095` — 批量生成用 `is_err()` 丢弃 anyhow 根本原因，只显示「写入《…》失败」，与其它路径 `format!("…：{error}")` 的口径不一致。应带上具体错误。
 
-- [ ] `src/app.rs:2207-2233` 与 `src/app.rs:1538-1570` — `export_article` 与 `export_editor` 约 30 行复制粘贴，且错误处理不一致：前者 `else { None }` 静默吞掉保存对话框的 `Ok(Err(_))`，后者会 `set_error`。应抽成 `export_text(content, suggested_name)` 统一行为。
+- [x] `src/app.rs:2207-2233` 与 `src/app.rs:1538-1570` — `export_article` 与 `export_editor` 约 30 行复制粘贴，且错误处理不一致：前者 `else { None }` 静默吞掉保存对话框的 `Ok(Err(_))`，后者会 `set_error`。应抽成 `export_text(content, suggested_name)` 统一行为。
 
 - [ ] `src/app.rs:242-691` — `AppView::new` 长达 450 行；`panels.rs:143`（`AiPanel::new` 173 行）、`panels.rs:518`（`SettingsPanel::new` 187 行）同类。无法单测、无法复用。建议按页面/面板拆构造函数。
 

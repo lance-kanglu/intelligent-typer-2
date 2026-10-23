@@ -1590,16 +1590,12 @@ impl AppView {
         }
     }
 
-    fn export_editor(&mut self, cx: &mut Context<Self>) {
-        let title = self.editor.title_text(cx);
-        let content = self.editor.content_text(cx);
-        if content.trim().is_empty() {
-            self.set_error("导出失败：文章内容为空", cx);
-            return;
-        }
-        let suggested = format!("{}.txt", if title.is_empty() { "文章" } else { &title });
+    /// 弹保存对话框并把正文写到用户选的路径；「导出」文章与编辑器共用。
+    ///
+    /// 保存对话框本身出错 (`Ok(Err(_))`) 也要报到状态栏，不能静默当成取消。
+    fn export_text(&mut self, content: String, suggested_name: String, cx: &mut Context<Self>) {
         let directory = self.paths.articles.clone();
-        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested_name));
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(path))) => match std::fs::write(&path, content.as_bytes()) {
                 Ok(()) => this
@@ -1622,6 +1618,17 @@ impl AppView {
             Err(_) => None,
         })
         .detach();
+    }
+
+    fn export_editor(&mut self, cx: &mut Context<Self>) {
+        let title = self.editor.title_text(cx);
+        let content = self.editor.content_text(cx);
+        if content.trim().is_empty() {
+            self.set_error("导出失败：文章内容为空", cx);
+            return;
+        }
+        let suggested = format!("{}.txt", if title.is_empty() { "文章" } else { &title });
+        self.export_text(content, suggested, cx);
     }
 
     /// 「填充到目标字词」：把「文章内容」输入框里的正文原样填进「AI 生成 → 目标字词」。
@@ -2263,28 +2270,7 @@ impl AppView {
         let Some(article) = self.repo.get(id).cloned() else {
             return;
         };
-        let directory = self.paths.articles.clone();
-        let suggested = format!("{}.txt", article.title);
-        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(path))) = receiver.await {
-                match std::fs::write(&path, article.content.as_bytes()) {
-                    Ok(()) => this
-                        .update(cx, |this: &mut AppView, cx| {
-                            this.set_status(format!("已导出到 {}", path.display()), cx);
-                        })
-                        .ok(),
-                    Err(error) => this
-                        .update(cx, |this: &mut AppView, cx| {
-                            this.set_error(format!("导出失败：{error}"), cx);
-                        })
-                        .ok(),
-                }
-            } else {
-                None
-            }
-        })
-        .detach();
+        self.export_text(article.content, format!("{}.txt", article.title), cx);
     }
 
     pub fn edit_article_in_editor(
