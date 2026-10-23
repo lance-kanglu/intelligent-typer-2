@@ -7,8 +7,11 @@ pub const ARTICLE_LINE_HEIGHT: f32 = 1.95;
 pub const ARTICLE_PAD_X: f32 = 20.0;
 pub const ARTICLE_PAD_Y: f32 = 16.0;
 
-/// 录入输入框 (code editor) 自带的内边距：左 6、右 10、上下 8。
-pub const CAPTURE_BUILTIN_PAD_LEFT: f32 = 6.0;
+/// 录入输入框 (code editor) 自带的内边距：左 12、右 10、上下 8。
+///
+/// 左缘实测是 10px 内容内边距再加输入框自身 2px 留白：按 6 补外层会整体右移 6px，
+/// 与文章区的第一列字对不上。
+pub const CAPTURE_BUILTIN_PAD_LEFT: f32 = 12.0;
 pub const CAPTURE_BUILTIN_PAD_RIGHT: f32 = 10.0;
 pub const CAPTURE_BUILTIN_PAD_Y: f32 = 8.0;
 
