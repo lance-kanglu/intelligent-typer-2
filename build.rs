@@ -46,12 +46,14 @@ fn main() {
     }
 }
 
-/// `2.1.0` → `0x0002_0001_0000_0000`：版本资源要的是四段 16 位整数。
+/// `2.2.0` → `0x0002_0002_0000_0000`：版本资源要的是四段 16 位整数。
+///
+/// 预发布与构建元数据 (`2.2.0-beta.1` / `2.2.0+abc`) 不参与：版本资源没有这种字段，
+/// 只取点分的前三段，第四段留给 `2.2.0.1` 这类真正的四段版本号。
 #[cfg(windows)]
 fn version_words(version: &str) -> u64 {
-    let mut parts = version
-        .split(['.', '-', '+'])
-        .filter_map(|part| part.parse::<u64>().ok());
+    let core = version.split(['-', '+']).next().unwrap_or(version);
+    let mut parts = core.split('.').filter_map(|part| part.parse::<u64>().ok());
     let major = parts.next().unwrap_or(0);
     let minor = parts.next().unwrap_or(0);
     let patch = parts.next().unwrap_or(0);

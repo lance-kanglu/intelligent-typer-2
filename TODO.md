@@ -88,7 +88,7 @@
 
 - [ ] 测试覆盖缺口：`app.rs`(2637 行)、`panels.rs`、`pages/typing.rs`、`pages/settings.rs`、`theme.rs`、`icon_toggle.rs`、`ui/widgets.rs` 全部 0 测试；`Config::load/save` 的磁盘往返与「解析失败→备份」路径无测试（`src/config.rs:470-597` 只测了枚举标签与 serde 默认值）。核心纯逻辑覆盖很好（打字引擎 40、文章 34、码表 31、分词、AI 解析都有测试），缺的是配置 IO 与 UI 协调层——优先补 P1 里 config 读失败那条的测试。
 
-- [ ] `build.rs:44` — doc 示例 `2.1.0` 已过时（现版本 2.2.0）；`build.rs:46-54` `version_words` 对预发布版本如 `2.2.0-beta.1` 会把 `1` 当第 4 段 build 号，版本资源语义错误（当前版本号规范下不触发）。
+- [x] `build.rs:44` — doc 示例 `2.1.0` 已过时（现版本 2.2.0）；`build.rs:46-54` `version_words` 对预发布版本如 `2.2.0-beta.1` 会把 `1` 当第 4 段 build 号，版本资源语义错误（当前版本号规范下不触发）。
 
 - [ ] `utils/drop.ps1:97-98` — 7-Zip 退出码 1（warning，非致命）也被当失败中止，偏严；`utils/install.ps1:33,41` 子脚本失败统一 `exit 1`，未沿用 `$LASTEXITCODE`，与 `utils/check.ps1:7` 的口径不一致；`utils/build.ps1:92-99` PE 解析硬编码 PE32+ 偏移，换 x86/ARM64 目标会误判（当前单目标可接受，注释已声明）。
 
