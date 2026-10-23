@@ -136,7 +136,7 @@
   - 页面函数只负责渲染，不直接改多个互不相关的字段。
 - **验收**：单个文件的职责范围缩小；现有 168 个测试保持通过；不改变用户可见行为。
 
-### P2-7 Mica 与整窗 ClearType 的取舍
+### ✅ P2-7 Mica 与整窗 ClearType 的取舍
 
 - **现状**：窗口以 `MicaBackdrop` 启动，非不透明合成会关闭整窗 ClearType。对一个以中文长文阅读为核心的应用，这是用整窗文字清晰度换 48px 顶栏材质。
 - **位置**：`src/main.rs` 的 `window_background`；`src/platform.rs` 的 `apply_mica`。

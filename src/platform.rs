@@ -379,6 +379,9 @@ fn reg_dword(subkey: &str, value: &str) -> Option<u32> {
 // 透出 DWM 画在窗口背后的系统材质 Mica —— 与 Windows 11 自己的标题栏是同一种材质
 // (2026-10 用户要求；DWM 调用就在下面 [`apply_mica`] 与 [`mica_supported`] 里)。
 // 系统不支持时整条链路不启用，顶栏照旧铺面板色。
+//
+// 已确认的代价：窗口走非不透明合成后，gpui-pre 会关闭整窗 ClearType，中文长文会
+// 略微发虚。这是保留 Mica 的取舍，不是渲染 bug；README 的常见问题里有同样说明。
 
 /// `DWMWA_SYSTEMBACKDROP_TYPE`：系统背景材质，Windows 11 22H2 (build 22621) 起才有。
 const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;

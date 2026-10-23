@@ -62,6 +62,8 @@ fn main() {
                 want.height = want.height.min(area.size.height - px(48.));
             }
             let bounds = Bounds::centered(None, want, cx);
+            // 已确认保留 Mica：代价是非不透明合成会关掉整窗 ClearType，正文锐度略降。
+            // 这是拿 48px 顶栏与状态栏的材质换来的，不打算改回不透明背景。
             let window_background = if platform::mica_supported() {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {
