@@ -126,7 +126,7 @@ pub struct AiPanel {
     pub model_loading: HashSet<AiCacheKey>,
     /// 模型列表的失败信息：只在 AI 面板里显示，不写全局状态栏。
     pub model_error: Option<SharedString>,
-    /// 「刷新模型」：只拉当前配置，不看缓存。
+    /// 「获取」：只拉当前配置，不看缓存。
     pub refresh_button: Entity<GradientButton>,
     pub coverage: Entity<GradientSelect>,
     pub effort: Entity<GradientSelect>,
@@ -257,7 +257,7 @@ impl AiPanel {
             let weak = weak.clone();
             cx.new(move |_| {
                 GradientButton::new()
-                    .label("刷新模型")
+                    .label("获取")
                     .on_click(move |_, _, cx| {
                         weak.update(cx, |this, cx| this.refresh_ai_models(cx)).ok();
                     })

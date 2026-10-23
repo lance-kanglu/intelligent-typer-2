@@ -8,16 +8,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{AnyInputState, EditorState, InputEvent, TextareaState};
+use gpui_kit::component::input::{AnyInputState, EditorState, InputEvent};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::TableState;
 use gpui_kit::component::{ThemeMode, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_kit_skeuomorph::{DoubleBorderInput, GradientButton, GradientSegmented, ThemeProgress};
+use gpui_kit_skeuomorph::{GradientButton, GradientSegmented, ThemeProgress};
 
 use crate::article::scramble::{Rng, scramble};
-use crate::article::{Article, ArticleRepo, OrderMode, PendingImport, UNFAMILIAR_TITLE};
+use crate::article::{Article, ArticleRepo, OrderMode, PendingImport};
 use crate::config::{
     AiProvider, AutoSpaceMode, Config, DictPathState, FontTier, InputHeightMode, Paths,
 };
@@ -215,8 +215,6 @@ pub struct AppView {
     pub dialog: Option<DialogState>,
     /// 正在处理的一批导入文件；空闲时为 `None`。
     import_batch: Option<ImportBatch>,
-    pub unfamiliar_view: Entity<TextareaState>,
-    pub unfamiliar_field: Entity<DoubleBorderInput>,
     keys: KeyListener,
     pub quick_settings_button: Entity<GradientButton>,
     pub import_button: Entity<GradientButton>,
@@ -482,12 +480,6 @@ impl AppView {
         let ai = AiPanel::new(window, cx, &config, weak.clone());
         let dict_panel = DictPanel::new(window, cx);
         let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
-        let unfamiliar_view = cx.new(|cx| TextareaState::new(window, cx));
-        let unfamiliar_field = cx.new(|cx| {
-            DoubleBorderInput::new(unfamiliar_view.clone(), window, cx)
-                .readonly(true)
-                .fill_height()
-        });
         let progress = cx.new(|_| ThemeProgress::new());
 
         let last_article = config.last_article.clone();
@@ -540,8 +532,6 @@ impl AppView {
             settings,
             dialog: None,
             import_batch: None,
-            unfamiliar_view,
-            unfamiliar_field,
             keys: KeyListener::new(),
             quick_settings_button,
             import_button,
@@ -677,10 +667,9 @@ impl AppView {
         this._subs.push(settings_prompt_sub);
         let closed_sub = cx.on_window_closed(|cx, _id| cx.quit());
         this._subs.push(closed_sub);
-        this.refresh_unfamiliar_view(window, cx);
         this.start_ticker(cx);
         this.load_dict(window, cx);
-        // 启动不联网：只把选中的配置名修成有效的，模型名单等切换配置或点「刷新模型」再拉。
+        // 启动不联网：只把选中的配置名修成有效的，模型名单等切换配置或点「获取」再拉。
         if !this.ai.provider_names.is_empty()
             && !this.ai.provider_names.contains(&this.config.ui.ai_provider)
         {
@@ -890,7 +879,7 @@ impl AppView {
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;
-                let alive = this.update_in(cx, |this, window, cx| {
+                let alive = this.update_in(cx, |this, _window, cx| {
                     this.drain_key_presses(cx);
                     let running = this.session.as_ref().is_some_and(|s| s.is_counting());
                     if running {
@@ -900,10 +889,7 @@ impl AppView {
                     if !this.typing.pending_unfamiliar.is_empty() {
                         let words = std::mem::take(&mut this.typing.pending_unfamiliar);
                         match this.repo.add_unfamiliar(&words) {
-                            Ok(true) => {
-                                this.refresh_unfamiliar_view(window, cx);
-                                cx.notify();
-                            }
+                            Ok(true) => cx.notify(),
                             Ok(false) => {}
                             Err(error) => {
                                 this.set_error(format!("保存不熟字词失败：{error}"), cx);
@@ -1244,7 +1230,7 @@ impl AppView {
             let words = std::mem::take(&mut self.typing.pending_unfamiliar);
             if !words.is_empty() {
                 match self.repo.add_unfamiliar(&words) {
-                    Ok(true) => self.refresh_unfamiliar_view(window, cx),
+                    Ok(true) => cx.notify(),
                     Ok(false) => {}
                     Err(error) => problems.push(format!("保存不熟字词失败：{error}")),
                 }
@@ -1309,18 +1295,6 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn refresh_unfamiliar_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self
-            .repo
-            .items()
-            .iter()
-            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
-            .map(|article| article.content.clone())
-            .unwrap_or_default();
-        self.unfamiliar_view
-            .update(cx, |state, cx| state.set_value(text, window, cx));
-    }
-
     // ---------------------------------------------------------------- 事件动作
 
     fn on_page_button(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1339,7 +1313,6 @@ impl AppView {
             }
             "撤销删除" => match self.repo.undo_delete() {
                 Ok(Some(title)) => {
-                    self.refresh_unfamiliar_view(window, cx);
                     self.set_status(format!("已恢复《{title}》"), cx);
                     cx.notify();
                 }
@@ -1537,11 +1510,6 @@ impl AppView {
                 self.editor.loaded_id = Some(id.clone());
                 if let Some(article) = self.repo.get(&id).cloned() {
                     self.editor.load(&article, window, cx);
-                }
-                if self.repo.get(&id).is_some_and(|article| {
-                    article.is_unfamiliar() || article.title == UNFAMILIAR_TITLE
-                }) {
-                    self.refresh_unfamiliar_view(window, cx);
                 }
                 // 保存的正是正在练的那一篇：重新载入新正文并从头开始，
                 // 否则打字页还停在旧正文上，进度也对不上。
@@ -1752,7 +1720,7 @@ impl AppView {
 
     /// 把模型下拉切到 `name` 这份配置的模型列表：有缓存就直接用，没有就后台拉取。
     ///
-    /// 启动时不调用这里：只在切换配置、新增配置与手动「刷新模型」时才发请求。
+    /// 启动时不调用这里：只在切换配置、新增配置与手动「获取」时才发请求。
     /// 失败只写 [`AiPanel::model_error`]，不动全局状态栏。
     pub(crate) fn load_ai_models(&mut self, name: String, cx: &mut Context<Self>) {
         if name.is_empty() {
@@ -1811,7 +1779,7 @@ impl AppView {
         );
     }
 
-    /// 「刷新模型」：跳过缓存，重新请求当前配置的模型列表。
+    /// 「获取」：跳过缓存，重新请求当前配置的模型列表。
     pub fn refresh_ai_models(&mut self, cx: &mut Context<Self>) {
         let name = self.config.ui.ai_provider.clone();
         let Some(provider) = self.config.ai_provider(&name).cloned() else {
@@ -1906,7 +1874,7 @@ impl AppView {
                 .update(cx, |select, cx| select.set_selected(index, cx));
         }
         // 只应用已有缓存，不发请求：切换配置时由下拉自己的回调去拉，新增配置时用
-        // 「测试」刚拿到的名单，删除 / 改名后就等用户点「刷新模型」。
+        // 「测试」刚拿到的名单，删除 / 改名后就等用户点「获取」。
         let name = self.config.ui.ai_provider.clone();
         let cached = self
             .config
@@ -2057,7 +2025,7 @@ impl AppView {
     }
 
     /// 把「新增配置」那一行落库。`models` 为 `Some` 时顺带写进模型缓存；
-    /// `None` 表示跳过 `/models` 测试，模型名单等用户点「刷新模型」。
+    /// `None` 表示跳过 `/models` 测试，模型名单等用户点「获取」。
     fn commit_pending_ai(
         &mut self,
         provider: AiProvider,
@@ -2096,7 +2064,7 @@ impl AppView {
         };
         let name = provider.name.clone();
         self.commit_pending_ai(provider, None, cx);
-        self.set_status(format!("「{name}」已添加；点「刷新模型」获取模型列表"), cx);
+        self.set_status(format!("「{name}」已添加；点「获取」获取模型列表"), cx);
     }
 
     pub fn test_and_add_ai(&mut self, cx: &mut Context<Self>) {
@@ -2217,7 +2185,6 @@ impl AppView {
             .is_some_and(|article| article.id == id);
         match self.repo.delete(id) {
             Ok(()) => {
-                self.refresh_unfamiliar_view(window, cx);
                 if deleting_current {
                     self.base_article = None;
                     self.article = None;

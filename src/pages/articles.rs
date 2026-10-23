@@ -26,6 +26,11 @@ const NAV: Nav = Nav::new(
     &["文章列表", "文章编辑", "AI 生成", "码表生成"],
 );
 
+/// 模型列里「获取」按钮的固定宽度。
+const MODEL_BUTTON_WIDTH: f32 = 52.;
+/// 模型下拉与「获取」按钮之间的间距。
+const MODEL_CONTROL_GAP: f32 = 12.;
+
 /// 文章列表最多铺到这么高；再多的行在表格内部滚动。
 const TABLE_MAX_HEIGHT: f32 = 320.;
 
@@ -298,14 +303,15 @@ pub fn articles_page(
     let show_nav = app.left_visible(window);
     // AI 生成里的四个控件各占一行的四分之一，宽度按右栏可用宽度算。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
-    for select in [
-        &app.ai.provider,
-        &app.ai.model,
-        &app.ai.coverage,
-        &app.ai.effort,
-    ] {
+    for select in [&app.ai.provider, &app.ai.coverage, &app.ai.effort] {
         select.update(cx, |select, cx| select.set_width(quarter, cx));
     }
+    // 模型下拉旁边要并排放「获取」：它只能占这一列扣掉按钮与间距后的宽度，
+    // 否则会压到按钮下面，看起来像粘在一起。
+    let model_width = (quarter - px(MODEL_BUTTON_WIDTH + MODEL_CONTROL_GAP)).max(px(40.));
+    app.ai
+        .model
+        .update(cx, |select, cx| select.set_width(model_width, cx));
     // AI 配置没有选中具体条目时，配置与模型下拉、手动输入复选框都切到禁用态；
     // 模型名单要等接口返回，拿到之前下拉也先禁用。
     let has_provider = app.ai.provider.read(cx).selected_label().is_some();
@@ -566,7 +572,7 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
     } else {
         app.ai.manual_check_disabled.clone()
     };
-    // 「刷新模型」只在有配置时出现：启动与切换配置之外，模型名单只由这一个按钮拉。
+    // 「获取」只在有配置时出现：启动与切换配置之外，模型名单只由这一个按钮拉。
     let model_field = v_flex()
         .flex_1()
         .min_w(px(0.))
@@ -576,10 +582,15 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
             h_flex()
                 .w_full()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(MODEL_CONTROL_GAP))
                 .child(div().flex_1().min_w(px(0.)).child(model_control))
-                .when(has_provider, |this| {
-                    this.child(app.ai.refresh_button.clone())
+                .when(has_provider && !app.ai.manual_model, |this| {
+                    this.child(
+                        div()
+                            .w(px(MODEL_BUTTON_WIDTH))
+                            .flex_shrink_0()
+                            .child(app.ai.refresh_button.clone()),
+                    )
                 }),
         );
 
@@ -1144,7 +1155,7 @@ impl AppView {
         // 启动不再自动拉模型：名单为空时先请用户刷新或改用手动输入，别拿空模型名去请求。
         if !self.ai.manual_model && self.ai.model_options.is_empty() {
             self.ai.model_error =
-                Some("还没有模型列表：点「刷新模型」获取，或勾选「手动输入模型名称」".into());
+                Some("还没有模型列表：点「获取」获取，或勾选「手动输入模型名称」".into());
             cx.notify();
             return;
         }

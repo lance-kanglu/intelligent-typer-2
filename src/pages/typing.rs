@@ -216,8 +216,8 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
         .py(px(12.))
         .gap(px(6.))
         .child(panel_title("提示信息", palette))
-        // 当前字词与下面的编码、重码用同一种颜色：三行是一组信息，不该有一行更抢眼。
-        .child(div().text_xl().text_color(palette.muted).child(current))
+        // 当前字词与编码、重码是同一组信息，用同一套排版，不再单独放大。
+        .child(info_row("当前", current, palette, true))
         .child(info_row("编码", codes, palette, true))
         .child(info_row("重码", others, palette, true))
         .into_any_element()
@@ -225,6 +225,29 @@ fn prompt_section(app: &AppView, cx: &App) -> AnyElement {
 
 fn unfamiliar_section(app: &AppView) -> AnyElement {
     let palette = app.palette;
+    // 最新加入的排在最前；只改显示顺序，文章里仍按追加顺序存。
+    let words: Vec<&str> = app
+        .repo
+        .items()
+        .iter()
+        .find(|article| {
+            article.title == crate::article::UNFAMILIAR_TITLE || article.is_unfamiliar()
+        })
+        .map(|article| article.content.split_whitespace().collect())
+        .unwrap_or_default();
+    // 本次会话里打错过的词用 danger，其余累积下来的用 warning。
+    let word_color = |word: &str| {
+        if app.typing.noted_errors.contains(word) {
+            palette.danger
+        } else {
+            palette.warning
+        }
+    };
+    let chip_bg: Hsla = if app.mode.is_dark() {
+        rgb(0x151515).into()
+    } else {
+        rgb(0xfbfbfb).into()
+    };
     v_flex()
         .w_full()
         .flex_1()
@@ -234,26 +257,36 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
         .child(
             div()
                 .w_full()
+                .flex_shrink_0()
                 .px(px(12.))
                 .pt(px(10.))
                 .pb(px(6.))
                 .child(panel_title("不熟字词", palette)),
         )
         .child(
-            div()
+            h_flex()
+                .w_full()
                 .flex_1()
                 .min_h(px(0.))
-                .w_full()
-                .px(px(8.))
+                .flex_wrap()
+                .items_start()
+                .content_start()
+                .gap(px(4.))
+                .px(px(12.))
                 .pb(px(8.))
-                // 不熟字词是只读的展示框，右击不该弹出剪切 / 粘贴那一套；
-                // 输入框自带的菜单挂在它的外层元素上，只能在这一层捕获阶段拦掉。
-                .capture_any_mouse_down(|event, _, cx| {
-                    if event.button == MouseButton::Right {
-                        cx.stop_propagation();
-                    }
-                })
-                .child(app.unfamiliar_field.clone()),
+                // 放不下的词 (包括只露出一半的) 直接裁掉，等窗口变大再显示。
+                .overflow_hidden()
+                .children(words.into_iter().rev().map(|word| {
+                    div()
+                        .px(px(4.))
+                        .py(px(1.))
+                        .rounded(px(2.))
+                        .bg(chip_bg)
+                        .text_xs()
+                        .text_color(word_color(word))
+                        .child(word.to_string())
+                        .into_any_element()
+                })),
         )
         .into_any_element()
 }
