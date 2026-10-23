@@ -8,12 +8,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_kit_skeuomorph::brightness;
 
-use crate::app::{AppView, DEFAULT_TOKENIZE_LIMIT};
+use crate::app::AppView;
 use crate::article::{Article, ArticleRepo};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav,
     section, section_with_desc_color,
 };
+use crate::panels::DEFAULT_TOKENIZE_LIMIT;
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
 use crate::ui::layout;
