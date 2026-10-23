@@ -3006,7 +3006,10 @@ impl AppView {
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(8.))
-                    .child(self.right_toggle.clone())
+                    // 没有右栏的页面不摆这枚开关：一枚灰掉的按钮只会让人以为控件坏了。
+                    .when(self.page.has_right_panel(), |this| {
+                        this.child(self.right_toggle.clone())
+                    })
                     // 「快捷设置」只在打字页出现，位置在「浅色 / 深色」左边。
                     .when(self.page == Page::Typing, |this| {
                         this.child(self.quick_settings_button.clone())
