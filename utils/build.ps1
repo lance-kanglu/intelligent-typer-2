@@ -65,6 +65,16 @@ if (Test-Path -LiteralPath 'dist') { Remove-Item -LiteralPath 'dist' -Recurse -F
 $null = New-Item -ItemType Directory -Path 'dist'
 Copy-Item -LiteralPath $Exe -Destination (Join-Path 'dist' "$ExeName.exe")
 
+# 许可与第三方声明随产物一起分发：MIT 要求保留版权与许可声明，安装目录里必须有。
+foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+    $source = Join-Path $ProjectRoot $name
+    if (-not (Test-Path -LiteralPath $source)) {
+        Write-Host "缺少 $name，无法随安装包分发许可信息！"
+        exit 1
+    }
+    Copy-Item -LiteralPath $source -Destination (Join-Path 'dist' $name)
+}
+
 # PE 头自检：GUI 子系统与图标资源，这两样都属于「丢了也不报错」的东西 ——
 # Subsystem 是 3 (控制台) 时双击会多弹一个黑窗口，icon.ico 没被 rc.exe 编进去时
 # 标题栏与任务栏是空白的 Windows 默认图标，两种都能编译通过、直到肉眼看出来才发现。

@@ -228,7 +228,7 @@
 - **决定**：不引入 CI。项目不承担 CI 费用，继续保持本地手动跑 `cargo fmt --check`、`cargo clippy --all-targets`、`cargo test`。
 - **可选替代**：写一个 `utils/check.ps1` 顺序跑这三条命令，仍然只在本地执行，不接任何托管服务。此脚本是否要做，待定。
 
-### R-2 LICENSE 与第三方声明
+### ✅ R-2 LICENSE 与第三方声明
 
 - **现状**：`Cargo.toml` 声明 MIT，但仓库没有 `LICENSE`；`src/cn_seg` 移植自 rust-cn-seg / jieba (MIT)，致谢只在源码注释里。分发二进制时许可信息不完整。
 - **方向 (建议)**：补 `LICENSE` (MIT 全文)；补 `THIRD_PARTY_NOTICES.md` 或在 README 增加第三方许可段，列明 rust-cn-seg、jieba 与词典数据的来源和许可；打包时把许可文件放进安装目录。
