@@ -2250,7 +2250,24 @@ impl AppView {
                 }) {
                     self.refresh_unfamiliar_view(window, cx);
                 }
-                self.set_status(format!("已保存《{title}》"), cx);
+                // 保存的正是正在练的那一篇：重新载入新正文并从头开始，
+                // 否则打字页还停在旧正文上，进度也对不上。
+                let current = self
+                    .base_article
+                    .as_ref()
+                    .is_some_and(|article| article.id == id)
+                    .then(|| self.repo.get(&id).cloned())
+                    .flatten();
+                match current {
+                    Some(article) => {
+                        self.config.last_article = id;
+                        self.base_article = Some(article.clone());
+                        self.start_practice(&article, window, cx);
+                        self.save_config(cx);
+                        self.set_status(format!("已保存《{title}》并重新载入，进度已重置"), cx);
+                    }
+                    None => self.set_status(format!("已保存《{title}》"), cx),
+                }
                 cx.notify();
             }
             Err(error) => self.set_error(format!("保存失败：{error}"), cx),
@@ -2900,10 +2917,28 @@ impl AppView {
     }
 
     pub fn delete_article(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // 删的是正在练的那一篇时，打字页要一起回到空状态，不能继续显示已删除的正文。
+        let deleting_current = self
+            .base_article
+            .as_ref()
+            .is_some_and(|article| article.id == id);
         match self.repo.delete(id) {
             Ok(()) => {
                 self.refresh_unfamiliar_view(window, cx);
-                self.set_status("已删除文章，可用「撤销删除」恢复", cx);
+                if deleting_current {
+                    self.base_article = None;
+                    self.article = None;
+                    self.session = None;
+                    self.typing
+                        .capture
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                    self.typing.reset_measure();
+                    self.config.last_article.clear();
+                    self.save_config(cx);
+                    self.set_status("已删除当前文章，打字页已清空", cx);
+                } else {
+                    self.set_status("已删除文章，可用「撤销删除」恢复", cx);
+                }
             }
             Err(error) => self.set_error(format!("删除失败：{error}"), cx),
         }
