@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "intelligent-typer-2"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "anyhow",
  "chrono",
