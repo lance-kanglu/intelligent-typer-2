@@ -17,6 +17,8 @@
 
 具体依赖请查阅 `Cargo.toml`。
 
+> **注意：** `gpui-kit-skeuomorph` 是 GitHub 上的 git 依赖 (锁定到完整 40 位哈希)，首次构建需要能访问 GitHub；离线环境请先在联网机器上构建，或自行做 vendoring。
+
 ### 具体步骤
 
 ```bash

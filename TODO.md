@@ -56,7 +56,7 @@
 
 - [x] `README.md:199` — 更新说明写了代码里不存在的功能「撤销导入」。全仓只有 `undo_delete`（`src/article/mod.rs:378`、`src/app.rs:1314`），正文 `README.md:91` 也只提「撤销删除」，changelog 自相矛盾。删掉或补实现。
 
-- [ ] `Cargo.toml:23` — `gpui-kit-skeuomorph` 用短哈希 rev `7910fc3` 指向个人仓库：短 rev 理论上可歧义；仓库删除/force-push 会让所有新 clone 构建失败（`Cargo.lock` 虽锁全哈希，但依赖 GitHub 继续提供该对象）。建议改全哈希 rev、打 tag 或 vendoring；README 依赖说明也未提示构建需访问 GitHub 拉 git 依赖。
+- [x] `Cargo.toml:23` — `gpui-kit-skeuomorph` 用短哈希 rev `7910fc3` 指向个人仓库：短 rev 理论上可歧义；仓库删除/force-push 会让所有新 clone 构建失败（`Cargo.lock` 虽锁全哈希，但依赖 GitHub 继续提供该对象）。建议改全哈希 rev、打 tag 或 vendoring；README 依赖说明也未提示构建需访问 GitHub 拉 git 依赖。
 
 - [ ] `Cargo.toml:32` — `ureq` 关 default-features 后 TLS 只走 `webpki-roots`（内置 Mozilla 根），不走系统证书库。自签证书或企业 MITM 代理会握手失败，而 README 鼓励接「OpenAI 兼容接口」（含自建/内网服务）。FAQ（`README.md:170`）只讲 404 不讲证书；另注意关掉的 `charset` 特性意味着非 UTF-8 响应体不转码。建议 FAQ 补证书失败说明，或考虑可配置根证书。
 

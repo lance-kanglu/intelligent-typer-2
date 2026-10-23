@@ -20,7 +20,9 @@ path = "src/main.rs"
 # 唯一直接依赖的 GUI 层，带出 gpui / gpui-base / gpui-component / assets。
 gpui-kit = "0.7.3"
 # 拟物样式与组件库：渐变描边按钮、双层边框输入框、分段控件与下拉菜单。
-gpui-kit-skeuomorph = { git = "https://github.com/lance-kanglu/gpui-kit-skeuomorph.git", rev = "7910fc3" }
+# 锁全 40 位哈希：短 rev 理论上可歧义，仓库被删或 force-push 后新 clone 也会失败；
+# 构建机需要能访问 GitHub 拉这个 git 依赖（详见 README 的依赖说明）。
+gpui-kit-skeuomorph = { git = "https://github.com/lance-kanglu/gpui-kit-skeuomorph.git", rev = "7910fc33816183c8f8b96d72d586772d52bf39f5" }
 anyhow = "1"
 chrono = "0.4"
 dirs = "6"
