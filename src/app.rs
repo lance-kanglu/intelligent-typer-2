@@ -19,7 +19,7 @@ use gpui_kit_skeuomorph::{GradientButton, GradientSegmented, ThemeProgress};
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, PendingImport};
 use crate::config::{
-    AiProvider, AutoSpaceMode, Config, DictPathState, FontTier, InputHeightMode, Paths,
+    AiProvider, AutoSpaceMode, Config, ConfigLoad, DictPathState, FontTier, InputHeightMode, Paths,
 };
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
@@ -38,6 +38,9 @@ use crate::panels::{AiPanel, ArticleEditor, DictPanel, QuickSettings, SettingsPa
 /// 截图核对用的环境变量：启动时覆盖字号档位、把页面滚到某一节。
 pub const FONT_ENV: &str = "ITYPER2_FONT";
 pub const SECTION_ENV: &str = "ITYPER2_SECTION";
+
+/// 配置读取失败时常驻状态栏的提示：本次运行所有设置改动都不会落盘。
+const CONFIG_READ_ONLY_HINT: &str = "读取配置失败，本次运行不会保存任何设置";
 
 /// 一次保存文章时，标题已经存在时的确认动作。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -190,8 +193,11 @@ pub struct AppView {
     pub quick_settings_open: bool,
     pub status: SharedString,
     pub status_error: bool,
-    /// 最近一次配置写盘失败的信息：状态栏优先显示它，直到下一次保存成功。
+    /// 最近一次配置写盘失败的信息，或读取失败时的只读提示：状态栏优先显示它，
+    /// 直到下一次保存成功。
     pub save_error: Option<SharedString>,
+    /// 读取配置文件失败：本次运行禁止写盘，避免默认值覆盖用户原文件。
+    pub config_read_only: bool,
     pub now: Instant,
     titlebar: TitlebarAppearance,
     pub nav_switch: Entity<GradientSegmented>,
@@ -257,7 +263,11 @@ impl AppView {
                 root,
             }
         });
-        let (mut config, config_warning) = Config::load(&paths);
+        let ConfigLoad {
+            mut config,
+            warning: config_warning,
+            read_only: config_read_only,
+        } = Config::load(&paths);
         // 截图核对用：只覆盖内存里的配置，不落盘。
         if let Ok(tier) = std::env::var(FONT_ENV)
             && let Some(tier) = crate::config::FontTier::from_label(tier.trim())
@@ -505,7 +515,12 @@ impl AppView {
             quick_settings_open: false,
             status: SharedString::from("就绪"),
             status_error: false,
-            save_error: None,
+            save_error: if config_read_only {
+                Some(SharedString::from(CONFIG_READ_ONLY_HINT))
+            } else {
+                None
+            },
+            config_read_only,
             now: Instant::now(),
             titlebar: TitlebarAppearance::default(),
             nav_switch,
@@ -709,7 +724,15 @@ impl AppView {
 
     /// 保存配置。失败时把错误留在状态栏，直到下一次保存成功才撤下 ——
     /// 调用方紧接着的「已载入」之类成功提示不能把它盖掉。
+    ///
+    /// 启动时读配置失败则整个运行期都不写盘，见 [`CONFIG_READ_ONLY_HINT`]。
     pub fn save_config(&mut self, cx: &mut Context<Self>) {
+        // 启动时读配置失败：这一次运行一律不写盘。原文件可能只是暂时被占用或权限不足，
+        // 但内容完好；拿「默认值 + 本次改动」覆盖它才是真正不可逆的损失。
+        // 状态栏由 `save_error` 常驻提示，详见 [`CONFIG_READ_ONLY_HINT`]。
+        if self.config_read_only {
+            return;
+        }
         match self.config.save(&self.paths) {
             Ok(()) => {
                 if self.save_error.take().is_some() {

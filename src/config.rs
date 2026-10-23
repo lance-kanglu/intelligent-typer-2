@@ -387,23 +387,65 @@ pub struct Config {
     pub last_article: String,
 }
 
+/// [`Config::load`] 的结果：配置本身、启动时要提示的警告，以及本次运行能否写盘。
+///
+/// 读失败 (权限、文件被占用等) 与「没有配置文件」是两回事：前者必须以只读方式运行，
+/// 否则任何一次 `save` 都会把「默认值 + 本次改动」整份覆盖用户原配置。
+pub struct ConfigLoad {
+    pub config: Config,
+    /// 启动后在状态栏显示的警告；`None` 表示一切正常。
+    pub warning: Option<String>,
+    /// 读取配置文件失败 (文件存在但读不出来)：本次运行禁止写配置。
+    pub read_only: bool,
+}
+
 impl Config {
-    pub fn load(paths: &Paths) -> (Self, Option<String>) {
-        let Ok(text) = fs::read_to_string(&paths.config) else {
-            return (Self::default(), None);
+    pub fn load(paths: &Paths) -> ConfigLoad {
+        let text = match fs::read_to_string(&paths.config) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return ConfigLoad {
+                    config: Self::default(),
+                    warning: None,
+                    read_only: false,
+                };
+            }
+            Err(error) => {
+                // 权限不足、被同步工具或杀软占用、路径指向目录等：原配置可能完好但读不出来。
+                // 此时绝不能写盘 —— 见 [`ConfigLoad::read_only`]。
+                let message = format!(
+                    "读取 {} 失败：{error}；本次运行不会保存配置，以免用默认值覆盖原文件",
+                    paths.config.display()
+                );
+                return ConfigLoad {
+                    config: Self::default(),
+                    warning: Some(message),
+                    read_only: true,
+                };
+            }
         };
         match serde_json::from_str::<Self>(&text) {
-            Ok(config) => (config, None),
-            Err(_) => {
+            Ok(config) => ConfigLoad {
+                config,
+                warning: None,
+                read_only: false,
+            },
+            Err(error) => {
                 let bak = paths.config.with_extension("json.bak");
                 let message = match fs::copy(&paths.config, &bak) {
                     Ok(_) => format!(
-                        "config.json 解析失败，本次按默认配置运行；原文件已备份到 {}",
+                        "config.json 解析失败 ({error})，本次按默认配置运行；原文件已备份到 {}",
                         bak.display()
                     ),
-                    Err(_) => "config.json 解析失败，本次按默认配置运行".into(),
+                    Err(copy_error) => format!(
+                        "config.json 解析失败 ({error})，本次按默认配置运行；备份原文件也失败：{copy_error}"
+                    ),
                 };
-                (Self::default(), Some(message))
+                ConfigLoad {
+                    config: Self::default(),
+                    warning: Some(message),
+                    read_only: false,
+                }
             }
         }
     }
@@ -470,6 +512,86 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_paths(name: &str) -> Paths {
+        let root = std::env::temp_dir().join(format!(
+            "intelligent-typer-2-config-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        Paths {
+            config: root.join("config.json"),
+            articles: root.join("articles"),
+            seed: root.join("seed"),
+            schemas: root.join("schemas"),
+            root,
+        }
+    }
+
+    #[test]
+    fn missing_config_loads_defaults_and_stays_writable() {
+        let paths = temp_paths("missing");
+        let loaded = Config::load(&paths);
+        assert!(loaded.warning.is_none(), "没有配置不是错误");
+        assert!(!loaded.read_only, "首次运行必须能正常写配置");
+        assert_eq!(loaded.config.ui.font_tier, FontTier::default());
+        assert_eq!(loaded.config.ui.ai_model, "deepseek-chat");
+    }
+
+    #[test]
+    fn valid_config_roundtrips_through_disk() {
+        let paths = temp_paths("roundtrip");
+        let mut config = Config::default();
+        config.dict_path = "C:\\Rime\\wubi.dict.yaml".into();
+        config.ui.font_tier = FontTier::Large;
+        config.ui.show_left_panel = false;
+        config.last_article = "article-1".into();
+        config.ai.push(AiProvider {
+            name: "本地".into(),
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            api_key: "key".into(),
+        });
+        config.save(&paths).unwrap();
+
+        let loaded = Config::load(&paths);
+        assert!(loaded.warning.is_none());
+        assert!(!loaded.read_only);
+        assert_eq!(loaded.config.dict_path, config.dict_path);
+        assert_eq!(loaded.config.ui.font_tier, FontTier::Large);
+        assert!(!loaded.config.ui.show_left_panel);
+        assert_eq!(loaded.config.last_article, "article-1");
+        assert_eq!(loaded.config.ai.len(), 1);
+        assert_eq!(loaded.config.ai[0].name, "本地");
+    }
+
+    /// 解析失败照旧备份原文件，并且仍然允许写盘 (备份已经是退路)。
+    #[test]
+    fn broken_config_is_backed_up_and_still_writable() {
+        let paths = temp_paths("broken");
+        fs::write(&paths.config, "{ 不是 JSON").unwrap();
+        let loaded = Config::load(&paths);
+        assert!(!loaded.read_only, "解析失败已备份，允许随后写入正常配置");
+        let warning = loaded.warning.expect("解析失败要给提示");
+        assert!(warning.contains("解析失败"), "{warning}");
+        assert!(warning.contains("已备份"), "{warning}");
+
+        let bak = paths.config.with_extension("json.bak");
+        assert_eq!(fs::read_to_string(&bak).unwrap(), "{ 不是 JSON");
+    }
+
+    /// 文件存在但读不出来 (这里用目录模拟)：必须只读运行，绝不写盘覆盖原文件。
+    #[test]
+    fn unreadable_config_runs_read_only() {
+        let paths = temp_paths("unreadable");
+        fs::create_dir_all(&paths.config).unwrap();
+        let loaded = Config::load(&paths);
+        assert!(loaded.read_only, "读失败必须禁止本次运行写配置");
+        let warning = loaded.warning.expect("读失败要给提示");
+        assert!(warning.contains("读取"), "{warning}");
+        assert!(warning.contains("不会保存配置"), "{warning}");
+        assert_eq!(loaded.config.ui.font_tier, FontTier::default());
+    }
 
     #[test]
     fn font_tiers_map_to_text_sizes() {
