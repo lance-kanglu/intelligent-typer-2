@@ -59,6 +59,17 @@ pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
     row_starts.partition_point(|&start| start <= byte)
 }
 
+/// DataTable 的 Medium 行高 (表头也是这个高度)。
+pub const TABLE_ROW_HEIGHT: f32 = 32.;
+/// 自适应表格至少留两行：空表也把空状态放在一个紧凑的框里，不铺满整屏斑马纹。
+const TABLE_MIN_ROWS: usize = 2;
+
+/// 按行数算表格高度：表头 + 行数 × 行高 + 上下边框，最少两行、最多 `max_height`。
+pub fn table_height(rows: usize, max_height: f32) -> f32 {
+    let rows = rows.max(TABLE_MIN_ROWS) as f32;
+    (TABLE_ROW_HEIGHT * (rows + 1.) + 2.).min(max_height)
+}
+
 /// 一篇文章的折行结果。
 #[derive(Default)]
 pub struct RowTable {
@@ -154,6 +165,17 @@ mod tests {
         assert_eq!(auto_collapse(false, 600.0), (true, false));
         assert_eq!(auto_collapse(false, 800.0), (true, false));
         assert_eq!(auto_collapse(false, 950.0), (false, false));
+    }
+
+    #[test]
+    fn table_height_follows_row_count_with_min_and_max() {
+        assert!((table_height(0, 320.) - 98.0).abs() < 0.01, "空表也留两行");
+        assert!((table_height(2, 320.) - 98.0).abs() < 0.01);
+        assert!((table_height(5, 320.) - (32.0 * 6.0 + 2.0)).abs() < 0.01);
+        assert!(
+            (table_height(50, 320.) - 320.0).abs() < 0.01,
+            "超过上限就内部滚动"
+        );
     }
 
     #[test]

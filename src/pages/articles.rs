@@ -16,6 +16,7 @@ use crate::pages::{
 };
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
+use crate::ui::layout;
 use crate::ui::widgets::TextField;
 
 const NAV: Nav = Nav::new(
@@ -24,8 +25,8 @@ const NAV: Nav = Nav::new(
     &["文章列表", "文章编辑", "AI 生成", "码表生成"],
 );
 
-/// 文章列表表格的固定高度：保证「导入文章」按钮留在首屏，行多时表格内滚动。
-const TABLE_HEIGHT: f32 = 320.;
+/// 文章列表最多铺到这么高；再多的行在表格内部滚动。
+const TABLE_MAX_HEIGHT: f32 = 320.;
 
 /// 文章列表的一行：只留展示与排序要用的字段，避免每帧重新统计字数。
 #[derive(Clone)]
@@ -342,6 +343,8 @@ pub fn articles_page(
 
 fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
+    // 行少时按行数定高，只有两行也不会铺满整屏空条纹；行多时到上限再内部滚动。
+    let rows = app.article_table.read(cx).delegate().rows_count(cx);
     section(
         "文章列表",
         "支持拖入 .txt 或 .md 文件导入，右击执行更多操作",
@@ -351,7 +354,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
         div()
             .id("article-table-drop")
             .w_full()
-            .h(px(TABLE_HEIGHT))
+            .h(px(layout::table_height(rows, TABLE_MAX_HEIGHT)))
             .mt(px(BLOCK_GAP_FIRST))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);

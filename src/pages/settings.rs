@@ -16,6 +16,7 @@ use crate::pages::{
 };
 use crate::theme::Palette;
 use crate::typing::HintMode;
+use crate::ui::layout;
 
 const NAV: Nav = Nav::new(
     "settings-nav",
@@ -23,8 +24,8 @@ const NAV: Nav = Nav::new(
     &["路径", "打字", "AI 配置", "提示词"],
 );
 
-/// 「AI 配置」表格的固定高度：与视频工具箱的转换输入表格一致。
-const TABLE_HEIGHT: f32 = 300.;
+/// 「AI 配置」表格最多铺到这么高；配置多了在表格内部滚动。
+const TABLE_MAX_HEIGHT: f32 = 300.;
 
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
@@ -397,7 +398,11 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
 
 // ---------------------------------------------------------------- AI 配置
 
-fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
+fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+    // 与文章列表同一套自适应：两条配置也给一个紧凑的表格，不铺满空斑马纹。
+    // 这里不能问表格的 rows_count：它的实现会读 AppView，渲染中再读一次会 panic。
+    let rows = app.config.ai.len() + usize::from(app.settings.pending_ai.is_some());
+    let _ = cx;
     section(
         "AI 配置",
         "一份配置对应一个接口地址与 API Key；「测试」会先请求 /models 验证地址与密钥，「保存」只校验三个字段、跳过测试，右击执行更多操作",
@@ -423,7 +428,7 @@ fn ai_config_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>
     .child(
         div()
             .w_full()
-            .h(px(TABLE_HEIGHT))
+            .h(px(layout::table_height(rows, TABLE_MAX_HEIGHT)))
             .mt(px(BLOCK_GAP))
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )
