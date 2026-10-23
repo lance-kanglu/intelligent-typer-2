@@ -834,6 +834,8 @@ pub struct AppView {
     pub analysis_table: Entity<TableState<AnalysisTable>>,
     pub dict: Option<Arc<RimeDict>>,
     pub dict_status: DictStatus,
+    /// 码表加载的请求序号：连续换表时只认最后一次的结果。
+    dict_token: u64,
     pub palette: Palette,
     /// 当前深浅色：启动时取系统外观，之后跟随系统变化，除非用户在顶栏手动选过。
     pub mode: ThemeMode,
@@ -1157,6 +1159,7 @@ impl AppView {
             analysis_table,
             dict: None,
             dict_status: DictStatus::None,
+            dict_token: 0,
             palette,
             mode,
             primary,
@@ -1598,6 +1601,10 @@ impl AppView {
                 return;
             }
         };
+        // 每次加载领一个递增序号：先发起的慢加载回来时序号已经过期，结果直接丢掉，
+        // 免得它把后选的码表覆盖掉、还把旧路径写回配置。
+        self.dict_token = self.dict_token.wrapping_add(1);
+        let token = self.dict_token;
         self.dict_status = DictStatus::Loading(path.display().to_string());
         let loading = self.dict_status.label();
         self.set_status(loading, cx);
@@ -1615,26 +1622,32 @@ impl AppView {
                     .map_err(|error| error.to_string())?;
                 Ok::<_, String>((resolved, dict))
             },
-            move |this, result, window, cx| match result {
-                Ok((resolved, dict)) => {
-                    this.config.dict_path = crate::config::native_path(&resolved);
-                    this.save_config(cx);
-                    this.dict_status = DictStatus::Ready(dict.stats());
-                    this.dict = Some(dict.clone());
-                    if let Some(session) = this.session.as_mut() {
-                        session.attach_dict(dict);
-                    }
-                    this.settings
-                        .dict_field
-                        .set(this.config.dict_path.clone(), window, cx);
-                    this.set_status(format!("码表已加载：{}", this.config.dict_path), cx);
+            move |this, result, window, cx| {
+                // 过期请求连失败一起丢掉：用户已经在等后选的那一张表了。
+                if this.dict_token != token {
+                    return;
                 }
-                Err(error) => {
-                    this.dict_status = DictStatus::Failed(error.clone());
-                    this.set_error(
-                        format!("码表加载失败：{error} ({})", path_for_ui.display()),
-                        cx,
-                    );
+                match result {
+                    Ok((resolved, dict)) => {
+                        this.config.dict_path = crate::config::native_path(&resolved);
+                        this.save_config(cx);
+                        this.dict_status = DictStatus::Ready(dict.stats());
+                        this.dict = Some(dict.clone());
+                        if let Some(session) = this.session.as_mut() {
+                            session.attach_dict(dict);
+                        }
+                        this.settings
+                            .dict_field
+                            .set(this.config.dict_path.clone(), window, cx);
+                        this.set_status(format!("码表已加载：{}", this.config.dict_path), cx);
+                    }
+                    Err(error) => {
+                        this.dict_status = DictStatus::Failed(error.clone());
+                        this.set_error(
+                            format!("码表加载失败：{error} ({})", path_for_ui.display()),
+                            cx,
+                        );
+                    }
                 }
             },
         );
