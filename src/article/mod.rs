@@ -288,26 +288,40 @@ impl ArticleRepo {
     }
 
     /// 内置文章改名：只改 `Builtin` 的那一篇，目标标题已被占用时保持原样。
+    ///
+    /// 先写盘、成功后才改内存：写盘失败时两边保持一致，下次启动会再试一次。
     fn migrate_seed_title(&mut self, old_title: &str, new_title: &str) {
-        let Some(id) = self
+        let Some(article) = self
             .items
             .iter()
             .find(|article| article.source == ArticleSource::Builtin && article.title == old_title)
-            .map(|article| article.id.clone())
+            .cloned()
         else {
             return;
         };
+        let id = article.id.clone();
         if self.title_exists(new_title, Some(&id)) {
             return;
         }
-        let Some(article) = self.items.iter_mut().find(|article| article.id == id) else {
+        let mut renamed = article;
+        renamed.title = new_title.to_string();
+        renamed.modified_at = now_secs();
+        let path = self.dir.join(format!("{}.json", renamed.id));
+        let written = serde_json::to_string_pretty(&renamed)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                crate::fsutil::write_atomic(&path, &text).map_err(|error| error.to_string())
+            });
+        if let Err(error) = written {
+            let message = format!("迁移内置文章标题「{old_title}」失败：{error}");
+            crate::applog::write(&format!("[错误] {message}"));
+            if !self.issues.contains(&message) {
+                self.issues.push(message);
+            }
             return;
-        };
-        article.title = new_title.to_string();
-        article.modified_at = now_secs();
-        let path = self.dir.join(format!("{}.json", article.id));
-        if let Ok(text) = serde_json::to_string_pretty(article) {
-            let _ = crate::fsutil::write_atomic(&path, &text);
+        }
+        if let Some(slot) = self.items.iter_mut().find(|slot| slot.id == id) {
+            *slot = renamed;
         }
         self.bump_revision();
     }
@@ -1084,6 +1098,47 @@ mod tests {
         assert_eq!(saved.title, "一级字表");
         repo.migrate_seed_title("通用规范汉字表", "一级字表");
         assert_eq!(repo.items().len(), 1);
+    }
+
+    /// 迁移写盘失败时内存不能先改名：否则重启后内存与磁盘分叉、每次启动都重试。
+    #[test]
+    fn failed_seed_title_migration_keeps_memory_in_sync() {
+        let mut repo = temp_repo("seed-rename-fail");
+        let id = repo
+            .save(Article::new(
+                "通用规范汉字表",
+                "天地玄黄",
+                ArticleSource::Builtin,
+            ))
+            .unwrap();
+        let path = repo.dir.join(format!("{id}.json"));
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+
+        repo.migrate_seed_title("通用规范汉字表", "一级字表");
+        assert_eq!(
+            repo.get(&id).unwrap().title,
+            "通用规范汉字表",
+            "写盘失败时内存里的标题也必须保持原样"
+        );
+        assert_eq!(repo.startup_issues().len(), 1);
+        assert!(
+            repo.startup_issues()[0].contains("迁移内置文章标题"),
+            "{:?}",
+            repo.startup_issues()
+        );
+        let saved: Article = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.title, "通用规范汉字表", "磁盘上同样不能改名");
+
+        // 恢复可写后重试，内存与磁盘一起改成新标题。
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        repo.migrate_seed_title("通用规范汉字表", "一级字表");
+        assert_eq!(repo.get(&id).unwrap().title, "一级字表");
+        let saved: Article = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.title, "一级字表");
     }
 
     /// 损坏的文章文件不再静默消失：重载时记下来，界面才能提示。

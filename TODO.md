@@ -33,7 +33,7 @@
 
 - [ ] `src/pages/settings.rs:403-405`（另见 `src/pages/typing.rs:209、490`）— 依赖「渲染中不能再 `view.read(cx)`」的隐式借用约定，靠 `let _ = cx` 规避 panic（`src/pages/settings.rs:57-63`、`src/pages/articles.rs:841-846` 注释直言会 panic）。易碎的重入约束，应把行数改为 delegate 内缓存（如 `ArticlesTable` 的做法）。
 
-- [ ] `src/article/mod.rs:279-281` — `migrate_seed_title` 的 `let _ = write_atomic(...)` 吞掉迁移写盘失败：内存已改名、磁盘未改，重启后重复迁移。应把错误传给调用方或写日志。
+- [x] `src/article/mod.rs:279-281` — `migrate_seed_title` 的 `let _ = write_atomic(...)` 吞掉迁移写盘失败：内存已改名、磁盘未改，重启后重复迁移。应把错误传给调用方或写日志。
 
 - [ ] `src/ai/mod.rs:172-220` + `src/pages/articles.rs:1189` — AI 请求无取消路径：每次尝试 180s 超时 × 最多 4 次 + 退避 sleep，全程 `ai.generating = true`，界面没有取消按钮，`_tasks`（`src/app.rs:872` 的 `retain`）也不回收未完成任务。网络异常时用户只能干等或杀进程。
 
