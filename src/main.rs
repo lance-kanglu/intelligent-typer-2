@@ -17,6 +17,7 @@ mod app;
 mod article;
 mod cn_seg;
 mod config;
+mod fsutil;
 mod icon_toggle;
 mod pages;
 mod platform;

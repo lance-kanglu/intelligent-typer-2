@@ -388,7 +388,7 @@ impl Config {
         fs::create_dir_all(&paths.root)
             .with_context(|| format!("创建配置目录失败: {}", paths.root.display()))?;
         let text = serde_json::to_string_pretty(self)?;
-        fs::write(&paths.config, text)
+        crate::fsutil::write_atomic(&paths.config, &text)
             .with_context(|| format!("写入配置失败: {}", paths.config.display()))?;
         Ok(())
     }

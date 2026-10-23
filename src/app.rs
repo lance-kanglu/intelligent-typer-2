@@ -799,6 +799,8 @@ pub struct AppView {
     pub quick_settings_open: bool,
     pub status: SharedString,
     pub status_error: bool,
+    /// 最近一次配置写盘失败的信息：状态栏优先显示它，直到下一次保存成功。
+    pub save_error: Option<SharedString>,
     pub now: Instant,
     titlebar: TitlebarAppearance,
     pub nav_switch: Entity<GradientSegmented>,
@@ -1105,6 +1107,7 @@ impl AppView {
             quick_settings_open: false,
             status: SharedString::from("就绪"),
             status_error: false,
+            save_error: None,
             now: Instant::now(),
             titlebar: TitlebarAppearance::default(),
             nav_switch,
@@ -1152,10 +1155,6 @@ impl AppView {
             _tasks: Vec::new(),
             _subs: Vec::new(),
         };
-
-        if let Some(warning) = config_warning {
-            this.set_error(warning, cx);
-        }
 
         // 录入框：内容变化同步给引擎；焦点变化重算计时。
         let capture = this.typing.capture.clone();
@@ -1227,6 +1226,11 @@ impl AppView {
             this.config.last_article = id;
         } else {
             this.status = SharedString::from("还没有文章：到「文章」页导入或生成一篇");
+        }
+        // 启动时的坏消息放在最后：前面「已载入《…》」之类的成功提示不能把它盖掉。
+        let warning = startup_warning(config_warning, this.repo.corrupt());
+        if let Some(warning) = warning {
+            this.set_error(warning, cx);
         }
 
         let model_input = this.ai.model_input.state.clone();
@@ -1306,9 +1310,22 @@ impl AppView {
         cx.notify();
     }
 
+    /// 保存配置。失败时把错误留在状态栏，直到下一次保存成功才撤下 ——
+    /// 调用方紧接着的「已载入」之类成功提示不能把它盖掉。
     pub fn save_config(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = self.config.save(&self.paths) {
-            self.set_error(format!("保存配置失败：{error}"), cx);
+        match self.config.save(&self.paths) {
+            Ok(()) => {
+                if self.save_error.take().is_some() {
+                    self.status = SharedString::from("配置已保存");
+                    self.status_error = false;
+                    cx.notify();
+                }
+            }
+            Err(error) => {
+                let message: SharedString = format!("保存配置失败：{error}").into();
+                self.save_error = Some(message.clone());
+                self.set_error(message, cx);
+            }
         }
     }
 
@@ -1432,9 +1449,15 @@ impl AppView {
                     }
                     if !this.typing.pending_unfamiliar.is_empty() {
                         let words = std::mem::take(&mut this.typing.pending_unfamiliar);
-                        if let Ok(true) = this.repo.add_unfamiliar(&words) {
-                            this.refresh_unfamiliar_view(window, cx);
-                            cx.notify();
+                        match this.repo.add_unfamiliar(&words) {
+                            Ok(true) => {
+                                this.refresh_unfamiliar_view(window, cx);
+                                cx.notify();
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                this.set_error(format!("保存不熟字词失败：{error}"), cx);
+                            }
                         }
                     }
                 });
@@ -1724,22 +1747,31 @@ impl AppView {
                 .map(|article| article.title.clone())
                 .unwrap_or_default();
             let article_id = self.article.as_ref().map(|article| article.id.clone());
-            if let Some(id) = article_id {
-                self.repo.update_best(&id, metrics.cpm);
+            let mut problems: Vec<String> = Vec::new();
+            if let Some(id) = article_id
+                && let Err(error) = self.repo.update_best(&id, metrics.cpm)
+            {
+                problems.push(format!("保存最佳成绩失败：{error}"));
             }
             let words = std::mem::take(&mut self.typing.pending_unfamiliar);
-            if !words.is_empty() && self.repo.add_unfamiliar(&words).is_ok() {
-                self.refresh_unfamiliar_view(window, cx);
+            if !words.is_empty() {
+                match self.repo.add_unfamiliar(&words) {
+                    Ok(true) => self.refresh_unfamiliar_view(window, cx),
+                    Ok(false) => {}
+                    Err(error) => problems.push(format!("保存不熟字词失败：{error}")),
+                }
             }
-            self.set_status(
-                format!(
-                    "《{title}》已打完：速度 {:.1} 字/分，正确率 {:.1}%，用时 {}",
-                    metrics.cpm,
-                    metrics.accuracy * 100.0,
-                    crate::typing::format_duration(metrics.elapsed)
-                ),
-                cx,
+            let summary = format!(
+                "《{title}》已打完：速度 {:.1} 字/分，正确率 {:.1}%，用时 {}",
+                metrics.cpm,
+                metrics.accuracy * 100.0,
+                crate::typing::format_duration(metrics.elapsed)
             );
+            if problems.is_empty() {
+                self.set_status(summary, cx);
+            } else {
+                self.set_error(format!("{summary}；{}", problems.join("；")), cx);
+            }
         }
         cx.notify();
     }
@@ -2610,10 +2642,17 @@ impl AppView {
             DictStatus::Failed(_) => "码表加载失败".to_string(),
         };
         let count = self.repo.items().len();
-        let color = if self.status_error {
-            palette.danger
-        } else {
-            palette.status_text
+        // 配置写盘失败一直挂在状态栏上：其它成功提示盖得掉 `status`，盖不掉这一条。
+        let (message, color) = match &self.save_error {
+            Some(error) => (error.clone(), palette.danger),
+            None => (
+                self.status.clone(),
+                if self.status_error {
+                    palette.danger
+                } else {
+                    palette.status_text
+                },
+            ),
         };
         div()
             .h(px(layout::STATUS_BAR_HEIGHT))
@@ -2627,7 +2666,7 @@ impl AppView {
             .text_color(color)
             .border_t_1()
             .border_color(palette.border)
-            .child(div().truncate().child(self.status.clone()))
+            .child(div().truncate().child(message))
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -2775,6 +2814,44 @@ impl Render for AppView {
                     .child(self.status_bar()),
             )
             .child(dialog)
+    }
+}
+
+/// 启动时的坏消息：配置读不出来、文章文件损坏被跳过。
+///
+/// 状态栏只有一行，超过三个损坏文件时只点名前三个，其余用数量带过。
+fn startup_warning(
+    config_warning: Option<String>,
+    corrupt: &[(PathBuf, String)],
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(warning) = config_warning {
+        parts.push(warning);
+    }
+    if !corrupt.is_empty() {
+        let names: Vec<String> = corrupt
+            .iter()
+            .take(3)
+            .map(|(path, _)| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string())
+            })
+            .collect();
+        let mut text = format!(
+            "{} 篇文章文件损坏，已跳过：{}",
+            corrupt.len(),
+            names.join("、")
+        );
+        if corrupt.len() > names.len() {
+            text.push_str(" 等");
+        }
+        parts.push(text);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("；"))
     }
 }
 

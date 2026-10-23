@@ -162,6 +162,8 @@ pub struct ArticleRepo {
     items: Vec<Article>,
     /// 最近一次被删除的文章，供「撤销操作」恢复。
     last_deleted: Option<Article>,
+    /// 最近一次 [`ArticleRepo::reload`] 里读不出来或解析失败的文件与原因。
+    corrupt: Vec<(PathBuf, String)>,
     /// 内容版本号：每次增删改都自增，文章列表据此判断要不要重建表格快照。
     revision: u64,
 }
@@ -172,6 +174,7 @@ impl ArticleRepo {
             dir: paths.articles.clone(),
             items: Vec::new(),
             last_deleted: None,
+            corrupt: Vec::new(),
             revision: 0,
         };
         repo.reload();
@@ -212,6 +215,7 @@ impl ArticleRepo {
     pub fn reload(&mut self) {
         self.bump_revision();
         self.items.clear();
+        self.corrupt.clear();
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
         };
@@ -220,16 +224,28 @@ impl ArticleRepo {
             if path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            if let Ok(mut article) = serde_json::from_str::<Article>(&text) {
-                if article.id.is_empty() {
-                    article.id = file_stem(&path);
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    self.corrupt.push((path, error.to_string()));
+                    continue;
                 }
-                self.items.push(article);
+            };
+            match serde_json::from_str::<Article>(&text) {
+                Ok(mut article) => {
+                    if article.id.is_empty() {
+                        article.id = file_stem(&path);
+                    }
+                    self.items.push(article);
+                }
+                Err(error) => self.corrupt.push((path, error.to_string())),
             }
         }
+    }
+
+    /// 最近一次重载里读不出来或解析失败的文件与原因；不静默丢弃。
+    pub fn corrupt(&self) -> &[(PathBuf, String)] {
+        &self.corrupt
     }
 
     fn sort_items(&mut self) {
@@ -261,7 +277,7 @@ impl ArticleRepo {
         article.modified_at = now_secs();
         let path = self.dir.join(format!("{}.json", article.id));
         if let Ok(text) = serde_json::to_string_pretty(article) {
-            let _ = fs::write(&path, text);
+            let _ = crate::fsutil::write_atomic(&path, &text);
         }
         self.bump_revision();
     }
@@ -277,7 +293,8 @@ impl ArticleRepo {
         article.modified_at = now_secs();
         let path = self.dir.join(format!("{}.json", article.id));
         let text = serde_json::to_string_pretty(&article)?;
-        fs::write(&path, text).with_context(|| format!("写入文章失败: {}", path.display()))?;
+        crate::fsutil::write_atomic(&path, &text)
+            .with_context(|| format!("写入文章失败: {}", path.display()))?;
         let id = article.id.clone();
         match self.items.iter_mut().find(|slot| slot.id == id) {
             Some(slot) => *slot = article,
@@ -363,28 +380,30 @@ impl ArticleRepo {
     }
 
     /// 记录一次完整打完的最佳速度 (只在更大时更新)。
-    pub fn update_best(&mut self, id: &str, cpm: f32) -> bool {
+    ///
+    /// 写盘失败时返回错误，内存里的文章也不动：磁盘上还是旧记录，界面就不该先涨上去。
+    pub fn update_best(&mut self, id: &str, cpm: f32) -> Result<bool> {
         let Some(article) = self.get(id).cloned() else {
-            return false;
+            return Ok(false);
         };
         if !cpm.is_finite() || cpm <= 0.0 {
-            return false;
+            return Ok(false);
         }
         if article.best_cpm.is_some_and(|best| best >= cpm) {
-            return false;
+            return Ok(false);
         }
         let mut article = article;
         article.best_cpm = Some(cpm);
         // 最佳记录不该把文章顶到列表最前面：保留原来的修改时间。
         let path = self.dir.join(format!("{}.json", article.id));
-        if let Ok(text) = serde_json::to_string_pretty(&article) {
-            let _ = fs::write(&path, text);
-        }
+        let text = serde_json::to_string_pretty(&article)?;
+        crate::fsutil::write_atomic(&path, &text)
+            .with_context(|| format!("写入文章失败: {}", path.display()))?;
         if let Some(slot) = self.items.iter_mut().find(|slot| slot.id == id) {
             *slot = article;
         }
         self.bump_revision();
-        true
+        Ok(true)
     }
 
     /// 从本地文件导入一篇文章 (.txt / .md)。Markdown 的格式字符会被移除。
@@ -901,6 +920,7 @@ mod tests {
             dir: articles,
             items: Vec::new(),
             last_deleted: None,
+            corrupt: Vec::new(),
             revision: 0,
         }
     }
@@ -927,6 +947,28 @@ mod tests {
         assert_eq!(repo.items().len(), 1);
     }
 
+    /// 损坏的文章文件不再静默消失：重载时记下来，界面才能提示。
+    #[test]
+    fn reload_collects_corrupt_files_instead_of_dropping_them() {
+        let mut repo = temp_repo("corrupt");
+        let id = repo
+            .save(Article::new("好的", "内容", ArticleSource::Imported))
+            .unwrap();
+        fs::write(repo.dir.join("broken.json"), "{ 不是 JSON").unwrap();
+        repo.reload();
+        assert_eq!(repo.items().len(), 1);
+        assert_eq!(repo.get(&id).unwrap().title, "好的");
+        let corrupt = repo.corrupt();
+        assert_eq!(corrupt.len(), 1);
+        assert_eq!(corrupt[0].0.file_name().unwrap(), "broken.json");
+        assert!(!corrupt[0].1.is_empty(), "要带上解析失败的原因");
+
+        // 下一次重载只看当前目录：删掉坏文件后提示就消失。
+        fs::remove_file(repo.dir.join("broken.json")).unwrap();
+        repo.reload();
+        assert!(repo.corrupt().is_empty());
+    }
+
     #[test]
     fn revision_advances_on_every_change() {
         let mut repo = temp_repo("revision");
@@ -937,18 +979,18 @@ mod tests {
         let saved = repo.revision();
         assert!(saved > start, "保存后版本号要变");
 
-        assert!(repo.update_best(&id, 90.0));
+        assert!(repo.update_best(&id, 90.0).unwrap());
         let best = repo.revision();
         assert!(best > saved, "最佳记录变化后版本号要变");
 
         // 更低的记录不写入，也不该打扰界面。
-        assert!(!repo.update_best(&id, 10.0));
+        assert!(!repo.update_best(&id, 10.0).unwrap());
         assert_eq!(repo.revision(), best);
 
         repo.delete(&id).unwrap();
         let deleted = repo.revision();
         assert!(deleted > best, "删除后版本号要变");
-        assert!(!repo.update_best(&id, 100.0));
+        assert!(!repo.update_best(&id, 100.0).unwrap());
         assert_eq!(repo.revision(), deleted);
     }
 
@@ -989,18 +1031,18 @@ mod tests {
             .save(Article::new("甲", "内容", ArticleSource::Imported))
             .unwrap();
         let modified = repo.get(&id).unwrap().modified_at;
-        assert!(repo.update_best(&id, 80.0));
+        assert!(repo.update_best(&id, 80.0).unwrap());
         assert_eq!(repo.get(&id).unwrap().best_cpm, Some(80.0));
         assert_eq!(
             repo.get(&id).unwrap().modified_at,
             modified,
             "记录不刷新修改时间"
         );
-        assert!(!repo.update_best(&id, 70.0), "更慢的一次不覆盖");
+        assert!(!repo.update_best(&id, 70.0).unwrap(), "更慢的一次不覆盖");
         assert_eq!(repo.get(&id).unwrap().best_cpm, Some(80.0));
-        assert!(repo.update_best(&id, 95.0));
+        assert!(repo.update_best(&id, 95.0).unwrap());
         assert_eq!(repo.get(&id).unwrap().best_cpm, Some(95.0));
-        assert!(!repo.update_best(&id, f32::NAN), "非有限值忽略");
+        assert!(!repo.update_best(&id, f32::NAN).unwrap(), "非有限值忽略");
     }
 
     #[test]

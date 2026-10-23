@@ -44,7 +44,7 @@
   - 确认后只保存前 20000 个非空白字符；
   - 状态栏与 README 都写清上限和截断行为。
 
-### P1-3 写盘非原子、坏文件静默消失、保存错误被覆盖
+### ✅ P1-3 写盘非原子、坏文件静默消失、保存错误被覆盖
 
 - **现状**：`Config::save` 与 `ArticleRepo::save` 都是直接 `fs::write`，写到一半崩溃就是半截 JSON。`ArticleRepo::reload` 解析失败直接 `continue`，文章从列表消失且无提示。`save_config` 失败后，调用方紧接着 `set_status("已载入")` 之类的成功提示会把红色错误覆盖掉。
 - **位置**：`src/config.rs` 的 `save` / `load`；`src/article/mod.rs` 的 `save` / `reload` / `update_best` / `add_unfamiliar`；`src/app.rs` 的 `save_config` 及所有调用处。
