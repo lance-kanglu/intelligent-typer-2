@@ -1,6 +1,6 @@
 ﻿# 本地检查脚本：依次跑 cargo fmt --check、cargo clippy --all-targets --locked -- -D warnings、
 # cargo test --locked。Clippy 警告按失败处理；cargo fmt 不接受 --locked，锁文件漂移由后两步发现。
-# 只在本机执行，不接任何托管 CI (见 TODO.md 的 R-1)。
+# 只在本机执行，不接任何托管 CI。
 #
 # 用法 (在项目根目录)：
 #   pwsh -NoProfile -File .\utils\check.ps1

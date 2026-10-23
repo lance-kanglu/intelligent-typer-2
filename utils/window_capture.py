@@ -6,7 +6,7 @@ r"""静默抓取 Windows GUI 程序的窗口截图 (PrintWindow，不抢前台)�
   python window_capture.py --process App.exe --list                      # 只列出全部顶层窗口
   python window_capture.py --launch-exe dist\App.exe --kill --out s.png  # 启动 → 抓图 → 关闭
 
-关键行为 (为什么这样做见同目录的 SKILL.md)：
+关键行为：
 1. 先声明 PER_MONITOR_AWARE_V2 DPI 感知再碰窗口，否则高 DPI 缩放下拿到的是被
    系统虚拟化过的坐标与位图，窗口看上去只有实际的一半大；
 2. PrintWindow + PW_RENDERFULLCONTENT：不抢前台、不注入任何输入，D3D 窗口也能抓，

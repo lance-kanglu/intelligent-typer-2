@@ -60,7 +60,7 @@
 
 - [ ] `Cargo.toml:32` — `ureq` 关 default-features 后 TLS 只走 `webpki-roots`（内置 Mozilla 根），不走系统证书库。自签证书或企业 MITM 代理会握手失败，而 README 鼓励接「OpenAI 兼容接口」（含自建/内网服务）。FAQ（`README.md:170`）只讲 404 不讲证书；另注意关掉的 `charset` 特性意味着非 UTF-8 响应体不转码。建议 FAQ 补证书失败说明，或考虑可配置根证书。
 
-- [ ] `utils/check.ps1:2` — 引用的 `TODO.md 的 R-1` 已不存在（TODO.md 曾在 `40f0caa`/`7cd6c07` 清理）；`utils/window_capture.py:9` 引用的 `同目录的 SKILL.md` 从未入库。两处失效引用应改掉（本文件重建后可改为指向对应条目）。
+- [x] `utils/check.ps1:2` — 引用的 `TODO.md 的 R-1` 已不存在（TODO.md 曾在 `40f0caa`/`7cd6c07` 清理）；`utils/window_capture.py:9` 引用的 `同目录的 SKILL.md` 从未入库。两处失效引用应改掉（本文件重建后可改为指向对应条目）。
 
 - [x] `utils/build.ps1:48-65` — 用三条正则解析 `Cargo.toml` 取 exe 名与版本，脆弱（改 `version.workspace = true`、调段顺序、多行字符串都会取错值）。建议改用 `cargo metadata --no-deps --format-version 1`。
 
