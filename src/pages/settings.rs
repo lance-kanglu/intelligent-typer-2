@@ -405,7 +405,7 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
     let _ = cx;
     section(
         "AI 配置",
-        "一份配置对应一个接口地址与 API Key；「测试」会先请求 /models 验证地址与密钥，「保存」只校验三个字段、跳过测试，右击执行更多操作",
+        "一份配置对应一个接口地址与 API Key，「测试」会先请求 /models 验证地址与密钥，「保存」只校验三个字段、跳过测试，右击执行更多操作",
         palette,
     )
     .child(
