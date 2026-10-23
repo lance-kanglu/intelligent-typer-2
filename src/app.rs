@@ -642,7 +642,11 @@ impl AppView {
             this.status = SharedString::from("还没有文章：到「文章」页导入或生成一篇");
         }
         // 启动时的坏消息放在最后：前面「已载入《…》」之类的成功提示不能把它盖掉。
-        let warning = startup_warning(config_warning, this.repo.corrupt());
+        let warning = startup_warning(
+            config_warning,
+            this.repo.startup_issues(),
+            this.repo.corrupt(),
+        );
         if let Some(warning) = warning {
             this.set_error(warning, cx);
         }
@@ -2545,12 +2549,14 @@ impl Render for AppView {
 /// 状态栏只有一行，超过三个损坏文件时只点名前三个，其余用数量带过。
 fn startup_warning(
     config_warning: Option<String>,
+    issues: &[String],
     corrupt: &[(PathBuf, String)],
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(warning) = config_warning {
         parts.push(warning);
     }
+    parts.extend(issues.iter().cloned());
     if !corrupt.is_empty() {
         let names: Vec<String> = corrupt
             .iter()

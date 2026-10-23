@@ -12,7 +12,7 @@
 - [ ] **码表加载的序号防竞态只丢弃过期「结果」，不取消在途磁盘工作；连续触发会并发解压同一目录** — `src/app.rs:939-961`、`src/rime/mod.rs:88-92`
   `dict_token` 保证 UI 只认最后一次结果，但 `load_dict` 每次都新起 `run_background` 任务，两个在途任务会对同一 `schemas/<包名>` 执行 `remove_dir_all` + `extract_all`（`src/rime/archive.rs:171-193`），交错执行会互相删对方刚写的文件。应在发起新加载时取消/排队旧解压任务，或让解压目录按 token 命名。
 
-- [ ] **`read_dir` 失败静默返回空文章库，内存与磁盘状态分叉** — `src/article/mod.rs:219-221`
+- [x] **`read_dir` 失败静默返回空文章库，内存与磁盘状态分叉** — `src/article/mod.rs:219-221`
   `let Ok(entries) = fs::read_dir(&self.dir) else { return; }` 之后 `items` 为空且无提示。此时 `title_exists`/`get` 全部失真：「保存」同名文章会新建第二个 id（`make_id` 按时间戳生成），磁盘出现同名重复文件，20000 字导入、`update_best` 都作用在错误的库状态上。至少应置一个「文章库加载失败」的可见状态。
 
 - [x] **`build.rs` 资源编译失败仅 warning，而 README 主构建路径完全绕开兜底自检** — `build.rs:36-40`、`README.md:22-32`

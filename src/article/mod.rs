@@ -164,6 +164,8 @@ pub struct ArticleRepo {
     last_deleted: Option<Article>,
     /// 最近一次 [`ArticleRepo::reload`] 里读不出来或解析失败的文件与原因。
     corrupt: Vec<(PathBuf, String)>,
+    /// 加载、迁移或首次安装内置文章时遇到的问题；启动后由界面一次性提示。
+    issues: Vec<String>,
     /// 内容版本号：每次增删改都自增，文章列表据此判断要不要重建表格快照。
     revision: u64,
 }
@@ -175,6 +177,7 @@ impl ArticleRepo {
             items: Vec::new(),
             last_deleted: None,
             corrupt: Vec::new(),
+            issues: Vec::new(),
             revision: 0,
         };
         repo.reload();
@@ -216,8 +219,21 @@ impl ArticleRepo {
         self.bump_revision();
         self.items.clear();
         self.corrupt.clear();
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                // 目录读不出来 (权限、路径被同名文件占住、磁盘异常等)：内存里没有任何
+                // 文章，`title_exists` / `get` 都会失真。必须留下可见状态，不能静默当空库。
+                let message = format!(
+                    "读取文章目录失败 ({}), 文章列表可能不完整：{error}",
+                    self.dir.display()
+                );
+                crate::applog::write(&format!("[错误] {message}"));
+                if !self.issues.contains(&message) {
+                    self.issues.push(message);
+                }
+                return;
+            }
         };
         for entry in entries.flatten() {
             let path = entry.path();
@@ -246,6 +262,11 @@ impl ArticleRepo {
     /// 最近一次重载里读不出来或解析失败的文件与原因；不静默丢弃。
     pub fn corrupt(&self) -> &[(PathBuf, String)] {
         &self.corrupt
+    }
+
+    /// 加载阶段遇到的问题 (目录读不出来、内置文章写盘失败等)；启动后一次性提示。
+    pub fn startup_issues(&self) -> &[String] {
+        &self.issues
     }
 
     fn sort_items(&mut self) {
@@ -970,6 +991,7 @@ mod tests {
             items: Vec::new(),
             last_deleted: None,
             corrupt: Vec::new(),
+            issues: Vec::new(),
             revision: 0,
         }
     }
@@ -1064,6 +1086,24 @@ mod tests {
         fs::remove_file(repo.dir.join("broken.json")).unwrap();
         repo.reload();
         assert!(repo.corrupt().is_empty());
+    }
+
+    /// 文章目录读不出来时不能静默当空库：要留下启动提示，且重复重载不重复堆积。
+    #[test]
+    fn reload_reports_an_unreadable_article_directory() {
+        let mut repo = temp_repo("unreadable");
+        fs::remove_dir(&repo.dir).unwrap();
+        fs::write(&repo.dir, b"not a directory").unwrap();
+
+        repo.reload();
+        assert!(repo.items().is_empty());
+        let issues = repo.startup_issues();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("读取文章目录失败"), "{issues:?}");
+
+        // 启动时 reload 可能被调用多次 (装完内置文章还会再来一次)。
+        repo.reload();
+        assert_eq!(repo.startup_issues().len(), 1, "同一条错误不要重复堆积");
     }
 
     /// 「撤销删除」按钮的可用态：删除前没有，删除后有，撤销后又没有。
