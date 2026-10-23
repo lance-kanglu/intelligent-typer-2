@@ -428,7 +428,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                     .w_full()
                     .h(px(default_h))
                     .flex_shrink_0()
-                    .child(input_panel(app, palette, cx)),
+                    .child(input_panel(app, palette, cx, default_h, window)),
             )
             .into_any_element();
     }
@@ -482,7 +482,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                     resizable_panel()
                         .size(px(saved))
                         .size_range(px(INPUT_MIN_HEIGHT)..px(max_input_h))
-                        .child(input_panel(app, palette, cx)),
+                        .child(input_panel(app, palette, cx, saved, window)),
                 ),
         )
         .into_any_element()
@@ -597,8 +597,23 @@ fn article_text(
         .into_any_element()
 }
 
-fn input_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
+fn input_panel(
+    app: &AppView,
+    palette: Palette,
+    cx: &mut Context<AppView>,
+    panel_height: f32,
+    window: &mut Window,
+) -> AnyElement {
     let size = app.font_size();
+    // 编辑器的上下内边距共 16px；把它的滚动视口取整到整行，超量滚动到底时末行才能正好
+    // 顶到第一行，不会在它上面露出上一行的半截。余数留在面板底部（与编辑区同色，看不出来）。
+    let line_h = line_height(window, size);
+    let extra = if line_h > 0.0 {
+        (panel_height - 1.0 - 2.0 * layout::CAPTURE_BUILTIN_PAD_Y - layout::CAPTURE_PAD_Y)
+            .rem_euclid(line_h)
+    } else {
+        0.0
+    };
     div()
         .id("input-panel")
         .relative()
@@ -611,10 +626,8 @@ fn input_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> An
         .bg(palette.panel)
         .pl(px(layout::CAPTURE_PAD_X))
         .pr(px(layout::CAPTURE_PAD_RIGHT))
-        // 上边框占掉的 1px 从外层内边距里扣掉：文章区没有这条边框，
-        // 这样两边的第一行文字才落在同一条基线上。
-        .pt(px(layout::CAPTURE_PAD_Y - 1.0))
-        .pb(px(layout::CAPTURE_PAD_Y))
+        .pt(px(0.))
+        .pb(px(layout::CAPTURE_PAD_Y + extra))
         .child(
             Editor::new(&app.typing.capture)
                 .appearance(false)
@@ -810,6 +823,19 @@ impl AppView {
     }
 }
 
+/// 文章区与录入框共用的行高：字号乘行高倍数后再像素对齐。
+fn line_height(window: &Window, font_size: f32) -> f32 {
+    let style = TextStyle {
+        font_size: px(font_size).into(),
+        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
+        ..Default::default()
+    };
+    let size = style.font_size.to_pixels(window.rem_size());
+    window
+        .pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()))
+        .as_f32()
+}
+
 fn shape_row_table(
     window: &Window,
     text: &str,
@@ -822,9 +848,7 @@ fn shape_row_table(
         ..Default::default()
     };
     let size = style.font_size.to_pixels(window.rem_size());
-    let line_height = window
-        .pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()))
-        .as_f32();
+    let line_h = line_height(window, font_size);
     let runs = [style.to_run(text.len())];
     let lines = window
         .text_system()
@@ -845,6 +869,6 @@ fn shape_row_table(
     }
     Some(layout::RowTable {
         paragraphs,
-        line_height,
+        line_height: line_h,
     })
 }
