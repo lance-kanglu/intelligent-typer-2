@@ -1,4 +1,4 @@
-﻿# 编译脚本：cargo build --release，把可执行文件归拢到 dist\，最后自检 PE 头。
+# 编译脚本：cargo build --release，把可执行文件归拢到 dist\，最后自检 PE 头。
 #
 # 用法 (在项目根目录)：
 #   pwsh -NoProfile -File .\utils\build.ps1
@@ -74,8 +74,9 @@ if (Test-Path -LiteralPath 'dist') { Remove-Item -LiteralPath 'dist' -Recurse -F
 $null = New-Item -ItemType Directory -Path 'dist'
 Copy-Item -LiteralPath $Exe -Destination (Join-Path 'dist' "$ExeName.exe")
 
-# 许可与第三方声明随产物一起分发：MIT 要求保留版权与许可声明，安装目录里必须有。
-foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+# 许可与第三方声明随产物一起分发：MIT 要求保留版权与许可声明，安装目录里必须有；
+# THIRD_PARTY_LICENSES.md 是完整的依赖清单与各项许可全文 (Apache-2.0 §4 的要求)。
+foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.md') {
     $source = Join-Path $ProjectRoot $name
     if (-not (Test-Path -LiteralPath $source)) {
         Write-Host "缺少 $name，无法随安装包分发许可信息！"

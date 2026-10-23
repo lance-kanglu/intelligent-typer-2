@@ -21,12 +21,21 @@
 
 ## Rust 依赖
 
-第三方 crate 的完整清单见仓库根目录的 `Cargo.lock`，各 crate 的许可声明在其源码包内。
-主要 GUI 依赖 `gpui-kit` / `gpui-kit-skeuomorph` 等均为 MIT 或 Apache-2.0。
+第三方 crate 的完整清单、各 crate 的版权声明、所采用条款的全文与上游 NOTICE 文件见
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。该文件由 `utils/gen_licenses.py` 从
+`Cargo.lock` 与各 crate 自带的许可文件生成，覆盖 `x86_64-pc-windows-msvc` 目标下实际
+参与构建的全部第三方 crate，会随 `LICENSE` 一起放进安装目录。
+
+双许可 (如 `MIT OR Apache-2.0`) 的 crate 一律按 **Apache-2.0** 条款使用，只有 MIT 的按
+**MIT**；其余条款 (BSD、ISC、Zlib、Unicode、CC0、MPL、CDLA 等) 按 crate 声明的原文收录，
+清单里注明每个 crate 实际采用的条款。
+
+Apache-2.0 §4(d) 要求随二进制保留上游 NOTICE 文件；生成脚本会扫描每个依赖的源码包，
+当前依赖里没有 NOTICE 文件，一旦出现会自动收录进 `THIRD_PARTY_LICENSES.md`。
 
 ## MIT 许可全文
 
-上列组件的许可均为 MIT，条款如下：
+上列组件 (本项目自身、rust-cn-seg 与 jieba) 的许可均为 MIT，条款如下：
 
 ```text
 MIT License

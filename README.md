@@ -43,7 +43,7 @@ cargo build --release
 | `utils\drop.ps1` | 压缩 `Setup.7z`，用 Gen-InstallScript3 生成 `Setup.ps1` + `Setup.cmd`，放到桌面 `IntelligentTyper2\` |
 | `utils\install.ps1` | 依次执行 build → drop，并在新窗口启动 `Setup.cmd` |
 
-运行前需要 PATH 里有 `7za.exe` 与 `Gen-InstallScript3.exe`。安装后的桌面快捷方式名为「智能跟打器」；`LICENSE` 与 `THIRD_PARTY_NOTICES.md` 会一起放进安装目录。产物 `dist\IntelligentTyper2.exe` 的右键属性 → 详细信息里能看到产品名「智能跟打器」、文件说明、公司与版本号 (版本取自 `Cargo.toml`)。
+运行前需要 PATH 里有 `7za.exe` 与 `Gen-InstallScript3.exe`。安装后的桌面快捷方式名为「智能跟打器」；`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.md` 会一起放进安装目录。产物 `dist\IntelligentTyper2.exe` 的右键属性 → 详细信息里能看到产品名「智能跟打器」、文件说明、公司与版本号 (版本取自 `Cargo.toml`)。
 
 > **注意：** 首次运行会在小狼毫的用户目录 (`%APPDATA%\Rime`) 里顺着 `default.custom.yaml` 的 `schema_list` 找码表；找不到时请到「设置 → 路径 → 码表文件」手动选择。
 
@@ -230,4 +230,4 @@ Get-FileHash .\IntelligentTyper2.exe -Algorithm SHA256
 
 本项目以 **MIT** 许可发布，版权归 Lance Kànglù，条款见仓库根目录的 [LICENSE](LICENSE)。
 
-`src/cn_seg` 的中文分词移植自 rust-cn-seg，词典与 HMM 参数源自 jieba (两者均为 MIT)；完整来源与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+`src/cn_seg` 的中文分词移植自 rust-cn-seg，词典与 HMM 参数源自 jieba (两者均为 MIT)；完整来源与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。全部 Rust 依赖的清单、版权声明与许可全文见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)，它由 `utils/gen_licenses.py` 从 `Cargo.lock` 生成，依赖变动后重新跑一次即可。
