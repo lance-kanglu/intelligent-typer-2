@@ -66,11 +66,17 @@ pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
 pub const TABLE_ROW_HEIGHT: f32 = 32.;
 /// 自适应表格至少留两行：空表也把空状态放在一个紧凑的框里，不铺满整屏斑马纹。
 const TABLE_MIN_ROWS: usize = 2;
+/// 表格上下边框各 1px。
+const TABLE_BORDER_HEIGHT: f32 = 2.;
 
-/// 按行数算表格高度：表头 + 行数 × 行高 + 上下边框，最少两行、最多 `max_height`。
+/// 按行数算表格高度，不设上限：表头 + 行数 × 行高 + 上下边框。
+pub fn content_table_height(rows: usize) -> f32 {
+    TABLE_ROW_HEIGHT * (rows + 1) as f32 + TABLE_BORDER_HEIGHT
+}
+
+/// 按行数算表格高度：最少两行、最多 `max_height`。
 pub fn table_height(rows: usize, max_height: f32) -> f32 {
-    let rows = rows.max(TABLE_MIN_ROWS) as f32;
-    (TABLE_ROW_HEIGHT * (rows + 1.) + 2.).min(max_height)
+    content_table_height(rows.max(TABLE_MIN_ROWS)).min(max_height)
 }
 
 /// 一篇文章的折行结果。

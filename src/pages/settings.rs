@@ -25,7 +25,7 @@ const NAV: Nav = Nav::new(
 );
 
 /// 「AI 配置」表格最多铺到这么高；配置多了在表格内部滚动。
-const TABLE_MAX_HEIGHT: f32 = 300.;
+const AI_TABLE_MAX_HEIGHT: f32 = 300.;
 
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
@@ -428,7 +428,7 @@ fn ai_config_section(app: &AppView, palette: Palette, cx: &mut Context<AppView>)
     .child(
         div()
             .w_full()
-            .h(px(layout::table_height(rows, TABLE_MAX_HEIGHT)))
+            .h(px(layout::table_height(rows, AI_TABLE_MAX_HEIGHT)))
             .mt(px(BLOCK_GAP))
             .child(DataTable::new(&app.ai_table).stripe(true).bordered(true)),
     )

@@ -43,7 +43,7 @@
   - `src/pages/typing.rs:424-425` `600.0` 上限与 `ARTICLE_MIN_HEIGHT` 混用，`120.` 在 459/465 重复；
   - `src/pages/articles.rs:965` `default_per = 500`、`src/pages/articles.rs:1082` `packed.len() > 200`、`src/ai/mod.rs:174` 重试退避 `800ms`。
 
-- [ ] 重复字面量与重复常量定义：
+- [x] 重复字面量与重复常量定义：
   - `src/panels.rs:580、600、620、640、667` 五处 `px(200.)`，158/177 两处 `px(220.)`，271/278 两处 `px(160.)` — 下拉宽度应提常量；
   - `src/pages/articles.rs:784` 硬编码了 `src/ui/layout.rs:66` 的 `TABLE_ROW_HEIGHT`（32）与边框 2，改行高会漏改；
   - `TABLE_MAX_HEIGHT` 同名不同值定义两次：`src/pages/articles.rs:30`（320.）与 `src/pages/settings.rs:28`（300.），应改名或统一。

@@ -139,6 +139,13 @@ pub struct AiPanel {
 /// 「分词上限」的默认值：目标字词最多保留多少个词。
 pub const DEFAULT_TOKENIZE_LIMIT: usize = 200;
 
+/// AI 面板里「配置」「模型」下拉的宽度。
+const AI_SELECT_WIDTH: f32 = 220.;
+/// AI 面板里「覆盖要求」「思考强度」下拉的宽度。
+const AI_PARAM_SELECT_WIDTH: f32 = 160.;
+/// 设置页五个「打字」下拉的宽度。
+const SETTINGS_SELECT_WIDTH: f32 = 200.;
+
 impl AiPanel {
     pub(crate) fn new(
         window: &mut Window,
@@ -155,26 +162,29 @@ impl AiPanel {
         let provider = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(220.), names_for_select.iter().map(|s| s.as_str()))
-                    .placeholder("还没有 AI 配置")
-                    .selected(selected)
-                    .on_select(move |index, _, cx| {
-                        weak.update(cx, |this, cx| {
-                            if let Some(provider) = this.config.ai.get(index) {
-                                this.config.ui.ai_provider = provider.name.clone();
-                                let name = provider.name.clone();
-                                this.save_config(cx);
-                                this.load_ai_models(name, cx);
-                            }
-                        })
-                        .ok();
+                GradientSelect::new(
+                    px(AI_SELECT_WIDTH),
+                    names_for_select.iter().map(|s| s.as_str()),
+                )
+                .placeholder("还没有 AI 配置")
+                .selected(selected)
+                .on_select(move |index, _, cx| {
+                    weak.update(cx, |this, cx| {
+                        if let Some(provider) = this.config.ai.get(index) {
+                            this.config.ui.ai_provider = provider.name.clone();
+                            let name = provider.name.clone();
+                            this.save_config(cx);
+                            this.load_ai_models(name, cx);
+                        }
                     })
+                    .ok();
+                })
             })
         };
         let model = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(220.), Vec::<String>::new())
+                GradientSelect::new(px(AI_SELECT_WIDTH), Vec::<String>::new())
                     .placeholder("暂无模型")
                     .on_select(move |index, _, cx| {
                         weak.update(cx, |this, cx| {
@@ -268,14 +278,14 @@ impl AiPanel {
             TextField::new(window, cx, DEFAULT_TOKENIZE_LIMIT.to_string(), "200", false);
         let coverage = cx.new(|_| {
             GradientSelect::new(
-                px(160.),
+                px(AI_PARAM_SELECT_WIDTH),
                 crate::config::CoverageMode::all().map(|m| m.label()),
             )
             .selected(1)
         });
         let effort = cx.new(|_| {
             GradientSelect::new(
-                px(160.),
+                px(AI_PARAM_SELECT_WIDTH),
                 crate::config::ReasoningEffort::all().map(|e| e.label()),
             )
             .selected(1)
@@ -577,80 +587,92 @@ impl SettingsPanel {
         let font_select = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(200.), FontTier::all().map(|tier| tier.label()))
-                    .selected(
-                        FontTier::all()
-                            .iter()
-                            .position(|tier| *tier == initial_tier)
-                            .unwrap_or(1),
-                    )
-                    .on_select(move |index, _, cx| {
-                        let Some(tier) = FontTier::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
-                            .ok();
-                    })
+                GradientSelect::new(
+                    px(SETTINGS_SELECT_WIDTH),
+                    FontTier::all().map(|tier| tier.label()),
+                )
+                .selected(
+                    FontTier::all()
+                        .iter()
+                        .position(|tier| *tier == initial_tier)
+                        .unwrap_or(1),
+                )
+                .on_select(move |index, _, cx| {
+                    let Some(tier) = FontTier::all().get(index).copied() else {
+                        return;
+                    };
+                    weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
+                        .ok();
+                })
             })
         };
         let initial_order = config.ui.order_mode;
         let order_select = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(200.), OrderMode::all().map(|mode| mode.label()))
-                    .selected(
-                        OrderMode::all()
-                            .iter()
-                            .position(|mode| *mode == initial_order)
-                            .unwrap_or(0),
-                    )
-                    .on_select(move |index, window, cx| {
-                        let Some(mode) = OrderMode::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
-                            .ok();
-                    })
+                GradientSelect::new(
+                    px(SETTINGS_SELECT_WIDTH),
+                    OrderMode::all().map(|mode| mode.label()),
+                )
+                .selected(
+                    OrderMode::all()
+                        .iter()
+                        .position(|mode| *mode == initial_order)
+                        .unwrap_or(0),
+                )
+                .on_select(move |index, window, cx| {
+                    let Some(mode) = OrderMode::all().get(index).copied() else {
+                        return;
+                    };
+                    weak.update(cx, |this, cx| this.set_order_mode(mode, window, cx))
+                        .ok();
+                })
             })
         };
         let initial_hint = config.ui.hint_mode;
         let hint_select = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(200.), HintMode::all().map(|mode| mode.label()))
-                    .selected(
-                        HintMode::all()
-                            .iter()
-                            .position(|mode| *mode == initial_hint)
-                            .unwrap_or(0),
-                    )
-                    .on_select(move |index, _, cx| {
-                        let Some(mode) = HintMode::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
-                            .ok();
-                    })
+                GradientSelect::new(
+                    px(SETTINGS_SELECT_WIDTH),
+                    HintMode::all().map(|mode| mode.label()),
+                )
+                .selected(
+                    HintMode::all()
+                        .iter()
+                        .position(|mode| *mode == initial_hint)
+                        .unwrap_or(0),
+                )
+                .on_select(move |index, _, cx| {
+                    let Some(mode) = HintMode::all().get(index).copied() else {
+                        return;
+                    };
+                    weak.update(cx, |this, cx| this.set_hint_mode(mode, cx))
+                        .ok();
+                })
             })
         };
         let initial_auto_space = config.ui.auto_space;
         let auto_space_select = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(200.), AutoSpaceMode::all().map(|mode| mode.label()))
-                    .selected(
-                        AutoSpaceMode::all()
-                            .iter()
-                            .position(|mode| *mode == initial_auto_space)
-                            .unwrap_or(0),
-                    )
-                    .on_select(move |index, window, cx| {
-                        let Some(mode) = AutoSpaceMode::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
-                            .ok();
-                    })
+                GradientSelect::new(
+                    px(SETTINGS_SELECT_WIDTH),
+                    AutoSpaceMode::all().map(|mode| mode.label()),
+                )
+                .selected(
+                    AutoSpaceMode::all()
+                        .iter()
+                        .position(|mode| *mode == initial_auto_space)
+                        .unwrap_or(0),
+                )
+                .on_select(move |index, window, cx| {
+                    let Some(mode) = AutoSpaceMode::all().get(index).copied() else {
+                        return;
+                    };
+                    weak.update(cx, |this, cx| this.set_auto_space(mode, window, cx))
+                        .ok();
+                })
             })
         };
         let prompt = AreaField::new(
@@ -664,20 +686,23 @@ impl SettingsPanel {
         let input_height_select = {
             let weak = weak.clone();
             cx.new(move |_| {
-                GradientSelect::new(px(200.), InputHeightMode::all().map(|mode| mode.label()))
-                    .selected(
-                        InputHeightMode::all()
-                            .iter()
-                            .position(|mode| *mode == initial_input_height)
-                            .unwrap_or(0),
-                    )
-                    .on_select(move |index, _window, cx| {
-                        let Some(mode) = InputHeightMode::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
-                            .ok();
-                    })
+                GradientSelect::new(
+                    px(SETTINGS_SELECT_WIDTH),
+                    InputHeightMode::all().map(|mode| mode.label()),
+                )
+                .selected(
+                    InputHeightMode::all()
+                        .iter()
+                        .position(|mode| *mode == initial_input_height)
+                        .unwrap_or(0),
+                )
+                .on_select(move |index, _window, cx| {
+                    let Some(mode) = InputHeightMode::all().get(index).copied() else {
+                        return;
+                    };
+                    weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
+                        .ok();
+                })
             })
         };
         Self {

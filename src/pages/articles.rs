@@ -27,7 +27,7 @@ const NAV: Nav = Nav::new(
 );
 
 /// 文章列表最多铺到这么高；再多的行在表格内部滚动。
-const TABLE_MAX_HEIGHT: f32 = 320.;
+const ARTICLES_TABLE_MAX_HEIGHT: f32 = 320.;
 
 /// 文章列表的一行：只留展示与排序要用的字段，避免每帧重新统计字数。
 #[derive(Clone)]
@@ -355,7 +355,7 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
         div()
             .id("article-table-drop")
             .w_full()
-            .h(px(layout::table_height(rows, TABLE_MAX_HEIGHT)))
+            .h(px(layout::table_height(rows, ARTICLES_TABLE_MAX_HEIGHT)))
             .mt(px(BLOCK_GAP_FIRST))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.import_paths(paths.paths().to_vec(), window, cx);
@@ -780,9 +780,9 @@ fn bucket_row(label_text: &'static str, value: usize, palette: Palette) -> AnyEl
 }
 
 fn analysis_table(app: &AppView) -> AnyElement {
-    // 表头与每条结果各占 32px (DataTable 的 Medium 行高)，再加 2px 上下边框；
-    // 结果最多 4 条，按内容定高，不像参考页那样固定 300px 留一片空斑马纹。
-    let height = 32. * (app.dict_panel.rows.len() + 1) as f32 + 2.;
+    // 表头与每条结果各占 DataTable 的行高，再加上下边框；结果最多 4 条，
+    // 按内容定高，不像参考页那样固定 300px 留一片空斑马纹。
+    let height = layout::content_table_height(app.dict_panel.rows.len());
     div()
         .w_full()
         .h(px(height))
