@@ -54,11 +54,12 @@ impl TextField {
         small: bool,
     ) -> Self {
         let value = value.into();
+        // 不默认「Esc 清空」：文章标题、接口地址、API Key 都从这里建，误按一下不该丢内容。
+        // 以后真加搜索 / 筛选框时，只在那一处单独开 `clean_on_escape`。
         let state = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(placeholder)
                 .masked(masked)
-                .clean_on_escape()
         });
         if !value.is_empty() {
             state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));

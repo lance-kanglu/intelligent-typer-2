@@ -183,7 +183,7 @@
 - **方向 (建议)**：改名为「撤销删除」，并在 `last_deleted.is_none()` 时禁用；如果以后要做通用撤销，再单独设计。
 - **验收**：无删除记录时按钮禁用；文案与实际行为一致。
 
-### P3-6 `TextField` 默认 `clean_on_escape`
+### ✅ P3-6 `TextField` 默认 `clean_on_escape`
 
 - **现状**：所有单行输入框都启用了 `clean_on_escape`，在文章标题、接口地址、API Key、模型名里按 Esc 会静默清空已输入内容。
 - **位置**：`src/ui/widgets.rs` 的 `TextField::new_sized`。
