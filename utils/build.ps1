@@ -55,6 +55,15 @@ if ($CargoToml -match '(?ms)^\[\[bin\]\].*?^\s*name\s*=\s*"([^"]+)"') {
     exit 1
 }
 
+# 版本号同样以 Cargo.toml 为唯一来源：build.rs 会把它写进 exe 的版本资源，
+# 打完包再读回来核对一次，免得版本号改了却没重新编资源。
+if ($CargoToml -match '(?ms)^\[package\].*?^\s*version\s*=\s*"([^"]+)"') {
+    $CargoVersion = $Matches[1]
+} else {
+    Write-Host '没能从 Cargo.toml 读到 [package] 的 version ！'
+    exit 1
+}
+
 $Exe = Join-Path 'target\release' "$ExeName.exe"
 if (-not (Test-Path -LiteralPath $Exe)) {
     Write-Host "编译成功，但找不到产物：$(Join-Path $ProjectRoot $Exe)"
@@ -97,8 +106,22 @@ if ($ResourceRva -eq 0) {
     exit 1
 }
 
+# 版本自检：exe 的 ProductVersion 由 build.rs 从 Cargo.toml 写入，两者必须一致。
+$ProductVersion = (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion
+if ($ProductVersion -ne $CargoVersion) {
+    Write-Host "版本自检失败：exe 的 ProductVersion = $ProductVersion，Cargo.toml 的 version = $CargoVersion 。"
+    Write-Host '多半是改了版本号却没有重新编译资源，重跑一次 cargo build --release 或检查 build.rs 的 rerun-if-changed 。'
+    exit 1
+}
+
+# 发布校验：SHA256 随产物一起发，发布页把它贴出去供下载者比对。
+$Hash = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash
+"$Hash  $ExeName.exe" | Set-Content -LiteralPath (Join-Path 'dist' 'SHA256SUMS.txt') -Encoding ASCII
+
 Write-Host ''
 Write-Host "编译完成！产物已归拢到：$(Join-Path $ProjectRoot 'dist')"
 Get-ChildItem -LiteralPath 'dist' | ForEach-Object { Write-Host "  $($_.Name)" }
 Write-Host "自检通过：Subsystem = 2 (GUI)，图标资源已在 (资源目录 RVA = 0x$($ResourceRva.ToString('x')))"
+Write-Host "版本自检通过：ProductVersion = $ProductVersion (与 Cargo.toml 一致)"
+Write-Host "SHA256：$Hash"
 exit 0

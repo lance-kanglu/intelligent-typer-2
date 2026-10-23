@@ -141,6 +141,26 @@ pwsh -NoProfile -File .\utils\check.ps1
 
 配置与文章都先写同目录的临时文件、刷盘后再换名覆盖：写到一半崩溃或断电不会留下半截 JSON，原文件仍是完整的上一版。
 
+## 发布与校验
+
+本项目**不购买代码签名证书**，`IntelligentTyper2.exe` 未签名；Windows SmartScreen 可能提示「未知发布者」，这属于预期，不是文件损坏。请只从本仓库的发布页下载。
+
+`utils\build.ps1` 每次构建都会核对 exe 的版本资源与 `Cargo.toml` 一致，并把产物哈希写进 `dist\SHA256SUMS.txt`；发布页会贴出同一份 SHA256。下载后自行校验：
+
+```powershell
+Get-FileHash .\IntelligentTyper2.exe -Algorithm SHA256
+```
+
+把输出与发布页 / `SHA256SUMS.txt` 里的值逐字符比对即可。版本号以 `Cargo.toml` 为唯一来源 (当前 v2.1)，安装包里 exe 的「属性 → 详细信息」也是同一版本。
+
+构建环境 (发布产物由它生成)：
+
+| 工具 | 版本 |
+| --- | --- |
+| Rust (MSVC) | 1.96.1 (最低 1.95) |
+| 7-Zip (`7za.exe`) | 26.00 |
+| Gen-InstallScript3 | v3.3 |
+
 ## 常见问题
 
 - **首次启动没有码表**：到「设置 → 路径 → 码表文件」点「浏览」，选 `*.dict.yaml`、`*.schema.yaml` 或方案压缩包。

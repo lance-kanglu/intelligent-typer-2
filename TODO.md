@@ -234,7 +234,7 @@
 - **方向 (建议)**：补 `LICENSE` (MIT 全文)；补 `THIRD_PARTY_NOTICES.md` 或在 README 增加第三方许可段，列明 rust-cn-seg、jieba 与词典数据的来源和许可；打包时把许可文件放进安装目录。
 - **验收**：仓库根有 `LICENSE`；安装目录包含许可与第三方声明。
 
-### R-3 代码签名
+### ✅ R-3 代码签名
 
 - **现状**：`dist/IntelligentTyper2.exe` 未签名；配合全局键盘钩子，SmartScreen / 杀软误报概率不低。
 - **方向 (待确认)**：公开发布前决定是否购买代码签名证书；若不签，至少在 README/发布页说明「Windows 可能提示未知发布者」，并给出 SHA256 供校验。
@@ -246,7 +246,7 @@
 - **方向 (建议)**：在 `build.rs` 里用 `winresource` 补 `ProductName`、`FileDescription`、`CompanyName`、`LegalCopyright`、`FileVersion` / `ProductVersion`。
 - **验收**：右键 exe 属性 → 详细信息，能看到中文产品名、版本与版权信息。
 
-### R-5 发布产物校验
+### ✅ R-5 发布产物校验
 
 - **现状**：发布物是约 33MB 的单文件 exe；README 没有校验值。
 - **方向 (建议)**：发布页附 SHA256；安装器/压缩包版本号与 `Cargo.toml` 一致；保留一份构建环境说明 (Rust 版本、MSVC、`7za.exe`、Gen-InstallScript3)。
