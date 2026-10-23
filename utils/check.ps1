@@ -1,4 +1,5 @@
-﻿# 本地检查脚本：依次跑 cargo fmt --check、cargo clippy --all-targets、cargo test。
+﻿# 本地检查脚本：依次跑 cargo fmt --check、cargo clippy --all-targets --locked -- -D warnings、
+# cargo test --locked。Clippy 警告按失败处理；cargo fmt 不接受 --locked，锁文件漂移由后两步发现。
 # 只在本机执行，不接任何托管 CI (见 TODO.md 的 R-1)。
 #
 # 用法 (在项目根目录)：
@@ -38,15 +39,15 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host '==> cargo clippy --all-targets'
-& cargo clippy --all-targets
+Write-Host '==> cargo clippy --all-targets --locked -- -D warnings'
+& cargo clippy --all-targets --locked -- -D warnings
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Clippy 没有通过 (退出码 $LASTEXITCODE)，按上面的提示逐条处理。"
+    Write-Host "Clippy 没有通过 (退出码 $LASTEXITCODE)，警告即失败，按上面的提示逐条处理。"
     exit $LASTEXITCODE
 }
 
-Write-Host '==> cargo test'
-& cargo test
+Write-Host '==> cargo test --locked'
+& cargo test --locked
 if ($LASTEXITCODE -ne 0) {
     Write-Host "测试没有通过 (退出码 $LASTEXITCODE)。"
     exit $LASTEXITCODE
