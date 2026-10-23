@@ -11,7 +11,7 @@
 | 程序 | 版本 | 说明 |
 | --- | :-: | --- |
 | Windows | 10 及以上 | GPUI 依赖 DirectX / DirectComposition；Mica 需要 Windows 11 22H2 及以上 |
-| Rust | ≥1.85 | 编译工具链 (edition 2024)；用现成 exe 则不需要 |
+| Rust | ≥1.95 | 编译工具链 (edition 2024；gpui 依赖用到 1.95 才稳定的 std API)；用现成 exe 则不需要 |
 | Rime 码表 | — | `*.dict.yaml` 或通用码表 `*.txt`，也可直接选 `*.schema.yaml` 方案与 `*.zip` 方案包 |
 | OpenAI 兼容接口 | — | 仅 AI 生成需要；在「设置 → AI 配置」里填写接口地址与 API Key |
 

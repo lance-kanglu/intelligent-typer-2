@@ -2,6 +2,10 @@
 name = "intelligent-typer-2"
 version = "2.1.0"
 edition = "2024"
+# 实际下限由依赖决定，而不是本项目自己的语法：gpui-pre 0.3.9 用到
+# `std::hint::cold_path` (1.95 稳定) 与 `slice::as_array` (1.93 稳定)；
+# 本项目用的 let-chains 只要 1.88。已在 1.95 工具链上跑通 cargo check --all-targets。
+rust-version = "1.95"
 description = "智能跟打器 v2：由 Rime 码表驱动的打字练习程序"
 authors = ["lance.kanglu@aliyun.com"]
 license = "MIT"

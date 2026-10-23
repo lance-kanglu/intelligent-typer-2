@@ -87,7 +87,7 @@
 
 ## P2 应修
 
-### P2-1 README 的 MSRV 写错，Cargo.toml 没有 rust-version
+### ✅ P2-1 README 的 MSRV 写错，Cargo.toml 没有 rust-version
 
 - **现状**：README 写 `Rust ≥1.85`，但代码使用 let-chains，需要 Rust 1.88；`Cargo.toml` 又没有 `rust-version`。用户按 README 装 1.85 会得到语法错误。
 - **位置**：`README.md` 依赖说明；`Cargo.toml` 的 `[package]`；代码中的 `if let ... && ...`。
