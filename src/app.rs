@@ -252,6 +252,324 @@ pub struct AppView {
     _subs: Vec<Subscription>,
 }
 
+/// `AppView::new` 里按用途拆出的按钮集合，避免构造函数堆一长串局部变量。
+struct ActionButtons {
+    import: Entity<GradientButton>,
+    restore: Entity<GradientButton>,
+    undo: Entity<GradientButton>,
+    undo_disabled: Entity<GradientButton>,
+    save: Entity<GradientButton>,
+    export: Entity<GradientButton>,
+    fill: Entity<GradientButton>,
+    clear: Entity<GradientButton>,
+    generate: Entity<GradientButton>,
+    generate_disabled: Entity<GradientButton>,
+    analyze: Entity<GradientButton>,
+    add_ai: Entity<GradientButton>,
+    dialog_confirm: Entity<GradientButton>,
+    dialog_confirm_disabled: Entity<GradientButton>,
+    dialog_cancel: Entity<GradientButton>,
+}
+
+/// `AppView::new` 里按页面拆出的面板状态。
+struct PanelViews {
+    typing: TypingView,
+    quick_settings: QuickSettings,
+    editor: ArticleEditor,
+    ai: AiPanel,
+    dict_panel: DictPanel,
+    settings: SettingsPanel,
+    progress: Entity<ThemeProgress>,
+}
+
+/// 文章页、AI 配置与码长分析三张表格。
+type TableSet = (
+    Entity<TableState<ArticlesTable>>,
+    Entity<TableState<AiConfigTable>>,
+    Entity<TableState<AnalysisTable>>,
+);
+
+/// 顶栏的页面切换、深浅色、左右栏开关与「快捷设置」按钮。
+type TopBarSet = (
+    Entity<GradientSegmented>,
+    Entity<GradientSegmented>,
+    Entity<IconToggle>,
+    Entity<IconToggle>,
+    Entity<GradientButton>,
+);
+
+fn build_tables(
+    weak: WeakEntity<AppView>,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> TableSet {
+    let article_table = {
+        let weak = weak.clone();
+        cx.new(|cx| {
+            TableState::new(ArticlesTable::new(weak), window, cx)
+                .row_selectable(true)
+                .col_selectable(false)
+                .sortable(true)
+                .col_resizable(true)
+                .col_movable(false)
+        })
+    };
+    let ai_table = {
+        let weak = weak.clone();
+        cx.new(|cx| {
+            TableState::new(AiConfigTable::new(weak), window, cx)
+                .row_selectable(true)
+                .col_selectable(false)
+                .col_resizable(true)
+                .col_movable(false)
+        })
+    };
+    let analysis_table = {
+        let weak = weak.clone();
+        cx.new(|cx| {
+            TableState::new(AnalysisTable::new(weak), window, cx)
+                .row_selectable(true)
+                .col_selectable(false)
+                .col_resizable(true)
+                .col_movable(false)
+        })
+    };
+
+    (article_table, ai_table, analysis_table)
+}
+
+/// 顶栏：页面切换、深浅色、左右栏开关与「快捷设置」按钮。
+fn build_top_bar(
+    weak: WeakEntity<AppView>,
+    mode: ThemeMode,
+    page: Page,
+    config: &Config,
+    cx: &mut Context<AppView>,
+) -> TopBarSet {
+    let nav_switch = {
+        let weak = weak.clone();
+        cx.new(|cx| {
+            GradientSegmented::new(cx, Page::ALL)
+                .selected(page.index())
+                .on_select(move |index, window, cx| {
+                    weak.update(cx, |this, cx| {
+                        this.set_page(Page::from_index(index), window, cx)
+                    })
+                    .ok();
+                })
+        })
+    };
+    let theme_switch = {
+        let weak = weak.clone();
+        let selected = theme::mode_index(mode);
+        cx.new(|cx| {
+            GradientSegmented::new(cx, ["浅色", "深色"])
+                .selected(selected)
+                .on_select(move |index, window, cx| {
+                    weak.update(cx, |this, cx| this.select_mode(index, window, cx))
+                        .ok();
+                })
+        })
+    };
+    let left_toggle = {
+        let weak = weak.clone();
+        let hidden = !config.ui.show_left_panel;
+        cx.new(|cx| {
+            let mut toggle = IconToggle::left(hidden, move |hidden, window, cx| {
+                weak.update(cx, |this, cx| {
+                    this.config.ui.show_left_panel = !hidden;
+                    // 窄窗口里手动拉开：本档位内不再自动收起这一栏。
+                    this.manual_left = !hidden && this.left_auto_hidden(window);
+                    this.save_config(cx);
+                    this.set_status(
+                        if hidden {
+                            "已隐藏左栏"
+                        } else {
+                            "已显示左栏"
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                })
+                .ok();
+                true
+            });
+            toggle.set_disabled(!page.has_nav() && page != Page::Typing, cx);
+            toggle
+        })
+    };
+    let right_toggle = {
+        let weak = weak.clone();
+        let hidden = !config.ui.show_right_panel;
+        cx.new(|cx| {
+            let mut toggle = IconToggle::right(hidden, move |hidden, window, cx| {
+                weak.update(cx, |this, cx| {
+                    this.config.ui.show_right_panel = !hidden;
+                    this.manual_right = !hidden && this.right_auto_hidden(window);
+                    this.save_config(cx);
+                    this.set_status(
+                        if hidden {
+                            "已隐藏右栏"
+                        } else {
+                            "已显示右栏"
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                })
+                .ok();
+                true
+            });
+            toggle.set_disabled(!page.has_right_panel(), cx);
+            toggle
+        })
+    };
+
+    let quick_settings_button = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .label("快捷设置")
+                .on_click(move |_, _, cx| {
+                    weak.update(cx, |this, cx| this.toggle_quick_settings(cx))
+                        .ok();
+                })
+        })
+    };
+
+    (
+        nav_switch,
+        theme_switch,
+        left_toggle,
+        right_toggle,
+        quick_settings_button,
+    )
+}
+
+/// 三页共用的动作按钮与对话框按钮。
+fn build_buttons(weak: WeakEntity<AppView>, cx: &mut Context<AppView>) -> ActionButtons {
+    let import_button = page_button(cx, "导入文章", weak.clone());
+    let restore_button = page_button(cx, "恢复内置", weak.clone());
+    let undo_button = page_button(cx, "撤销删除", weak.clone());
+    let undo_button_disabled = cx.new(|_| GradientButton::new().label("撤销删除").disabled(true));
+    let save_button = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .primary()
+                .label("保存")
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| this.save_editor(window, cx))
+                        .ok();
+                })
+        })
+    };
+    let export_button = page_button(cx, "导出", weak.clone());
+    let fill_button = page_button(cx, "填充到目标字词", weak.clone());
+    let clear_button = page_button(cx, "清空", weak.clone());
+    let generate_button = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .primary()
+                .label("生成")
+                .on_click(move |_, _, cx| {
+                    weak.update(cx, |this, cx| this.generate_article(cx)).ok();
+                })
+        })
+    };
+    let generate_button_disabled =
+        cx.new(|_| GradientButton::new().primary().label("生成").disabled(true));
+    let analyze_button = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .label("分析")
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| this.analyze_dict(window, cx))
+                        .ok();
+                })
+        })
+    };
+    let add_ai_button = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .label("新增配置")
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| this.begin_add_ai(window, cx))
+                        .ok();
+                })
+        })
+    };
+
+    let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, window, cx| {
+        this.close_dialog(window, cx)
+    });
+    let dialog_confirm_disabled =
+        cx.new(|_| GradientButton::new().primary().label("确定").disabled(true));
+    let dialog_confirm = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .primary()
+                .label("确定")
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |this, cx| {
+                        if this.confirm_enabled(cx) {
+                            this.confirm_dialog(window, cx);
+                        }
+                    })
+                    .ok();
+                })
+        })
+    };
+    ActionButtons {
+        import: import_button,
+        restore: restore_button,
+        undo: undo_button,
+        undo_disabled: undo_button_disabled,
+        save: save_button,
+        export: export_button,
+        fill: fill_button,
+        clear: clear_button,
+        generate: generate_button,
+        generate_disabled: generate_button_disabled,
+        analyze: analyze_button,
+        add_ai: add_ai_button,
+        dialog_confirm,
+        dialog_confirm_disabled,
+        dialog_cancel,
+    }
+}
+
+/// 三个页面各自持有的面板状态。
+fn build_panels(
+    weak: WeakEntity<AppView>,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+    config: &Config,
+    paths: &Paths,
+) -> PanelViews {
+    let typing = TypingView::new(window, cx);
+    let quick_settings = QuickSettings::new(cx, weak.clone(), config);
+    let editor = ArticleEditor::new(window, cx);
+    let ai = AiPanel::new(window, cx, config, weak.clone());
+    let dict_panel = DictPanel::new(window, cx);
+    let settings = SettingsPanel::new(window, cx, paths, config, weak.clone());
+    let progress = cx.new(|_| ThemeProgress::new());
+
+    PanelViews {
+        typing,
+        quick_settings,
+        editor,
+        ai,
+        dict_panel,
+        settings,
+        progress,
+    }
+}
+
 impl AppView {
     pub fn new(
         mode: ThemeMode,
@@ -292,214 +610,35 @@ impl AppView {
         let weak = cx.entity().downgrade();
         let page = Page::from_env().unwrap_or(Page::Typing);
 
-        let article_table = {
-            let weak = weak.clone();
-            cx.new(|cx| {
-                TableState::new(ArticlesTable::new(weak), window, cx)
-                    .row_selectable(true)
-                    .col_selectable(false)
-                    .sortable(true)
-                    .col_resizable(true)
-                    .col_movable(false)
-            })
-        };
-        let ai_table = {
-            let weak = weak.clone();
-            cx.new(|cx| {
-                TableState::new(AiConfigTable::new(weak), window, cx)
-                    .row_selectable(true)
-                    .col_selectable(false)
-                    .col_resizable(true)
-                    .col_movable(false)
-            })
-        };
-        let analysis_table = {
-            let weak = weak.clone();
-            cx.new(|cx| {
-                TableState::new(AnalysisTable::new(weak), window, cx)
-                    .row_selectable(true)
-                    .col_selectable(false)
-                    .col_resizable(true)
-                    .col_movable(false)
-            })
-        };
-
-        let nav_switch = {
-            let weak = weak.clone();
-            cx.new(|cx| {
-                GradientSegmented::new(cx, Page::ALL)
-                    .selected(page.index())
-                    .on_select(move |index, window, cx| {
-                        weak.update(cx, |this, cx| {
-                            this.set_page(Page::from_index(index), window, cx)
-                        })
-                        .ok();
-                    })
-            })
-        };
-        let theme_switch = {
-            let weak = weak.clone();
-            let selected = theme::mode_index(mode);
-            cx.new(|cx| {
-                GradientSegmented::new(cx, ["浅色", "深色"])
-                    .selected(selected)
-                    .on_select(move |index, window, cx| {
-                        weak.update(cx, |this, cx| this.select_mode(index, window, cx))
-                            .ok();
-                    })
-            })
-        };
-        let left_toggle = {
-            let weak = weak.clone();
-            let hidden = !config.ui.show_left_panel;
-            cx.new(|cx| {
-                let mut toggle = IconToggle::left(hidden, move |hidden, window, cx| {
-                    weak.update(cx, |this, cx| {
-                        this.config.ui.show_left_panel = !hidden;
-                        // 窄窗口里手动拉开：本档位内不再自动收起这一栏。
-                        this.manual_left = !hidden && this.left_auto_hidden(window);
-                        this.save_config(cx);
-                        this.set_status(
-                            if hidden {
-                                "已隐藏左栏"
-                            } else {
-                                "已显示左栏"
-                            },
-                            cx,
-                        );
-                        cx.notify();
-                    })
-                    .ok();
-                    true
-                });
-                toggle.set_disabled(!page.has_nav() && page != Page::Typing, cx);
-                toggle
-            })
-        };
-        let right_toggle = {
-            let weak = weak.clone();
-            let hidden = !config.ui.show_right_panel;
-            cx.new(|cx| {
-                let mut toggle = IconToggle::right(hidden, move |hidden, window, cx| {
-                    weak.update(cx, |this, cx| {
-                        this.config.ui.show_right_panel = !hidden;
-                        this.manual_right = !hidden && this.right_auto_hidden(window);
-                        this.save_config(cx);
-                        this.set_status(
-                            if hidden {
-                                "已隐藏右栏"
-                            } else {
-                                "已显示右栏"
-                            },
-                            cx,
-                        );
-                        cx.notify();
-                    })
-                    .ok();
-                    true
-                });
-                toggle.set_disabled(!page.has_right_panel(), cx);
-                toggle
-            })
-        };
-
-        let quick_settings_button = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .label("快捷设置")
-                    .on_click(move |_, _, cx| {
-                        weak.update(cx, |this, cx| this.toggle_quick_settings(cx))
-                            .ok();
-                    })
-            })
-        };
-
-        let import_button = page_button(cx, "导入文章", weak.clone());
-        let restore_button = page_button(cx, "恢复内置", weak.clone());
-        let undo_button = page_button(cx, "撤销删除", weak.clone());
-        let undo_button_disabled =
-            cx.new(|_| GradientButton::new().label("撤销删除").disabled(true));
-        let save_button = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .primary()
-                    .label("保存")
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |this, cx| this.save_editor(window, cx))
-                            .ok();
-                    })
-            })
-        };
-        let export_button = page_button(cx, "导出", weak.clone());
-        let fill_button = page_button(cx, "填充到目标字词", weak.clone());
-        let clear_button = page_button(cx, "清空", weak.clone());
-        let generate_button = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .primary()
-                    .label("生成")
-                    .on_click(move |_, _, cx| {
-                        weak.update(cx, |this, cx| this.generate_article(cx)).ok();
-                    })
-            })
-        };
-        let generate_button_disabled =
-            cx.new(|_| GradientButton::new().primary().label("生成").disabled(true));
-        let analyze_button = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .label("分析")
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |this, cx| this.analyze_dict(window, cx))
-                            .ok();
-                    })
-            })
-        };
-        let add_ai_button = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .label("新增配置")
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |this, cx| this.begin_add_ai(window, cx))
-                            .ok();
-                    })
-            })
-        };
-
-        let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, window, cx| {
-            this.close_dialog(window, cx)
-        });
-        let dialog_confirm_disabled =
-            cx.new(|_| GradientButton::new().primary().label("确定").disabled(true));
-        let dialog_confirm = {
-            let weak = weak.clone();
-            cx.new(|_| {
-                GradientButton::new()
-                    .primary()
-                    .label("确定")
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |this, cx| {
-                            if this.confirm_enabled(cx) {
-                                this.confirm_dialog(window, cx);
-                            }
-                        })
-                        .ok();
-                    })
-            })
-        };
-        let typing = TypingView::new(window, cx);
-        let quick_settings = QuickSettings::new(cx, weak.clone(), &config);
-        let editor = ArticleEditor::new(window, cx);
-        let ai = AiPanel::new(window, cx, &config, weak.clone());
-        let dict_panel = DictPanel::new(window, cx);
-        let settings = SettingsPanel::new(window, cx, &paths, &config, weak.clone());
-        let progress = cx.new(|_| ThemeProgress::new());
-
+        let (article_table, ai_table, analysis_table) = build_tables(weak.clone(), window, cx);
+        let (nav_switch, theme_switch, left_toggle, right_toggle, quick_settings_button) =
+            build_top_bar(weak.clone(), mode, page, &config, cx);
+        let ActionButtons {
+            import: import_button,
+            restore: restore_button,
+            undo: undo_button,
+            undo_disabled: undo_button_disabled,
+            save: save_button,
+            export: export_button,
+            fill: fill_button,
+            clear: clear_button,
+            generate: generate_button,
+            generate_disabled: generate_button_disabled,
+            analyze: analyze_button,
+            add_ai: add_ai_button,
+            dialog_confirm,
+            dialog_confirm_disabled,
+            dialog_cancel,
+        } = build_buttons(weak.clone(), cx);
+        let PanelViews {
+            typing,
+            quick_settings,
+            editor,
+            ai,
+            dict_panel,
+            settings,
+            progress,
+        } = build_panels(weak.clone(), window, cx, &config, &paths);
         let last_article = config.last_article.clone();
         let mut this = Self {
             paths,
@@ -578,7 +717,21 @@ impl AppView {
             _tasks: Vec::new(),
             _subs: Vec::new(),
         };
+        this.wire(config_warning, last_article, initial_section, window, cx);
+        this
+    }
 
+    /// 接好事件订阅、恢复上次打开的文章并启动后台任务。
+    fn wire(
+        &mut self,
+        config_warning: Option<String>,
+        last_article: String,
+        initial_section: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = self;
+        let weak = cx.entity().downgrade();
         // 录入框：内容变化同步给引擎；焦点变化重算计时。
         let capture = this.typing.capture.clone();
         let capture_sub = cx.subscribe_in(
@@ -716,7 +869,6 @@ impl AppView {
                 cx.notify();
             });
         }
-        this
     }
 
     // ---------------------------------------------------------------- 基础

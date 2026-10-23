@@ -182,6 +182,109 @@ where
     })
 }
 
+/// 「配置 / 模型」两个下拉；配置名列表也带回去，面板同步时要用。
+fn ai_provider_selects(
+    cx: &mut Context<AppView>,
+    config: &Config,
+    weak: WeakEntity<AppView>,
+) -> (Vec<String>, Entity<GradientSelect>, Entity<GradientSelect>) {
+    let provider_names: Vec<String> = config.ai.iter().map(|p| p.name.clone()).collect();
+    let selected = provider_names
+        .iter()
+        .position(|name| name == &config.ui.ai_provider)
+        .unwrap_or(0);
+    let names_for_select = provider_names.clone();
+    let provider = {
+        let weak = weak.clone();
+        cx.new(move |_| {
+            GradientSelect::new(
+                px(AI_SELECT_WIDTH),
+                names_for_select.iter().map(|s| s.as_str()),
+            )
+            .placeholder("还没有 AI 配置")
+            .selected(selected)
+            .on_select(move |index, _, cx| {
+                weak.update(cx, |this, cx| {
+                    if let Some(provider) = this.config.ai.get(index) {
+                        this.config.ui.ai_provider = provider.name.clone();
+                        let name = provider.name.clone();
+                        this.save_config(cx);
+                        this.load_ai_models(name, cx);
+                    }
+                })
+                .ok();
+            })
+        })
+    };
+    let model = {
+        let weak = weak.clone();
+        cx.new(move |_| {
+            GradientSelect::new(px(AI_SELECT_WIDTH), Vec::<String>::new())
+                .placeholder("暂无模型")
+                .on_select(move |index, _, cx| {
+                    weak.update(cx, |this, cx| {
+                        if let Some(model) = this.ai.model_options.get(index).cloned() {
+                            this.config.ui.ai_model = model;
+                            this.save_config(cx);
+                        }
+                    })
+                    .ok();
+                })
+        })
+    };
+    (provider_names, provider, model)
+}
+
+/// 手动输入模型名称：输入框，以及可操作与只读的两枚复选框。
+fn ai_model_controls(
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+    config: &Config,
+    weak: WeakEntity<AppView>,
+) -> (TextField, Entity<ChoiceCheckbox>, Entity<ChoiceCheckbox>) {
+    let model_input = TextField::new(
+        window,
+        cx,
+        if config.ui.ai_manual_model {
+            config.ui.ai_model.clone()
+        } else {
+            String::new()
+        },
+        "例如 deepseek-chat",
+        false,
+    );
+    // 没有配置时展示这一枚只读的复选框；它的勾选状态跟着可操作的一枚走。
+    let manual_check_disabled = cx.new(|cx| {
+        ChoiceCheckbox::new(cx)
+            .label("手动输入模型名称")
+            .checked(config.ui.ai_manual_model)
+            .disabled(true)
+    });
+    let manual_check = {
+        let weak = weak.clone();
+        let disabled = manual_check_disabled.clone();
+        cx.new(move |cx| {
+            ChoiceCheckbox::new(cx)
+                .label("手动输入模型名称")
+                .checked(config.ui.ai_manual_model)
+                .on_change(move |checked, cx| {
+                    disabled.update(cx, |check, cx| check.set_checked(checked, cx));
+                    weak.update(cx, |this, cx| {
+                        this.ai.manual_model = checked;
+                        this.config.ui.ai_manual_model = checked;
+                        if !checked {
+                            this.ensure_model_selected(cx);
+                        }
+                        this.save_config(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+        })
+    };
+    (model_input, manual_check, manual_check_disabled)
+}
+
 impl AiPanel {
     pub(crate) fn new(
         window: &mut Window,
@@ -189,90 +292,9 @@ impl AiPanel {
         config: &Config,
         weak: WeakEntity<AppView>,
     ) -> Self {
-        let provider_names: Vec<String> = config.ai.iter().map(|p| p.name.clone()).collect();
-        let selected = provider_names
-            .iter()
-            .position(|name| name == &config.ui.ai_provider)
-            .unwrap_or(0);
-        let names_for_select = provider_names.clone();
-        let provider = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(
-                    px(AI_SELECT_WIDTH),
-                    names_for_select.iter().map(|s| s.as_str()),
-                )
-                .placeholder("还没有 AI 配置")
-                .selected(selected)
-                .on_select(move |index, _, cx| {
-                    weak.update(cx, |this, cx| {
-                        if let Some(provider) = this.config.ai.get(index) {
-                            this.config.ui.ai_provider = provider.name.clone();
-                            let name = provider.name.clone();
-                            this.save_config(cx);
-                            this.load_ai_models(name, cx);
-                        }
-                    })
-                    .ok();
-                })
-            })
-        };
-        let model = {
-            let weak = weak.clone();
-            cx.new(move |_| {
-                GradientSelect::new(px(AI_SELECT_WIDTH), Vec::<String>::new())
-                    .placeholder("暂无模型")
-                    .on_select(move |index, _, cx| {
-                        weak.update(cx, |this, cx| {
-                            if let Some(model) = this.ai.model_options.get(index).cloned() {
-                                this.config.ui.ai_model = model;
-                                this.save_config(cx);
-                            }
-                        })
-                        .ok();
-                    })
-            })
-        };
-        let model_input = TextField::new(
-            window,
-            cx,
-            if config.ui.ai_manual_model {
-                config.ui.ai_model.clone()
-            } else {
-                String::new()
-            },
-            "例如 deepseek-chat",
-            false,
-        );
-        // 没有配置时展示这一枚只读的复选框；它的勾选状态跟着可操作的一枚走。
-        let manual_check_disabled = cx.new(|cx| {
-            ChoiceCheckbox::new(cx)
-                .label("手动输入模型名称")
-                .checked(config.ui.ai_manual_model)
-                .disabled(true)
-        });
-        let manual_check = {
-            let weak = weak.clone();
-            let disabled = manual_check_disabled.clone();
-            cx.new(move |cx| {
-                ChoiceCheckbox::new(cx)
-                    .label("手动输入模型名称")
-                    .checked(config.ui.ai_manual_model)
-                    .on_change(move |checked, cx| {
-                        disabled.update(cx, |check, cx| check.set_checked(checked, cx));
-                        weak.update(cx, |this, cx| {
-                            this.ai.manual_model = checked;
-                            this.config.ui.ai_manual_model = checked;
-                            if !checked {
-                                this.ensure_model_selected(cx);
-                            }
-                            this.save_config(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                    })
-            })
-        };
+        let (provider_names, provider, model) = ai_provider_selects(cx, config, weak.clone());
+        let (model_input, manual_check, manual_check_disabled) =
+            ai_model_controls(window, cx, config, weak.clone());
         let keep_check = {
             let weak = weak.clone();
             cx.new(move |cx| {

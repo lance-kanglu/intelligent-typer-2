@@ -29,7 +29,7 @@
 
 - [x] `src/app.rs:2207-2233` 与 `src/app.rs:1538-1570` — `export_article` 与 `export_editor` 约 30 行复制粘贴，且错误处理不一致：前者 `else { None }` 静默吞掉保存对话框的 `Ok(Err(_))`，后者会 `set_error`。应抽成 `export_text(content, suggested_name)` 统一行为。
 
-- [ ] `src/app.rs:242-691` — `AppView::new` 长达 450 行；`panels.rs:143`（`AiPanel::new` 173 行）、`panels.rs:518`（`SettingsPanel::new` 187 行）同类。无法单测、无法复用。建议按页面/面板拆构造函数。
+- [x] `src/app.rs:242-691` — `AppView::new` 长达 450 行；`panels.rs:143`（`AiPanel::new` 173 行）、`panels.rs:518`（`SettingsPanel::new` 187 行）同类。无法单测、无法复用。建议按页面/面板拆构造函数。
 
 - [ ] `src/pages/settings.rs:403-405`（另见 `src/pages/typing.rs:209、490`）— 依赖「渲染中不能再 `view.read(cx)`」的隐式借用约定，靠 `let _ = cx` 规避 panic（`src/pages/settings.rs:57-63`、`src/pages/articles.rs:841-846` 注释直言会 panic）。易碎的重入约束，应把行数改为 delegate 内缓存（如 `ArticlesTable` 的做法）。
 
