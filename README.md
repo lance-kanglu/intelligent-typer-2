@@ -57,6 +57,18 @@ pwsh -NoProfile -File .\utils\check.ps1
 
 脚本顺序执行 `cargo fmt --check`、`cargo clippy --all-targets` 与 `cargo test`，遇到第一个失败就停下并返回对应退出码。
 
+### 开发工具
+
+`utils\window_capture.py` 是开发期间核对界面的辅助脚本：用 Win32 `PrintWindow` 静默抓取 GUI 窗口截图，不抢前台、不注入输入，支持按进程名或窗口标题定位，也能 `--launch-exe` 启动后再抓。纯标准库，完整参数见文件头注释。
+
+```powershell
+# 抓主窗口
+python .\utils\window_capture.py --process IntelligentTyper2.exe --out shot.png
+
+# 只列出全部顶层窗口
+python .\utils\window_capture.py --process IntelligentTyper2.exe --list
+```
+
 ## 使用说明
 
 窗口默认 **1200 × 640** 逻辑像素，最小 **600 × 400**，居中显示。顶栏左侧是「打字 / 文章 / 设置」三个页面，右侧是「浅色 / 深色」，打字页还会在两者之间多一个「快捷设置」按钮；两侧的栏都可以用顶栏上的面板按钮收起，没有右栏的文章页与设置页不显示右栏开关。窗口变窄时两侧自动让位：打字页宽度小于 900px 收起右栏、小于 760px 再收起左栏，文章页与设置页小于 900px 收起左侧导航；拉宽后自动恢复。自动逻辑只收起、不改写你的选择：自己收起来的栏不会因为拉宽被打开；窄窗口里手动点开的那一栏会保持到窗口跨过阈值。深浅色不记忆：启动时跟随系统的深浅色，运行中系统切换也即时跟随，顶栏的手动切换只对本次运行有效。主色取系统主题色。顶栏下边框、状态栏上边框固定存在；系统支持时两条都透出 Windows 11 的 Mica 材质。Mica 走非不透明合成，代价是**整窗 ClearType 被关闭**、正文锐度会略降 —— 这是保留 48px 顶栏材质的有意取舍。
