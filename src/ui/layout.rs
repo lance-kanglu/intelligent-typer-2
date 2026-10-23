@@ -64,7 +64,7 @@ pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
 
 /// DataTable 的 Medium 行高 (表头也是这个高度)。
 pub const TABLE_ROW_HEIGHT: f32 = 32.;
-/// 自适应表格至少留两行：空表也把空状态放在一个紧凑的框里，不铺满整屏斑马纹。
+/// 空表至少留两行：把空状态放在一个紧凑的框里，不铺满整屏斑马纹。
 const TABLE_MIN_ROWS: usize = 2;
 /// 表格上下边框各 1px。
 const TABLE_BORDER_HEIGHT: f32 = 2.;
@@ -74,9 +74,14 @@ pub fn content_table_height(rows: usize) -> f32 {
     TABLE_ROW_HEIGHT * (rows + 1) as f32 + TABLE_BORDER_HEIGHT
 }
 
-/// 按行数算表格高度：最少两行、最多 `max_height`。
+/// 按行数算表格高度：空表留两行，有数据时贴着内容、最多 `max_height`。
+///
+/// 有数据时不能多留空白：开启斑马纹的 DataTable 会用假行填满剩余高度，
+/// 每条假行都画一条下边框，最后一条与外框贴在一起，表格底边就多出一条内部横线。
+/// 因此除空表外都按内容定高，让剩余高度为 0 (行数超过上限时留给内部滚动)。
 pub fn table_height(rows: usize, max_height: f32) -> f32 {
-    content_table_height(rows.max(TABLE_MIN_ROWS)).min(max_height)
+    let rows = if rows == 0 { TABLE_MIN_ROWS } else { rows };
+    content_table_height(rows).min(max_height)
 }
 
 /// 一篇文章的折行结果。
@@ -179,12 +184,34 @@ mod tests {
     #[test]
     fn table_height_follows_row_count_with_min_and_max() {
         assert!((table_height(0, 320.) - 98.0).abs() < 0.01, "空表也留两行");
+        assert!(
+            (table_height(1, 320.) - 66.0).abs() < 0.01,
+            "一行就贴着一行"
+        );
         assert!((table_height(2, 320.) - 98.0).abs() < 0.01);
         assert!((table_height(5, 320.) - (32.0 * 6.0 + 2.0)).abs() < 0.01);
         assert!(
             (table_height(50, 320.) - 320.0).abs() < 0.01,
             "超过上限就内部滚动"
         );
+    }
+
+    /// 有数据的表格不能多留空白：剩余高度会被斑马纹假行填满，最后一条假行的
+    /// 下边框贴着外框，底边就会多出一条内部横线。
+    #[test]
+    fn table_height_leaves_no_room_for_filler_rows() {
+        for rows in 1..=40 {
+            for max_height in [66.0, 98.0, 300.0, 320.0] {
+                let height = table_height(rows, max_height);
+                let body = height - TABLE_BORDER_HEIGHT - TABLE_ROW_HEIGHT;
+                let content = TABLE_ROW_HEIGHT * rows as f32;
+                assert!(
+                    body <= content + 0.01,
+                    "rows={rows} max={max_height} 留出了 {:0.1}px 假行空间",
+                    body - content
+                );
+            }
+        }
     }
 
     #[test]
