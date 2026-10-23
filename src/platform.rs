@@ -616,6 +616,17 @@ fn to_wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OutputDebugStringW(text: *const u16);
+}
+
+/// 往调试输出写一行：release 没有控制台，stderr 没人看得到时至少还能用 DebugView 查。
+pub fn output_debug_string(text: &str) {
+    let wide = to_wide(text);
+    unsafe { OutputDebugStringW(wide.as_ptr()) };
+}
+
 /// 对话框写回的文件名缓冲区 → 路径 (取到第一个 NUL 为止)。
 fn path_from_wide(buffer: &[u16]) -> Option<PathBuf> {
     let end = buffer.iter().position(|c| *c == 0)?;

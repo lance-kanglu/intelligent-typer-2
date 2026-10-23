@@ -74,7 +74,7 @@
 
 - [x] `src/cn_seg/hmm.rs:60` — LazyLock 初始化 `expect("prob_emit.json 解析失败")`：内嵌数据损坏时点「分词」直接 panic。可退化为「跳过 HMM」并提示。
 
-- [ ] `src/applog.rs:46-50` — `let _ = OpenOptions…write_all` 吞掉日志写失败；日志是 release 下唯一诊断渠道，日志本身失败时应至少向 stderr/调试输出 fallback 一次。
+- [x] `src/applog.rs:46-50` — `let _ = OpenOptions…write_all` 吞掉日志写失败；日志是 release 下唯一诊断渠道，日志本身失败时应至少向 stderr/调试输出 fallback 一次。
 
 - [ ] `src/platform.rs:567` — 文档引用不存在的 `window_handle_id`（stale doc）；实际 `src/pages/settings.rs:488` 传 `owner = 0`，文件对话框没有宿主 HWND，可能被主窗口挡住且不居中。
 

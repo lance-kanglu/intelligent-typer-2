@@ -6,10 +6,14 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// 超过这个大小就换一份新日志。
 const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// 日志写失败只在第一次走 stderr / 调试输出，避免每次都刷屏。
+static FALLBACK_WARNED: AtomicBool = AtomicBool::new(false);
 
 static LOG_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
@@ -43,11 +47,21 @@ pub fn write(message: &str) {
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
         message
     );
-    let _ = OpenOptions::new()
+    if let Err(error) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut file| file.write_all(line.as_bytes()));
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+    {
+        // 日志是 release 下唯一的诊断渠道；它自己写不进去时，至少把原因送到
+        // stderr 与调试输出 (没有控制台时只有 DebugView 能看到)，且只送一次。
+        if !FALLBACK_WARNED.swap(true, Ordering::Relaxed) {
+            let notice = format!("[日志写入失败] {error}；本行内容：{line}");
+            let _ = std::io::stderr().write_all(notice.as_bytes());
+            #[cfg(windows)]
+            crate::platform::output_debug_string(&notice);
+        }
+    }
 }
 
 /// 安装 panic hook：先把 panic 写进日志，再交回原来的 hook。
