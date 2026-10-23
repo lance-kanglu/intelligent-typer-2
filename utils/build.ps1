@@ -95,9 +95,20 @@ if ([System.BitConverter]::ToUInt32($Bytes, $PeOffset) -ne 0x00004550) {
     Write-Host "PE 头自检失败：$ExePath 不是有效的 PE 文件"
     exit 1
 }
-# PE32+ 的偏移固定：Subsystem 在可选头 +68，资源目录 RVA 在数据目录第 3 项 (+128)。
-$Subsystem = [System.BitConverter]::ToUInt16($Bytes, $PeOffset + 92)
-$ResourceRva = [System.BitConverter]::ToUInt32($Bytes, $PeOffset + 152)
+# Subsystem 在可选头 +68 (PE32 与 PE32+ 同偏移)；数据目录的起点随格式变：
+# PE32 (magic 0x10b) 在可选头 +96，PE32+ (0x20b) 在 +112，资源目录是第 3 项 (+16)。
+$OptionalHeader = $PeOffset + 24
+$Magic = [System.BitConverter]::ToUInt16($Bytes, $OptionalHeader)
+if ($Magic -eq 0x20b) {
+    $DataDirOffset = $OptionalHeader + 112
+} elseif ($Magic -eq 0x10b) {
+    $DataDirOffset = $OptionalHeader + 96
+} else {
+    Write-Host "PE 头自检失败：可选头 magic = 0x$($Magic.ToString('x'))，既不是 PE32 也不是 PE32+。"
+    exit 1
+}
+$Subsystem = [System.BitConverter]::ToUInt16($Bytes, $OptionalHeader + 68)
+$ResourceRva = [System.BitConverter]::ToUInt32($Bytes, $DataDirOffset + 16)
 if ($Subsystem -ne 2) {
     Write-Host "PE 头自检失败：Subsystem = $Subsystem (Release 应为 2 = GUI)；为 3 说明按控制台子系统链接，双击时会多弹一个黑窗口，检查 src\main.rs 顶部的 windows_subsystem 属性。"
     exit 1

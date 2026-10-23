@@ -94,8 +94,13 @@ Push-Location -LiteralPath $DistDir
 try {
     Write-Host '正在压缩 Setup.7z . . .'
     & $SevenZip a -t7z -mx5 'Setup.7z' '*'
-    if ($LASTEXITCODE -ne 0) {
-        throw "压缩失败！$SevenZip 的退出码为 $LASTEXITCODE"
+    # 7-Zip 的退出码 1 是警告 (非致命)，只有 2 及以上才是真正的失败。
+    $SevenZipExit = $LASTEXITCODE
+    if ($SevenZipExit -gt 1) {
+        throw "压缩失败！$SevenZip 的退出码为 $SevenZipExit"
+    }
+    if ($SevenZipExit -eq 1) {
+        Write-Host '7-Zip 报告警告 (退出码 1)，压缩包可用，继续。'
     }
 
     Write-Host '正在生成 Setup.ps1 与 Setup.cmd . . .'

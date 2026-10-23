@@ -28,17 +28,19 @@ try { $Host.UI.RawUI.WindowTitle = '智能跟打器 - 打包并安装' } catch {
 
 Write-Host '正在执行 build.ps1 . . .'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ScriptRoot 'build.ps1')
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "build.ps1 失败 (退出码 $LASTEXITCODE)，已中止。"
-    exit 1
+$BuildExit = $LASTEXITCODE
+if ($BuildExit -ne 0) {
+    Write-Host "build.ps1 失败 (退出码 $BuildExit)，已中止。"
+    exit $BuildExit
 }
 
 Write-Host ''
 Write-Host '正在执行 drop.ps1 . . .'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ScriptRoot 'drop.ps1')
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "drop.ps1 失败 (退出码 $LASTEXITCODE)，已中止。"
-    exit 1
+$DropExit = $LASTEXITCODE
+if ($DropExit -ne 0) {
+    Write-Host "drop.ps1 失败 (退出码 $DropExit)，已中止。"
+    exit $DropExit
 }
 
 # 项目名自己反推一次，不依赖 drop.ps1 留在同一会话里的变量。判据与 drop.ps1 一致：

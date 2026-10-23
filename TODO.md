@@ -90,6 +90,6 @@
 
 - [x] `build.rs:44` — doc 示例 `2.1.0` 已过时（现版本 2.2.0）；`build.rs:46-54` `version_words` 对预发布版本如 `2.2.0-beta.1` 会把 `1` 当第 4 段 build 号，版本资源语义错误（当前版本号规范下不触发）。
 
-- [ ] `utils/drop.ps1:97-98` — 7-Zip 退出码 1（warning，非致命）也被当失败中止，偏严；`utils/install.ps1:33,41` 子脚本失败统一 `exit 1`，未沿用 `$LASTEXITCODE`，与 `utils/check.ps1:7` 的口径不一致；`utils/build.ps1:92-99` PE 解析硬编码 PE32+ 偏移，换 x86/ARM64 目标会误判（当前单目标可接受，注释已声明）。
+- [x] `utils/drop.ps1:97-98` — 7-Zip 退出码 1（warning，非致命）也被当失败中止，偏严；`utils/install.ps1:33,41` 子脚本失败统一 `exit 1`，未沿用 `$LASTEXITCODE`，与 `utils/check.ps1:7` 的口径不一致；`utils/build.ps1:92-99` PE 解析硬编码 PE32+ 偏移，换 x86/ARM64 目标会误判（当前单目标可接受，注释已声明）。
 
 - [x] `utils/window_capture.py` — 开发辅助工具（Win32 `PrintWindow` 静默抓 GUI 截图），工程质量不错、保留合理，但 README 完全未提及（只介绍 build/drop/install/check 四个脚本，`README.md:36-56`）。建议 README 加一节「开发工具」或在文件头改掉失效的 SKILL.md 引用。
