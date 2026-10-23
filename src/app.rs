@@ -6,6 +6,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{AnyInputState, EditorState, InputEvent};
@@ -247,6 +248,10 @@ pub struct AppView {
     pub dialog_confirm: Entity<GradientButton>,
     pub dialog_confirm_disabled: Entity<GradientButton>,
     pub dialog_cancel: Entity<GradientButton>,
+    /// AI 生成期间出现的「取消」：用户点它就置位取消标记。
+    pub cancel_generate_button: Entity<GradientButton>,
+    /// 与在途的 AI 请求共享的取消标记。
+    pub(crate) ai_cancel: Arc<AtomicBool>,
     dialog_sub: Option<Subscription>,
     _tasks: Vec<Task<()>>,
     _subs: Vec<Subscription>,
@@ -269,6 +274,7 @@ struct ActionButtons {
     dialog_confirm: Entity<GradientButton>,
     dialog_confirm_disabled: Entity<GradientButton>,
     dialog_cancel: Entity<GradientButton>,
+    cancel_generate: Entity<GradientButton>,
 }
 
 /// `AppView::new` 里按页面拆出的面板状态。
@@ -506,6 +512,17 @@ fn build_buttons(weak: WeakEntity<AppView>, cx: &mut Context<AppView>) -> Action
     let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, window, cx| {
         this.close_dialog(window, cx)
     });
+    let cancel_generate = {
+        let weak = weak.clone();
+        cx.new(|_| {
+            GradientButton::new()
+                .label("取消生成")
+                .on_click(move |_, _, cx| {
+                    weak.update(cx, |this, cx| this.cancel_ai_generation(cx))
+                        .ok();
+                })
+        })
+    };
     let dialog_confirm_disabled =
         cx.new(|_| GradientButton::new().primary().label("确定").disabled(true));
     let dialog_confirm = {
@@ -540,6 +557,7 @@ fn build_buttons(weak: WeakEntity<AppView>, cx: &mut Context<AppView>) -> Action
         dialog_confirm,
         dialog_confirm_disabled,
         dialog_cancel,
+        cancel_generate,
     }
 }
 
@@ -629,6 +647,7 @@ impl AppView {
             dialog_confirm,
             dialog_confirm_disabled,
             dialog_cancel,
+            cancel_generate: cancel_generate_button,
         } = build_buttons(weak.clone(), cx);
         let PanelViews {
             typing,
@@ -713,6 +732,8 @@ impl AppView {
             dialog_confirm,
             dialog_confirm_disabled,
             dialog_cancel,
+            cancel_generate_button,
+            ai_cancel: Arc::new(AtomicBool::new(false)),
             dialog_sub: None,
             _tasks: Vec::new(),
             _subs: Vec::new(),
@@ -1994,6 +2015,20 @@ impl AppView {
     }
 
     /// 「获取」：跳过缓存，重新请求当前配置的模型列表。
+    /// 用户点「取消生成」：置位共享标记，界面显示「正在取消…」。
+    ///
+    /// 在途的 HTTP 请求本身打不断，但后台线程会在下一次检查标记时退出，
+    /// 界面不必等到请求超时 (最多 180s) 才恢复。
+    pub fn cancel_ai_generation(&mut self, cx: &mut Context<Self>) {
+        if !self.ai.generating || self.ai.cancel_requested {
+            return;
+        }
+        self.ai.cancel_requested = true;
+        self.ai_cancel.store(true, Ordering::Relaxed);
+        self.set_status("正在取消 AI 生成…", cx);
+        cx.notify();
+    }
+
     pub fn refresh_ai_models(&mut self, cx: &mut Context<Self>) {
         let name = self.config.ui.ai_provider.clone();
         let Some(provider) = self.config.ai_provider(&name).cloned() else {

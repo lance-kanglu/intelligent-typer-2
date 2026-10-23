@@ -5,6 +5,9 @@
 //! `choices[0].message.content`)，不对服务商做任何特判；请求体里那几个「可以不发」
 //! 的字段被 400/422 顶回来时会自动摘掉重发一次。
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,6 +17,22 @@ use crate::config::{AiProvider, CoverageMode, ReasoningEffort};
 
 /// 重试退避基数：第 n 次重试等 800ms × 2^(n-1)，通过 `attempt.min(2)` 封顶到 3.2 秒。
 const RETRY_BACKOFF_MS: u64 = 800;
+
+/// 用户点了「取消」：与网络失败区分开，界面据此显示「已取消」而不是报错。
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("已取消生成")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+fn cancelled() -> anyhow::Error {
+    anyhow::Error::new(Cancelled)
+}
 
 /// 一次生成请求。
 #[derive(Clone, Debug)]
@@ -88,7 +107,12 @@ fn generate_body(model: &str, req: &Request) -> Value {
 }
 
 /// 向接口发起一次生成请求。
-pub fn generate(provider: &AiProvider, model: &str, req: &Request) -> Result<GeneratedArticle> {
+pub fn generate(
+    provider: &AiProvider,
+    model: &str,
+    req: &Request,
+    cancel: &AtomicBool,
+) -> Result<GeneratedArticle> {
     if provider.api_key.trim().is_empty() {
         bail!("这份 AI 配置还没有 API Key");
     }
@@ -104,9 +128,37 @@ pub fn generate(provider: &AiProvider, model: &str, req: &Request) -> Result<Gen
         provider,
         &body,
         &["response_format", "reasoning_effort", "thinking"],
+        cancel,
     )?;
     let content_raw = extract_content(&text)?;
     parse_generated(&content_raw)
+}
+
+/// 在独立线程里生成文章；`cancel` 置位后最多 100ms 就返回 [`Cancelled`]。
+///
+/// HTTP 请求本身没法打断：被放弃的线程会继续跑到请求超时 (最多 180s) 后自行结束，
+/// 期间它在下一次重试前看到取消标记就会提前退出。这样界面不会被一次挂起的连接拖住。
+pub fn generate_cancellable(
+    provider: AiProvider,
+    model: String,
+    req: Request,
+    cancel: Arc<AtomicBool>,
+) -> Result<GeneratedArticle> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker_cancel = cancel.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(generate(&provider, &model, &req, &worker_cancel));
+    });
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => bail!("生成线程意外退出"),
+        }
+    }
 }
 
 /// 取接口的模型名单：`GET /models`，能拿到名单就说明地址与 Key 可用。
@@ -168,15 +220,24 @@ pub fn parse_models(text: &str) -> Result<Vec<String>> {
 }
 
 /// 发送 chat/completions 请求，对限流与临时故障做有限重试。
-fn post_chat(provider: &AiProvider, body: &Value, droppable: &[&str]) -> Result<String> {
+fn post_chat(
+    provider: &AiProvider,
+    body: &Value,
+    droppable: &[&str],
+    cancel: &AtomicBool,
+) -> Result<String> {
     let url = provider.chat_endpoint();
     let mut last_error: Option<anyhow::Error> = None;
     let mut fallback_body: Option<String> = None;
     for attempt in 0..4u32 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(
-                RETRY_BACKOFF_MS * (1 << attempt.min(2)),
-            ));
+            sleep_cancellable(
+                cancel,
+                Duration::from_millis(RETRY_BACKOFF_MS * (1 << attempt.min(2))),
+            )?;
         }
         let payload = match &fallback_body {
             Some(text) => text.clone(),
@@ -223,6 +284,21 @@ fn post_chat(provider: &AiProvider, body: &Value, droppable: &[&str]) -> Result<
         return Err(err);
     }
     Err(last_error.unwrap_or_else(|| anyhow!("请求接口失败")))
+}
+
+/// 可被取消的 sleep：每 50ms 看一次标记。
+fn sleep_cancellable(cancel: &AtomicBool, duration: Duration) -> Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        let elapsed = started.elapsed();
+        if elapsed >= duration {
+            return Ok(());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        std::thread::sleep((duration - elapsed).min(Duration::from_millis(50)));
+    }
 }
 
 fn without_fields(body: &Value, fields: &[&str]) -> Value {
@@ -434,6 +510,14 @@ mod tests {
     fn falls_back_to_plain_text() {
         let got = parse_generated("这是一段没有 JSON 的正文。").unwrap();
         assert_eq!(got.content, "这是一段没有 JSON 的正文。");
+    }
+
+    /// 取消标记已置位时，退避 sleep 立即返回 `Cancelled`，不再空等。
+    #[test]
+    fn cancellation_short_circuits_the_backoff() {
+        let cancel = AtomicBool::new(true);
+        let error = sleep_cancellable(&cancel, Duration::from_secs(30)).unwrap_err();
+        assert!(error.downcast_ref::<Cancelled>().is_some());
     }
 
     #[test]

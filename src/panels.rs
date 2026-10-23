@@ -134,6 +134,8 @@ pub struct AiPanel {
     pub prompt: AreaField,
     pub tokenize_button: Entity<GradientButton>,
     pub generating: bool,
+    /// 用户已经点了「取消生成」，等后台任务收尾。
+    pub cancel_requested: bool,
 }
 
 /// 「分词上限」的默认值：目标字词最多保留多少个词。
@@ -379,6 +381,7 @@ impl AiPanel {
             prompt,
             tokenize_button,
             generating: false,
+            cancel_requested: false,
         }
     }
 }

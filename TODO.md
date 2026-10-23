@@ -35,7 +35,7 @@
 
 - [x] `src/article/mod.rs:279-281` — `migrate_seed_title` 的 `let _ = write_atomic(...)` 吞掉迁移写盘失败：内存已改名、磁盘未改，重启后重复迁移。应把错误传给调用方或写日志。
 
-- [ ] `src/ai/mod.rs:172-220` + `src/pages/articles.rs:1189` — AI 请求无取消路径：每次尝试 180s 超时 × 最多 4 次 + 退避 sleep，全程 `ai.generating = true`，界面没有取消按钮，`_tasks`（`src/app.rs:872` 的 `retain`）也不回收未完成任务。网络异常时用户只能干等或杀进程。
+- [x] `src/ai/mod.rs:172-220` + `src/pages/articles.rs:1189` — AI 请求无取消路径：每次尝试 180s 超时 × 最多 4 次 + 退避 sleep，全程 `ai.generating = true`，界面没有取消按钮，`_tasks`（`src/app.rs:872` 的 `retain`）也不回收未完成任务。网络异常时用户只能干等或杀进程。
 
 - [x] 魔数散落，判定/布局阈值无常量、无出处：
   - `src/app.rs:1188` `2200.0 + 字数 * 260.0` — 「打得慢才算不熟字词」的判定阈值；

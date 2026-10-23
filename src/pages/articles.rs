@@ -1,5 +1,7 @@
 //! 「文章」页：文章列表、文章编辑、AI 生成与码表生成。
 
+use std::sync::atomic::Ordering;
+
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
@@ -690,7 +692,21 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                 .mt(px(BLOCK_GAP))
                 .child(generate)
                 .when(app.ai.generating, |this| {
-                    this.child(div().text_xs().text_color(palette.muted).child("正在生成…"))
+                    this.child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_xs().text_color(palette.muted).child(
+                                if app.ai.cancel_requested {
+                                    "正在取消…"
+                                } else {
+                                    "正在生成…"
+                                },
+                            ))
+                            .when(!app.ai.cancel_requested, |this| {
+                                this.child(app.cancel_generate_button.clone())
+                            }),
+                    )
                 }),
         )
         .into_any_element()
@@ -1139,6 +1155,9 @@ impl AppView {
     }
 
     pub fn generate_article(&mut self, cx: &mut Context<Self>) {
+        if self.ai.generating {
+            return;
+        }
         if !self.editor.is_empty(cx) {
             self.set_status(
                 "生成前请先清空「文章编辑」里的标题与内容，免得覆盖正在编辑的文章",
@@ -1209,6 +1228,8 @@ impl AppView {
             prompt
         };
         self.ai.generating = true;
+        self.ai.cancel_requested = false;
+        self.ai_cancel.store(false, Ordering::Relaxed);
         self.set_status("正在请求 AI 生成文章…", cx);
         let request = crate::ai::Request {
             units,
@@ -1217,13 +1238,15 @@ impl AppView {
             effort,
             prompt,
         };
+        let cancel = self.ai_cancel.clone();
         self.run_background(
             cx,
-            move || crate::ai::generate(&provider, &model, &request),
+            move || crate::ai::generate_cancellable(provider, model, request, cancel),
             move |this, result, window, cx| {
                 this.ai.generating = false;
+                let cancelled = std::mem::take(&mut this.ai.cancel_requested);
                 match result {
-                    Ok(generated) => {
+                    Ok(generated) if !cancelled => {
                         this.editor.title.set(generated.title.clone(), window, cx);
                         this.editor
                             .content
@@ -1231,6 +1254,10 @@ impl AppView {
                         this.editor.loaded_id = None;
                         this.article_sections.select(1, cx);
                         this.set_status("AI 已生成文章，正文已填入「文章编辑」", cx);
+                    }
+                    Ok(_) => this.set_status("已取消 AI 生成", cx),
+                    Err(error) if error.downcast_ref::<crate::ai::Cancelled>().is_some() => {
+                        this.set_status("已取消 AI 生成", cx)
                     }
                     Err(error) => this.set_error(format!("生成失败：{error}"), cx),
                 }
