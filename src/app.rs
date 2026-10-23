@@ -929,6 +929,8 @@ pub struct AppView {
     pub import_button: Entity<GradientButton>,
     pub restore_button: Entity<GradientButton>,
     pub undo_button: Entity<GradientButton>,
+    /// 「撤销删除」的禁用版：没有可撤销的删除时顶上。
+    pub undo_button_disabled: Entity<GradientButton>,
     pub save_button: Entity<GradientButton>,
     pub export_button: Entity<GradientButton>,
     pub fill_button: Entity<GradientButton>,
@@ -1106,7 +1108,9 @@ impl AppView {
 
         let import_button = page_button(cx, "导入文章", weak.clone());
         let restore_button = page_button(cx, "恢复内置", weak.clone());
-        let undo_button = page_button(cx, "撤销操作", weak.clone());
+        let undo_button = page_button(cx, "撤销删除", weak.clone());
+        let undo_button_disabled =
+            cx.new(|_| GradientButton::new().label("撤销删除").disabled(true));
         let save_button = {
             let weak = weak.clone();
             cx.new(|_| {
@@ -1250,6 +1254,7 @@ impl AppView {
             import_button,
             restore_button,
             undo_button,
+            undo_button_disabled,
             save_button,
             export_button,
             fill_button,
@@ -2039,13 +2044,13 @@ impl AppView {
                     cx,
                 );
             }
-            "撤销操作" => match self.repo.undo_delete() {
+            "撤销删除" => match self.repo.undo_delete() {
                 Ok(Some(title)) => {
                     self.refresh_unfamiliar_view(window, cx);
                     self.set_status(format!("已恢复《{title}》"), cx);
                     cx.notify();
                 }
-                Ok(None) => self.set_status("没有可撤销的操作", cx),
+                Ok(None) => self.set_status("没有可撤销的删除", cx),
                 Err(error) => self.set_error(format!("撤销失败：{error}"), cx),
             },
             "导出" => self.export_editor(cx),
@@ -2898,7 +2903,7 @@ impl AppView {
         match self.repo.delete(id) {
             Ok(()) => {
                 self.refresh_unfamiliar_view(window, cx);
-                self.set_status("已删除文章，可用「撤销操作」恢复", cx);
+                self.set_status("已删除文章，可用「撤销删除」恢复", cx);
             }
             Err(error) => self.set_error(format!("删除失败：{error}"), cx),
         }

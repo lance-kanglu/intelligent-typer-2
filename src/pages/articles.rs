@@ -378,7 +378,11 @@ fn article_list_section(app: &AppView, cx: &mut Context<AppView>) -> AnyElement 
                     .child(app.import_button.clone())
                     .child(app.restore_button.clone()),
             )
-            .child(app.undo_button.clone()),
+            .child(if app.repo.can_undo() {
+                app.undo_button.clone()
+            } else {
+                app.undo_button_disabled.clone()
+            }),
     )
     .into_any_element()
 }

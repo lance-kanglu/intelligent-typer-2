@@ -160,7 +160,7 @@ impl Article {
 pub struct ArticleRepo {
     dir: PathBuf,
     items: Vec<Article>,
-    /// 最近一次被删除的文章，供「撤销操作」恢复。
+    /// 最近一次被删除的文章，供「撤销删除」恢复。
     last_deleted: Option<Article>,
     /// 最近一次 [`ArticleRepo::reload`] 里读不出来或解析失败的文件与原因。
     corrupt: Vec<(PathBuf, String)>,
@@ -367,6 +367,11 @@ impl ArticleRepo {
         }
         self.bump_revision();
         Ok(())
+    }
+
+    /// 现在有没有可撤销的删除：没有时「撤销删除」按钮显示禁用态。
+    pub fn can_undo(&self) -> bool {
+        self.last_deleted.is_some()
     }
 
     /// 撤销最近一次删除，返回被恢复的文章标题。
@@ -1059,6 +1064,20 @@ mod tests {
         fs::remove_file(repo.dir.join("broken.json")).unwrap();
         repo.reload();
         assert!(repo.corrupt().is_empty());
+    }
+
+    /// 「撤销删除」按钮的可用态：删除前没有，删除后有，撤销后又没有。
+    #[test]
+    fn can_undo_follows_the_last_deleted_article() {
+        let mut repo = temp_repo("can-undo");
+        assert!(!repo.can_undo());
+        let id = repo
+            .save(Article::new("甲", "内容", ArticleSource::Imported))
+            .unwrap();
+        repo.delete(&id).unwrap();
+        assert!(repo.can_undo());
+        assert_eq!(repo.undo_delete().unwrap().as_deref(), Some("甲"));
+        assert!(!repo.can_undo());
     }
 
     #[test]
