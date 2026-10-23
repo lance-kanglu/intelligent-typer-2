@@ -137,18 +137,46 @@ fn key_state() -> std::sync::MutexGuard<'static, KeyState> {
 
 /// 收真实按键的底层键盘钩子 + 待取走的按键。
 ///
-/// 钩子是**全局**的 (装钩子时线程 id 传 0)：别的程序的按键也会经过这里，靠
-/// [`Self::set_active`] 挡住 —— 不在「在打」状态时回调直接把事件丢掉，一条都不记。
+/// 钩子是**全局**的 (装钩子时线程 id 传 0)，所以只在真正要统计时安装：进入打字状态
+/// (在打字页 && 窗口在前台 && 焦点在录入框) 才 `SetWindowsHookExW`，离开就立刻卸下。
+/// 常驻一个未签名 exe 的全局键盘钩子容易引发隐私疑虑与杀软误报，按需安装能把这个
+/// 窗口缩到最小。钩子只记录虚拟键码，从不拦截按键、也不记录输入内容。
 pub struct KeyListener {
-    /// 钩子句柄；`None` = 没装上，从此不收按键 (击键账一直是 0)。
+    /// 钩子句柄；`None` = 当前没装。
     hook: Option<*mut core::ffi::c_void>,
 }
 
 impl KeyListener {
-    /// 装上底层键盘钩子。
-    ///
-    /// 失败不报错也不 panic —— 那时击键账一直是 0，不该为此让程序起不来。
+    /// 启动时什么都不装：等真正进入打字状态再装。
     pub fn new() -> Self {
+        Self { hook: None }
+    }
+
+    /// 打开 / 关上「收按键」，同时按需安装 / 卸载钩子。
+    ///
+    /// 由 [`crate::app::AppView::refresh_activity`] 跟着计时那条链路一起拨
+    /// (窗口在前台 && 在打字页 && 焦点在录入框)，所以设置页上的输入、切到别的程序
+    /// 之后的按键都不进队列。
+    pub fn set_active(&mut self, active: bool) {
+        if active {
+            self.install();
+        } else {
+            self.uninstall();
+        }
+        let mut state = key_state();
+        state.active = active;
+        // 关掉时把已经收进来的也倒掉：那是切走之前那一瞬间的按键，不该算进下一轮。
+        // 打开时不清 —— 那可能是刚刚丢掉焦点又补回来，队列里是这轮该记的键。
+        if !active {
+            state.pending.clear();
+        }
+    }
+
+    /// 装上底层键盘钩子。失败不报错也不 panic：击键账为 0 不该让程序起不来。
+    fn install(&mut self) {
+        if self.hook.is_some() {
+            return;
+        }
         let hook = unsafe {
             SetWindowsHookExW(
                 WH_KEYBOARD_LL,
@@ -158,31 +186,24 @@ impl KeyListener {
             )
         };
         if hook.is_null() {
-            return Self { hook: None };
+            crate::applog::write("键盘钩子安装失败，击键统计将为 0");
+            return;
         }
         // 装钩子的时候可能已经按着 Ctrl / Win (比如用快捷键切过来)，先照实际状态起个头。
         let mut state = key_state();
         state.ctrl = pressed(VK_CONTROL) || pressed(VK_LCONTROL) || pressed(VK_RCONTROL);
         state.win = pressed(VK_LWIN) || pressed(VK_RWIN);
-        Self { hook: Some(hook) }
+        self.hook = Some(hook);
+        crate::applog::write("键盘钩子已安装 (进入打字状态)");
     }
 
-    /// 打开 / 关上「收按键」。
-    ///
-    /// 由 [`crate::app::AppView::refresh_activity`] 跟着计时那条链路一起拨
-    /// (窗口在前台 && 在打字页 && 焦点在录入框)，所以设置页上的输入、切到别的程序
-    /// 之后的按键都不进队列。
-    pub fn set_active(&self, active: bool) {
-        if self.hook.is_none() {
+    /// 卸下钩子：离开打字页、窗口失焦或退出程序都走这里。
+    fn uninstall(&mut self) {
+        let Some(hook) = self.hook.take() else {
             return;
-        }
-        let mut state = key_state();
-        state.active = active;
-        // 关掉时把已经收进来的也倒掉：那是切走之前那一瞬间的按键，不该算进下一轮。
-        // 打开时不清 —— 那可能是刚刚丢掉焦点又补回来，队列里是这轮该记的键。
-        if !active {
-            state.pending.clear();
-        }
+        };
+        unsafe { UnhookWindowsHookEx(hook) };
+        crate::applog::write("键盘钩子已卸载 (离开打字状态)");
     }
 
     /// 取走这一拍收到的按键 (取一次就清空)。
