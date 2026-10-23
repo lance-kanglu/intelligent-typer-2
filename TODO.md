@@ -70,7 +70,7 @@
   - 把配置指向的码表改名，启动后状态栏提示原路径不存在，`config.json` 里的路径不变；
   - 清空码表路径后，自动探测仍然工作。
 
-### P1-5 600×400 的最小窗口与固定侧栏冲突
+### ✅ P1-5 600×400 的最小窗口与固定侧栏冲突
 
 - **现状**：`window_min_size` 是 600×400，但打字页左右栏固定 280 + 260，中间只剩 60px；左栏三段内容在 400 高时放不下；设置页 AI 表单四个等分列每列最低 120px，600 宽下会溢出。自定义录入区高度在短窗口还可能把文章区压到 0。
 - **位置**：`src/main.rs` 的 `window_min_size`；`src/ui/layout.rs` 的 `LEFT_PANEL_WIDTH` / `RIGHT_PANEL_WIDTH`；`src/pages/mod.rs` 的 `MIN_COLUMN_WIDTH`；`src/pages/typing.rs` 的 `center_column`。

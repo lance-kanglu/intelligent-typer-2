@@ -293,7 +293,7 @@ pub fn articles_page(
 ) -> AnyElement {
     sync_article_table(app, cx);
     let palette = app.palette;
-    let show_nav = app.config.ui.show_left_panel;
+    let show_nav = app.left_visible(window);
     // AI 生成里的四个控件各占一行的四分之一，宽度按右栏可用宽度算。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
     for select in [

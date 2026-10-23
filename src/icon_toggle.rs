@@ -79,6 +79,16 @@ impl IconToggle {
             cx.notify();
         }
     }
+
+    /// 由宿主同步实际显隐：窄窗口自动收栏时图标与提示语也要跟着变。
+    ///
+    /// 内部 `on` 存的就是「隐藏」；只有最终状态变了才重绘。
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.on != hidden {
+            self.on = hidden;
+            cx.notify();
+        }
+    }
 }
 
 impl Render for IconToggle {

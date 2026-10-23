@@ -28,6 +28,29 @@ pub const STATUS_BAR_HEIGHT: f32 = 26.0;
 pub const LEFT_PANEL_WIDTH: f32 = 280.0;
 pub const RIGHT_PANEL_WIDTH: f32 = 260.0;
 
+/// 窗口窄到这个宽度以下时，打字页自动收起右栏。
+pub const RIGHT_COLLAPSE_WIDTH: f32 = 900.0;
+/// 打字页再窄到这个宽度以下时，左栏也自动收起。
+pub const TYPING_LEFT_COLLAPSE_WIDTH: f32 = 760.0;
+/// 文章页 / 设置页窄到这个宽度以下时，左侧导航自动收起。
+pub const NAV_COLLAPSE_WIDTH: f32 = 900.0;
+/// 文章区至少保留的高度：自定义录入区高度时按它算上限。
+pub const ARTICLE_MIN_HEIGHT: f32 = 120.0;
+
+/// 窄窗口下两栏是否该自动收起，返回 `(左栏, 右栏)`。
+///
+/// 打字页两栏都能收；文章页 / 设置页只有左侧导航，右栏本来就不可见。
+pub fn auto_collapse(typing_page: bool, width: f32) -> (bool, bool) {
+    if typing_page {
+        (
+            width < TYPING_LEFT_COLLAPSE_WIDTH,
+            width < RIGHT_COLLAPSE_WIDTH,
+        )
+    } else {
+        (width < NAV_COLLAPSE_WIDTH, false)
+    }
+}
+
 /// 自动滚动的判定容差。
 pub const FOLLOW_SCROLL_EPSILON: f32 = 0.5;
 
@@ -119,6 +142,18 @@ mod tests {
     fn overscroll_rows_leave_one_visible_line() {
         assert_eq!(capture_overscroll_rows(0.0, 20.0), 0);
         assert_eq!(capture_overscroll_rows(100.0, 20.0), 4);
+    }
+
+    /// 窄窗口自动收栏：600×400 下两栏都收，拉宽后逐档恢复。
+    #[test]
+    fn auto_collapse_follows_the_window_width() {
+        assert_eq!(auto_collapse(true, 600.0), (true, true));
+        assert_eq!(auto_collapse(true, 800.0), (false, true));
+        assert_eq!(auto_collapse(true, 950.0), (false, false));
+        // 文章页 / 设置页只有左侧导航。
+        assert_eq!(auto_collapse(false, 600.0), (true, false));
+        assert_eq!(auto_collapse(false, 800.0), (true, false));
+        assert_eq!(auto_collapse(false, 950.0), (false, false));
     }
 
     #[test]

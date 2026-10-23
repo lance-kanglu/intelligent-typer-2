@@ -30,8 +30,9 @@ pub fn typing_page(
 ) -> AnyElement {
     app.follow_article_scroll(window);
     app.ensure_capture_scroll(window, cx);
-    let left = app.config.ui.show_left_panel;
-    let right = app.config.ui.show_right_panel;
+    // 窄窗口自动收栏后的最终显隐：用户手动选的先，自动收起的后。
+    let left = app.left_visible(window);
+    let right = app.right_visible(window);
 
     let mut page = h_flex().relative().size_full().min_h(px(0.));
     if left {
@@ -383,8 +384,11 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
             .into_any_element();
     }
 
-    // 自定义上限跟着窗口走：给文章区留出至少 120px，最高到 600px。
-    let max_input_h = (viewport_h - 200.0).clamp(400., 600.);
+    // 自定义上限跟着窗口走：扣掉顶栏与状态栏后，给文章区留出至少 120px，最高 600px。
+    // 窗口再矮也不能让上限低于录入区自己的 120px 下限，否则 clamp 会把文章区吃光。
+    let center_h = (viewport_h - layout::TOP_BAR_HEIGHT - layout::STATUS_BAR_HEIGHT).max(0.0);
+    let max_input_h =
+        (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(layout::ARTICLE_MIN_HEIGHT, 600.0);
     let saved = if app.config.ui.input_height > 0.0 {
         app.config.ui.input_height.clamp(120., max_input_h)
     } else {

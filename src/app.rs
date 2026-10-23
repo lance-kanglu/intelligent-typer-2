@@ -839,6 +839,11 @@ pub struct AppView {
     /// 用户在顶栏手动选过深浅色：运行中不再跟随系统。
     mode_override: bool,
     pub page: Page,
+    /// 上次渲染所处的窄窗口档位 (左栏, 右栏 是否应自动收起)；跨档位时清掉手动拉开。
+    panel_band: Option<(bool, bool)>,
+    /// 用户在窄窗口里手动拉开过左 / 右栏：本档位内不自动收起。
+    manual_left: bool,
+    manual_right: bool,
     /// 顶栏「快捷设置」面板是否展开：这个按钮只在打字页出现。
     pub quick_settings_open: bool,
     pub status: SharedString,
@@ -988,9 +993,11 @@ impl AppView {
             let weak = weak.clone();
             let hidden = !config.ui.show_left_panel;
             cx.new(|cx| {
-                let mut toggle = IconToggle::left(hidden, move |hidden, _window, cx| {
+                let mut toggle = IconToggle::left(hidden, move |hidden, window, cx| {
                     weak.update(cx, |this, cx| {
                         this.config.ui.show_left_panel = !hidden;
+                        // 窄窗口里手动拉开：本档位内不再自动收起这一栏。
+                        this.manual_left = !hidden && this.left_auto_hidden(window);
                         this.save_config(cx);
                         this.set_status(
                             if hidden {
@@ -1000,6 +1007,7 @@ impl AppView {
                             },
                             cx,
                         );
+                        cx.notify();
                     })
                     .ok();
                     true
@@ -1012,9 +1020,10 @@ impl AppView {
             let weak = weak.clone();
             let hidden = !config.ui.show_right_panel;
             cx.new(|cx| {
-                let mut toggle = IconToggle::right(hidden, move |hidden, _window, cx| {
+                let mut toggle = IconToggle::right(hidden, move |hidden, window, cx| {
                     weak.update(cx, |this, cx| {
                         this.config.ui.show_right_panel = !hidden;
+                        this.manual_right = !hidden && this.right_auto_hidden(window);
                         this.save_config(cx);
                         this.set_status(
                             if hidden {
@@ -1024,6 +1033,7 @@ impl AppView {
                             },
                             cx,
                         );
+                        cx.notify();
                     })
                     .ok();
                     true
@@ -1149,6 +1159,9 @@ impl AppView {
             primary,
             mode_override: forced,
             page,
+            panel_band: None,
+            manual_left: false,
+            manual_right: false,
             quick_settings_open: false,
             status: SharedString::from("就绪"),
             status_error: false,
@@ -1420,6 +1433,48 @@ impl AppView {
         });
         self.refresh_activity(window, cx);
         cx.notify();
+    }
+
+    // ---------------------------------------------------------------- 窄窗口收栏
+
+    /// 当前页与窗口宽度下，左栏是否该自动收起。
+    fn left_auto_hidden(&self, window: &Window) -> bool {
+        layout::auto_collapse(self.page == Page::Typing, self.window_width(window)).0
+    }
+
+    /// 当前页与窗口宽度下，右栏是否该自动收起。
+    fn right_auto_hidden(&self, window: &Window) -> bool {
+        layout::auto_collapse(self.page == Page::Typing, self.window_width(window)).1
+    }
+
+    fn window_width(&self, window: &Window) -> f32 {
+        window.viewport_size().width.as_f32()
+    }
+
+    /// 左栏最终是否显示：用户没有手动隐藏，且没被当前档位自动收起 (或在本档位手动拉开)。
+    pub fn left_visible(&self, window: &Window) -> bool {
+        self.config.ui.show_left_panel && (!self.left_auto_hidden(window) || self.manual_left)
+    }
+
+    /// 右栏最终是否显示，规则同 [`Self::left_visible`]。
+    pub fn right_visible(&self, window: &Window) -> bool {
+        self.config.ui.show_right_panel && (!self.right_auto_hidden(window) || self.manual_right)
+    }
+
+    /// 窗口跨过宽度档位 (或换页) 时清掉「手动拉开」：自动规则重新接管。
+    ///
+    /// 只清手动拉开、不动用户的显示 / 隐藏选择，所以拉宽后会恢复的恰好是
+    /// 「被自动收起」的那一栏，用户自己收起来的栏不会被强行打开。
+    fn sync_panel_band(&mut self, window: &Window) {
+        let band = (
+            self.left_auto_hidden(window),
+            self.right_auto_hidden(window),
+        );
+        if self.panel_band != Some(band) {
+            self.panel_band = Some(band);
+            self.manual_left = false;
+            self.manual_right = false;
+        }
     }
 
     /// 顶栏手动选深浅色：只改运行期，不落盘；之后不再跟随系统。
@@ -2977,6 +3032,14 @@ impl Render for AppView {
         {
             self.now = Instant::now();
         }
+        // 窄窗口自动收栏：先按当前宽度定档位，再让顶栏开关显示最终的显隐。
+        self.sync_panel_band(window);
+        let left_hidden = !self.left_visible(window);
+        let right_hidden = !self.right_visible(window);
+        self.left_toggle
+            .update(cx, |toggle, cx| toggle.set_hidden(left_hidden, cx));
+        self.right_toggle
+            .update(cx, |toggle, cx| toggle.set_hidden(right_hidden, cx));
         let content = match self.page {
             Page::Typing => typing_page(self, window, cx),
             Page::Articles => articles_page(self, window, cx),
@@ -3004,6 +3067,9 @@ impl Render for AppView {
                             .flex_1()
                             .min_h(px(0.))
                             .w_full()
+                            // 窄窗口里手动打开侧栏时内容可能比可用高度更高：裁在这一层，
+                            // 别让侧栏的字画到状态栏上。
+                            .overflow_hidden()
                             .bg(palette.body)
                             .child(content),
                     )

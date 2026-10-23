@@ -211,7 +211,7 @@ pub fn settings_page(
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let palette = app.palette;
-    let show_nav = app.config.ui.show_left_panel;
+    let show_nav = app.left_visible(window);
     // 打字那四组下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
     // 选中项每帧从配置同步一次：打字页的「快捷设置」也能改这几个值，两处不能各存一份。
