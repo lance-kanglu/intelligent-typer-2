@@ -37,7 +37,7 @@
 
 - [ ] `src/ai/mod.rs:172-220` + `src/pages/articles.rs:1189` — AI 请求无取消路径：每次尝试 180s 超时 × 最多 4 次 + 退避 sleep，全程 `ai.generating = true`，界面没有取消按钮，`_tasks`（`src/app.rs:872` 的 `retain`）也不回收未完成任务。网络异常时用户只能干等或杀进程。
 
-- [ ] 魔数散落，判定/布局阈值无常量、无出处：
+- [x] 魔数散落，判定/布局阈值无常量、无出处：
   - `src/app.rs:1188` `2200.0 + 字数 * 260.0` — 「打得慢才算不熟字词」的判定阈值；
   - `src/pages/typing.rs:402` `(viewport_h * 0.34).clamp(150., 320.)` — 录入区默认高度比例与上下限；
   - `src/pages/typing.rs:424-425` `600.0` 上限与 `ARTICLE_MIN_HEIGHT` 混用，`120.` 在 459/465 重复；

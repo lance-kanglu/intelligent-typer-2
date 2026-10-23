@@ -29,6 +29,11 @@ const NAV: Nav = Nav::new(
 /// 文章列表最多铺到这么高；再多的行在表格内部滚动。
 const ARTICLES_TABLE_MAX_HEIGHT: f32 = 320.;
 
+/// 「码表生成」里「单篇拟定字符数」的默认值。
+const DEFAULT_ARTICLES_PER: usize = 500;
+/// 一次「码表生成」最多写多少篇，避免把几千条词条全塞进文章库。
+const MAX_GENERATED_ARTICLES: usize = 200;
+
 /// 文章列表的一行：只留展示与排序要用的字段，避免每帧重新统计字数。
 #[derive(Clone)]
 pub struct ArticleRow {
@@ -962,7 +967,7 @@ impl AppView {
                 .iter()
                 .map(|article| article.chars().count())
                 .sum();
-            let default_per = 500usize;
+            let default_per = DEFAULT_ARTICLES_PER;
             let default_count = auto_article_count(chars, default_per).unwrap_or(1);
             let per_article = TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
             let articles = TextField::small(window, cx, format!("{default_count}"), "篇数");
@@ -1079,8 +1084,8 @@ impl AppView {
         if wanted > 0 && wanted < packed.len() {
             packed.truncate(wanted);
         }
-        if packed.len() > 200 {
-            packed.truncate(200);
+        if packed.len() > MAX_GENERATED_ARTICLES {
+            packed.truncate(MAX_GENERATED_ARTICLES);
         }
         if packed.is_empty() {
             self.set_status("没有可生成的词条", cx);

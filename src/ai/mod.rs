@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::config::{AiProvider, CoverageMode, ReasoningEffort};
 
+/// 重试退避基数：第 n 次重试等 800ms × 2^(n-1)，通过 `attempt.min(2)` 封顶到 3.2 秒。
+const RETRY_BACKOFF_MS: u64 = 800;
+
 /// 一次生成请求。
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -171,7 +174,9 @@ fn post_chat(provider: &AiProvider, body: &Value, droppable: &[&str]) -> Result<
     let mut fallback_body: Option<String> = None;
     for attempt in 0..4u32 {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(800 * (1 << attempt.min(2))));
+            std::thread::sleep(Duration::from_millis(
+                RETRY_BACKOFF_MS * (1 << attempt.min(2)),
+            ));
         }
         let payload = match &fallback_body {
             Some(text) => text.clone(),

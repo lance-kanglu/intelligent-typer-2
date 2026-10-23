@@ -42,6 +42,10 @@ pub const SECTION_ENV: &str = "ITYPER2_SECTION";
 /// 配置读取失败时常驻状态栏的提示：本次运行所有设置改动都不会落盘。
 const CONFIG_READ_ONLY_HINT: &str = "读取配置失败，本次运行不会保存任何设置";
 
+/// 判定「打得慢」的停留阈值：基准 2.2 秒，再按当前字词的字数每字加 0.26 秒。
+const SLOW_UNIT_BASE_MS: f64 = 2200.0;
+const SLOW_UNIT_PER_CHAR_MS: f64 = 260.0;
+
 /// 一次保存文章时，标题已经存在时的确认动作。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmAction {
@@ -1235,7 +1239,8 @@ impl AppView {
         let pos = session.pos;
         // 打得慢才打对的字词：同一位置停留超过阈值。
         if pos > previous_pos {
-            let threshold = 2200.0 + self.typing.last_unit.chars().count() as f64 * 260.0;
+            let threshold = SLOW_UNIT_BASE_MS
+                + self.typing.last_unit.chars().count() as f64 * SLOW_UNIT_PER_CHAR_MS;
             let spent = now
                 .saturating_duration_since(self.typing.pos_since)
                 .as_secs_f64();

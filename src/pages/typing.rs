@@ -23,6 +23,16 @@ use crate::ui::layout;
 /// 「快捷设置」面板的宽度：五组单选并排成五列，最长的「仅分词乱序时开启」也放得下。
 const QUICK_SETTINGS_WIDTH: f32 = 540.;
 
+/// 默认录入区高度：窗口高度的 34%，夹在 150~320px 之间。
+const INPUT_HEIGHT_RATIO: f32 = 0.34;
+const INPUT_DEFAULT_MIN_HEIGHT: f32 = 150.;
+const INPUT_DEFAULT_MAX_HEIGHT: f32 = 320.;
+/// 自定义模式下录入区本身的高度下限与上限。
+const INPUT_MIN_HEIGHT: f32 = 120.;
+const INPUT_MAX_HEIGHT: f32 = 600.;
+/// 自定义模式下文章区的高度上限：只作拖拽范围的天花板。
+const ARTICLE_PANEL_MAX_HEIGHT: f32 = 2000.;
+
 pub fn typing_page(
     app: &mut AppView,
     window: &mut Window,
@@ -399,7 +409,8 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
     let palette = app.palette;
     let viewport_h = window.viewport_size().height.as_f32();
     // 默认高度：按窗口高度的固定比例；自定义模式换成拖动记住的高度。
-    let default_h = (viewport_h * 0.34).clamp(150., 320.);
+    let default_h =
+        (viewport_h * INPUT_HEIGHT_RATIO).clamp(INPUT_DEFAULT_MIN_HEIGHT, INPUT_DEFAULT_MAX_HEIGHT);
     if app.config.ui.input_height_mode != InputHeightMode::Custom {
         return v_flex()
             .flex_1()
@@ -421,9 +432,12 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
     // 窗口再矮也不能让上限低于录入区自己的 120px 下限，否则 clamp 会把文章区吃光。
     let center_h = (viewport_h - layout::TOP_BAR_HEIGHT - layout::STATUS_BAR_HEIGHT).max(0.0);
     let max_input_h =
-        (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(layout::ARTICLE_MIN_HEIGHT, 600.0);
+        (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(layout::ARTICLE_MIN_HEIGHT, INPUT_MAX_HEIGHT);
     let saved = if app.config.ui.input_height > 0.0 {
-        app.config.ui.input_height.clamp(120., max_input_h)
+        app.config
+            .ui
+            .input_height
+            .clamp(INPUT_MIN_HEIGHT, max_input_h)
     } else {
         default_h
     };
@@ -456,13 +470,13 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                 })
                 .child(
                     resizable_panel()
-                        .size_range(px(120.)..px(2000.))
+                        .size_range(px(INPUT_MIN_HEIGHT)..px(ARTICLE_PANEL_MAX_HEIGHT))
                         .child(article_panel(app, window, cx)),
                 )
                 .child(
                     resizable_panel()
                         .size(px(saved))
-                        .size_range(px(120.)..px(max_input_h))
+                        .size_range(px(INPUT_MIN_HEIGHT)..px(max_input_h))
                         .child(input_panel(app, palette, cx)),
                 ),
         )
