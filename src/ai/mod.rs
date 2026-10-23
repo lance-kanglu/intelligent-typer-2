@@ -5,9 +5,9 @@
 //! `choices[0].message.content`)，不对服务商做任何特判；请求体里那几个「可以不发」
 //! 的字段被 400/422 顶回来时会自动摘掉重发一次。
 
-use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -187,7 +187,8 @@ pub fn fetch_models(provider: &AiProvider) -> Result<Vec<String>> {
         bail!("API Key 不能为空");
     }
     let url = provider.models_endpoint();
-    let mut resp = http().get(&url)
+    let mut resp = http()
+        .get(&url)
         .header(
             "Authorization",
             &format!("Bearer {}", provider.api_key.trim()),
@@ -263,7 +264,8 @@ fn post_chat(
             Some(text) => text.clone(),
             None => serde_json::to_string(body)?,
         };
-        let mut resp = match http().post(&url)
+        let mut resp = match http()
+            .post(&url)
             .header(
                 "Authorization",
                 &format!("Bearer {}", provider.api_key.trim()),
