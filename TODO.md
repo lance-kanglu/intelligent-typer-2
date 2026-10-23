@@ -68,7 +68,7 @@
 
 - [ ] `README.md:140` — 日志轮转描述不精确：实际只在**启动时**检查并轮转（`src/applog.rs:22-27`），`write()`（`src/applog.rs:37-55`）不看大小，单次长会话可超过 2MB 直到下次启动。另数据路径表漏了 `%APPDATA%\intelligent-typer-2\seed\`（`src/config.rs:40` 创建、`src/article/mod.rs:183-185` 写 `.seeded` 首启标记）。
 
-- [ ] `README.md:5,154` — 版本写法 `v2.2` 与 `Cargo.toml:3` 的 `2.2.0` 不完全一致；更新说明 `README.md:180,207` 混用 `v2.2`/`v2.1`/`v2.0.1`/`v2`。建议统一 `v2.2.0`。
+- [x] `README.md:5,154` — 版本写法 `v2.2` 与 `Cargo.toml:3` 的 `2.2.0` 不完全一致；更新说明 `README.md:180,207` 混用 `v2.2`/`v2.1`/`v2.0.1`/`v2`。建议统一 `v2.2.0`。
 
 - [x] `src/main.rs:99` — 启动路径 `expect("打开主窗口失败")`：release 是 `windows_subsystem = "windows"`，panic hook 只写日志，用户看不到任何界面就退出。建议弹系统错误框再退出。
 
