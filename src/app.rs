@@ -1770,7 +1770,7 @@ impl AppView {
         let directory = self.paths.articles.clone();
         let receiver = cx.prompt_for_new_path(&directory, Some(&suggested_name));
         cx.spawn(async move |this, cx| match receiver.await {
-            Ok(Ok(Some(path))) => match std::fs::write(&path, content.as_bytes()) {
+            Ok(Ok(Some(path))) => match crate::fsutil::write_atomic(&path, &content) {
                 Ok(()) => this
                     .update(cx, |this: &mut AppView, cx| {
                         this.set_status(format!("已导出到 {}", path.display()), cx);

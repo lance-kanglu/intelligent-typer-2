@@ -84,7 +84,7 @@
 
 - [x] `src/typing/engine.rs:166、271-278` — `error_units(&self)` 用 `RefCell` 做 memo：`borrow()` 与 `borrow_mut()` 紧邻使用，当前安全，但任何让 `compute_error_units` 链路再调 `error_units` 的改动都会运行时双重借用 panic，也让 `Session` 失去自动 `Send`。
 
-- [ ] 导出写盘用 `std::fs::write` 直写（`src/app.rs:1549、2216`）而非项目口径的 `fsutil::write_atomic`。目标是用户自选路径、风险低，但与全项目原子写不一致（可留注释说明例外原因）。
+- [x] 导出写盘用 `std::fs::write` 直写（`src/app.rs:1549、2216`）而非项目口径的 `fsutil::write_atomic`。目标是用户自选路径、风险低，但与全项目原子写不一致（可留注释说明例外原因）。
 
 - [ ] 测试覆盖缺口：`app.rs`(2637 行)、`panels.rs`、`pages/typing.rs`、`pages/settings.rs`、`theme.rs`、`icon_toggle.rs`、`ui/widgets.rs` 全部 0 测试；`Config::load/save` 的磁盘往返与「解析失败→备份」路径无测试（`src/config.rs:470-597` 只测了枚举标签与 serde 默认值）。核心纯逻辑覆盖很好（打字引擎 40、文章 34、码表 31、分词、AI 解析都有测试），缺的是配置 IO 与 UI 协调层——优先补 P1 里 config 读失败那条的测试。
 
