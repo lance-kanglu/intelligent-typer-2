@@ -92,6 +92,7 @@ fn parse(text: &str) -> Result<Entry> {
                 .filter_map(clean_meaning)
                 .collect::<Vec<_>>()
                 .join(" ");
+            let explanation = normalize_explanation(&explanation).trim().to_string();
             if pinyin.is_empty() && explanation.is_empty() {
                 None
             } else {
@@ -122,6 +123,179 @@ fn clean_meaning(meaning: &RawMeaning) -> Option<String> {
         "" | "◎" => text.to_string(),
         marker => format!("{marker} {text}"),
     })
+}
+
+/// 统一「释」里的编号与标点：`1. ` → `① `，全角圆括号按正文规则改半角。
+fn normalize_explanation(text: &str) -> String {
+    let numbered = normalize_numbering(text);
+    normalize_punctuation(&numbered)
+}
+
+/// 把列表编号换成带圈数字；编号前的分隔空格一并收掉，接在上一句后面。
+fn normalize_numbering(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let Some((marker, end)) = numbered_marker(&chars, index) else {
+            out.push(chars[index]);
+            index += 1;
+            continue;
+        };
+        while out.chars().last().is_some_and(|ch| ch.is_whitespace()) {
+            out.pop();
+        }
+        out.push(marker);
+        out.push(' ');
+        index = end;
+    }
+    out
+}
+
+/// 识别 `1. ` / `2、` / `3．` 这类编号，返回带圈数字与编号后的位置。
+fn numbered_marker(chars: &[char], index: usize) -> Option<(char, usize)> {
+    if index > 0 && !is_numbering_boundary(chars[index - 1]) {
+        return None;
+    }
+    let mut cursor = index;
+    let mut value = 0u32;
+    let mut digits = 0usize;
+    while cursor < chars.len() && digits < 2 {
+        let Some(digit) = chars[cursor].to_digit(10) else {
+            break;
+        };
+        value = value * 10 + digit;
+        cursor += 1;
+        digits += 1;
+    }
+    if digits == 0 || cursor >= chars.len() {
+        return None;
+    }
+    // 第三位还是数字：2024. 不是编号；紧跟着数字的 `.` 是小数点。
+    if chars[cursor].is_ascii_digit() {
+        return None;
+    }
+    if !matches!(chars[cursor], '.' | '．' | '、') {
+        return None;
+    }
+    let mut end = cursor + 1;
+    if end < chars.len() && chars[end].is_ascii_alphanumeric() {
+        return None;
+    }
+    let marker = circled_number(value)?;
+    while end < chars.len() && chars[end].is_whitespace() {
+        end += 1;
+    }
+    Some((marker, end))
+}
+
+fn is_numbering_boundary(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '。' | '！' | '？' | '；' | '：' | '，' | '、' | '”' | '」' | '』'
+        )
+}
+
+/// 1 ~ 20 对应 ① ~ ⑳；超出范围不转换。
+fn circled_number(value: u32) -> Option<char> {
+    if (1..=20).contains(&value) {
+        char::from_u32(0x2460 + value - 1)
+    } else {
+        None
+    }
+}
+
+/// 全角圆括号转半角，并与相邻文字留一个空格；弯引号统一成直角引号。
+fn normalize_punctuation(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '（' => {
+                let mut next = index + 1;
+                while next < chars.len() && chars[next].is_whitespace() {
+                    next += 1;
+                }
+                if needs_space_before_paren(out.chars().last()) {
+                    out.push(' ');
+                }
+                out.push('(');
+                index = next;
+            }
+            '）' => {
+                while out.chars().last().is_some_and(|ch| ch.is_whitespace()) {
+                    out.pop();
+                }
+                out.push(')');
+                if index + 1 < chars.len()
+                    && !chars[index + 1].is_whitespace()
+                    && !is_punctuation(chars[index + 1])
+                {
+                    out.push(' ');
+                }
+                index += 1;
+            }
+            '“' => {
+                out.push('「');
+                let mut next = index + 1;
+                while next < chars.len() && chars[next].is_whitespace() {
+                    next += 1;
+                }
+                index = next;
+            }
+            '”' => {
+                while out.chars().last().is_some_and(|ch| ch.is_whitespace()) {
+                    out.pop();
+                }
+                out.push('」');
+                index += 1;
+            }
+            ch => {
+                out.push(ch);
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+fn needs_space_before_paren(prev: Option<char>) -> bool {
+    prev.is_some_and(|ch| !ch.is_whitespace() && !is_punctuation(ch))
+}
+
+fn is_punctuation(ch: char) -> bool {
+    ch.is_ascii_punctuation()
+        || matches!(
+            ch,
+            '。' | '，'
+                | '、'
+                | '；'
+                | '：'
+                | '？'
+                | '！'
+                | '…'
+                | '—'
+                | '～'
+                | '·'
+                | '‘'
+                | '’'
+                | '“'
+                | '”'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+                | '《'
+                | '》'
+                | '【'
+                | '】'
+                | '〈'
+                | '〉'
+        )
 }
 
 /// 剥掉释义开头的「拼音 + 注音」：`dí ㄉㄧˊ 真实，实在。` → `真实，实在。`。
@@ -378,5 +552,34 @@ mod tests {
             "按（甲）处理",
             "括号里有汉字时是正文，不能删"
         );
+    }
+
+    #[test]
+    fn normalizes_numbering_and_parentheses_like_the_spec() {
+        assert_eq!(
+            normalize_explanation("1. 见“盼” 2. 见“盼 2 ” 3. 以愉快或满足的心情期待。"),
+            "① 见「盼」② 见「盼 2」③ 以愉快或满足的心情期待。"
+        );
+        assert_eq!(
+            normalize_explanation(
+                "① 穿（衣） ② 接触，挨上。③ 使接触别的事物，使附在别的物体上。④ 下落，来源。⑤ 派遣。⑥ 公文用语，表示命令的口气。"
+            ),
+            "① 穿 (衣) ② 接触，挨上。③ 使接触别的事物，使附在别的物体上。④ 下落，来源。⑤ 派遣。⑥ 公文用语，表示命令的口气。"
+        );
+        assert_eq!(
+            normalize_punctuation("见（ 衣 ）"),
+            "见 (衣)",
+            "括号内侧不留空格"
+        );
+        assert_eq!(
+            normalize_punctuation("穿（衣），走。"),
+            "穿 (衣)，走。",
+            "右括号后是标点时不加空格"
+        );
+    }
+
+    #[test]
+    fn numbering_leaves_decimals_and_long_numbers_alone() {
+        assert_eq!(normalize_numbering("3.14 和 2024.10"), "3.14 和 2024.10");
     }
 }

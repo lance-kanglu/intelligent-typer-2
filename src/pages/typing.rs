@@ -689,53 +689,59 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
         .bg(palette.nav)
         .border_l_1()
         .border_color(palette.border)
-        .px(px(12.))
-        .py(px(12.))
-        .gap(px(8.))
-        .child(panel_title("实时数据", palette))
-        .when(rows.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child("开始打字后这里显示统计数据"),
-            )
-        })
-        .children(rows.into_iter().map(|(label, value, color)| {
-            h_flex()
+        .pt(px(12.))
+        .child(
+            v_flex()
                 .w_full()
-                .justify_between()
-                .text_xs()
-                .child(div().text_color(palette.muted).child(label))
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(color)
-                        .child(value),
-                )
-                .into_any_element()
-        }))
-        .when_some(metrics, |this, _| {
-            this.child(
-                v_flex()
-                    .w_full()
-                    .gap(px(8.))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
+                .flex_shrink_0()
+                .px(px(12.))
+                .pb(px(10.))
+                .gap(px(8.))
+                .child(panel_title("实时数据", palette))
+                .when(rows.is_empty(), |this| {
+                    this.child(
+                        div()
                             .text_xs()
-                            .child(div().text_color(palette.muted).child("进度"))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(palette.accent_bright)
-                                    .child(format!("{percent:.1}%")),
-                            ),
+                            .text_color(palette.muted)
+                            .child("开始打字后这里显示统计数据"),
                     )
-                    .child(app.progress.clone()),
-            )
-        })
+                })
+                .children(rows.into_iter().map(|(label, value, color)| {
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .text_xs()
+                        .child(div().text_color(palette.muted).child(label))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(color)
+                                .child(value),
+                        )
+                        .into_any_element()
+                }))
+                .when_some(metrics, |this, _| {
+                    this.child(
+                        v_flex()
+                            .w_full()
+                            .gap(px(8.))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .text_xs()
+                                    .child(div().text_color(palette.muted).child("进度"))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(palette.accent_bright)
+                                            .child(format!("{percent:.1}%")),
+                                    ),
+                            )
+                            .child(app.progress.clone()),
+                    )
+                }),
+        )
         .child(online_explanation_section(app, palette, cx))
         .into_any_element()
 }
@@ -758,6 +764,8 @@ fn online_explanation_section(
         .flex_1()
         .min_h(px(0.))
         .gap(px(6.))
+        .px(px(12.))
+        .pb(px(12.))
         .overflow_y_scroll()
         .track_scroll(&app.online.scroll);
     match &app.online.status {
@@ -782,7 +790,7 @@ fn online_explanation_section(
                     if reading.pinyin.is_empty() && reading.explanation.is_empty() {
                         continue;
                     }
-                    body = body.child(online_reading_row(
+                    body = body.child(online_reading_block(
                         &reading.pinyin,
                         &reading.explanation,
                         chip_bg,
@@ -802,11 +810,16 @@ fn online_explanation_section(
         .w_full()
         .flex_1()
         .min_h(px(0.))
-        .pt(px(10.))
         .border_t_1()
         .border_color(palette.border)
-        .gap(px(6.))
-        .child(panel_title("在线解释", palette))
+        .child(
+            div()
+                .w_full()
+                .px(px(12.))
+                .pt(px(10.))
+                .pb(px(6.))
+                .child(panel_title("在线解释", palette)),
+        )
         .child(body);
     if let Some(url) = app
         .online
@@ -833,35 +846,58 @@ fn online_hint(text: &'static str, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// 一条读音：「音 + 拼音」与「释 + 解释」排在同一行，解释自然换行。
-fn online_reading_row(
+/// 一条读音：「音 + 拼音」一行，「释 + 解释」另起一行；多条读音各自成块。
+fn online_reading_block(
     pinyin: &str,
     explanation: &str,
     chip_bg: Hsla,
     accent: Hsla,
     text_color: Hsla,
 ) -> AnyElement {
-    let mut row = h_flex().w_full().items_start().gap(px(4.));
+    let mut block = v_flex().w_full().items_start().gap(px(2.));
     if !pinyin.is_empty() {
-        row = row.child(online_chip("音", chip_bg, accent)).child(
-            div()
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(text_color)
-                .child(pinyin.to_string()),
-        );
+        block = block.child(online_reading_line(
+            "音", pinyin, chip_bg, accent, text_color, false,
+        ));
     }
     if !explanation.is_empty() {
-        row = row.child(online_chip("释", chip_bg, accent)).child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_xs()
-                .text_color(text_color)
-                .child(explanation.to_string()),
-        );
+        block = block.child(online_reading_line(
+            "释",
+            explanation,
+            chip_bg,
+            accent,
+            text_color,
+            true,
+        ));
     }
-    row.into_any_element()
+    block.into_any_element()
+}
+
+fn online_reading_line(
+    label: &'static str,
+    value: &str,
+    chip_bg: Hsla,
+    accent: Hsla,
+    text_color: Hsla,
+    grow: bool,
+) -> AnyElement {
+    let content = div()
+        .min_w(px(0.))
+        .text_xs()
+        .text_color(text_color)
+        .child(value.to_string());
+    let content = if grow {
+        content.flex_1()
+    } else {
+        content.flex_shrink_0()
+    };
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(4.))
+        .child(online_chip(label, chip_bg, accent))
+        .child(content)
+        .into_any_element()
 }
 
 fn online_chip(label: &'static str, background: Hsla, color: Hsla) -> AnyElement {
