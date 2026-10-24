@@ -233,6 +233,9 @@ fn prompt_section(app: &AppView) -> AnyElement {
         .into_any_element()
 }
 
+/// 次级正文统一灰色 (#737373)：在线解释正文、不熟字词里本次没打错的词。
+const SUBTLE_TEXT: u32 = 0x737373;
+
 /// 「不熟字词」与「在线解释」共用的小字卡底色：比侧栏底色略深 / 略浅，不抢文字。
 fn soft_chip_bg(app: &AppView) -> Hsla {
     if app.mode.is_dark() {
@@ -254,12 +257,13 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
         })
         .map(|article| article.content.split_whitespace().collect())
         .unwrap_or_default();
-    // 本次会话里打错过的词用 danger，其余累积下来的用 warning。
+    // 本次会话里打错过的词用 danger，其余累积下来的用次级灰。
+    let subtle_text: Hsla = rgb(SUBTLE_TEXT).into();
     let word_color = |word: &str| {
         if app.typing.noted_errors.contains(word) {
             palette.danger
         } else {
-            palette.warning
+            subtle_text
         }
     };
     let chip_bg = soft_chip_bg(app);
@@ -748,16 +752,13 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
 
 // ---------------------------------------------------------------- 在线解释
 
-/// 「在线解释」正文的固定灰色；「音」「释」小字卡另用主题色。
-const ONLINE_TEXT: u32 = 0x737373;
-
 fn online_explanation_section(
     app: &AppView,
     palette: Palette,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let chip_bg = soft_chip_bg(app);
-    let text_color: Hsla = rgb(ONLINE_TEXT).into();
+    let text_color: Hsla = rgb(SUBTLE_TEXT).into();
     let mut body = v_flex()
         .id("online-explanation-body")
         .w_full()
