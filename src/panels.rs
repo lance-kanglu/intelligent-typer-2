@@ -4,6 +4,7 @@
 //! [`AppView`] 上，从 app.rs 拆出来是为了让那个文件只留跨域的核心。
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui_kit::*;
@@ -14,7 +15,7 @@ use crate::article::{Article, ArticleSource, OrderMode};
 use crate::config::{
     AiCacheKey, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
 };
-use crate::online::Entry;
+use crate::online::{self, Entry};
 use crate::pages::articles::AnalysisRow;
 use crate::pages::settings::PendingAi;
 use crate::typing::HintMode;
@@ -114,8 +115,9 @@ pub struct OnlinePanel {
     pub entry: Option<Entry>,
     /// 标题以下解释内容的滚动位置。
     pub scroll: ScrollHandle,
-    /// 查过的词条按字词缓存，来回打同一个字词时不再发请求。
+    /// 查过的词条按字词缓存；也落盘到 `cache_dir`，重启后仍然有效。
     cache: HashMap<String, Entry>,
+    cache_dir: PathBuf,
     /// 已进入防抖的字词与它第一次出现的时刻。
     pub(crate) pending: Option<(String, Instant)>,
     /// 请求序号：连续换字词时只认最后一次的结果。
@@ -132,16 +134,26 @@ pub enum OnlineStatus {
     Error(String),
 }
 
-/// 缓存上限：够覆盖一篇文章里的常用字词；超过就整体清空，不做 LRU。
-const ONLINE_CACHE_LIMIT: usize = 128;
-
 impl OnlinePanel {
+    pub(crate) fn new(cache_dir: PathBuf) -> Self {
+        Self {
+            cache_dir,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         matches!(self.status, OnlineStatus::Idle)
     }
 
-    pub(crate) fn cached(&self, query: &str) -> Option<Entry> {
-        self.cache.get(query).cloned()
+    /// 先查内存，再查磁盘；命中的结果会重新放回内存。
+    pub(crate) fn lookup(&mut self, query: &str) -> Option<Entry> {
+        if let Some(entry) = self.cache.get(query).cloned() {
+            return Some(entry);
+        }
+        let entry = online::load_cached(&self.cache_dir, query)?;
+        self.cache.insert(query.to_string(), entry.clone());
+        Some(entry)
     }
 
     fn scroll_to_top(&self) {
@@ -186,15 +198,16 @@ impl OnlinePanel {
         }
         match result {
             Ok(entry) => {
-                if self.cache.len() >= ONLINE_CACHE_LIMIT {
-                    self.cache.clear();
-                }
                 self.cache.insert(query.to_string(), entry.clone());
+                if let Err(error) = online::save_cached(&self.cache_dir, query, &entry) {
+                    crate::applog::write(&format!("[错误] 写入释义缓存失败 ({query})：{error}"));
+                }
                 self.entry = Some(entry);
                 self.status = OnlineStatus::Ready;
                 self.scroll_to_top();
             }
             Err(message) => {
+                crate::applog::write(&format!("[错误] 查询在线解释失败 ({query})：{message}"));
                 self.entry = None;
                 self.status = OnlineStatus::Error(message);
             }
@@ -636,6 +649,7 @@ impl QuickSettings {
 pub struct SettingsPanel {
     pub config_field: TextField,
     pub articles_field: TextField,
+    pub explain_cache_field: TextField,
     pub dict_field: TextField,
     pub font_select: Entity<GradientSelect>,
     /// 「文章字词」：正常顺序 / 简单乱序 / 分词乱序。
@@ -656,6 +670,8 @@ pub struct SettingsPanel {
     pub copy_config: Entity<GradientButton>,
     pub open_articles: Entity<GradientButton>,
     pub copy_articles: Entity<GradientButton>,
+    pub open_explain_cache: Entity<GradientButton>,
+    pub copy_explain_cache: Entity<GradientButton>,
     pub browse_dict: Entity<GradientButton>,
     /// 「自动探测」：清掉手动选的路径，按小狼毫的设定重找一张码表。
     pub auto_dict: Entity<GradientButton>,
@@ -681,6 +697,12 @@ impl SettingsPanel {
             cx,
             crate::config::native_path(&paths.articles),
             "文章目录",
+        );
+        let explain_cache_field = TextField::disabled(
+            window,
+            cx,
+            crate::config::native_path(&paths.explain_cache),
+            "释义缓存目录",
         );
         let dict_field = TextField::readonly(
             window,
@@ -710,6 +732,18 @@ impl SettingsPanel {
             let path = crate::config::native_path(&paths.articles);
             sk_button(cx, weak.clone(), "复制", move |this, _window, cx| {
                 this.copy_text(path.clone(), "文章目录", cx)
+            })
+        };
+        let open_explain_cache = {
+            let path = paths.explain_cache.clone();
+            sk_button(cx, weak.clone(), "打开", move |this, _window, cx| {
+                this.open_path(path.clone(), cx)
+            })
+        };
+        let copy_explain_cache = {
+            let path = crate::config::native_path(&paths.explain_cache);
+            sk_button(cx, weak.clone(), "复制", move |this, _window, cx| {
+                this.copy_text(path.clone(), "释义缓存目录", cx)
             })
         };
         let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, window, cx| {
@@ -782,6 +816,7 @@ impl SettingsPanel {
         Self {
             config_field,
             articles_field,
+            explain_cache_field,
             dict_field,
             font_select,
             order_select,
@@ -796,6 +831,8 @@ impl SettingsPanel {
             copy_config,
             open_articles,
             copy_articles,
+            open_explain_cache,
+            copy_explain_cache,
             browse_dict,
             auto_dict,
             reload_dict,

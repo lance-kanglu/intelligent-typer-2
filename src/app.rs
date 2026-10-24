@@ -610,6 +610,7 @@ impl AppView {
                 config: root.join("config.json"),
                 seed: root.join("seed"),
                 schemas: root.join("schemas"),
+                explain_cache: root.join("explain-cache"),
                 root,
             }
         });
@@ -665,6 +666,7 @@ impl AppView {
             progress,
         } = build_panels(weak.clone(), window, cx, &config, &paths);
         let last_article = config.last_article.clone();
+        let explain_cache = paths.explain_cache.clone();
         let mut this = Self {
             paths,
             config,
@@ -714,7 +716,7 @@ impl AppView {
             article: None,
             session: None,
             typing,
-            online: OnlinePanel::default(),
+            online: OnlinePanel::new(explain_cache),
             quick_settings,
             editor,
             ai,
@@ -1305,7 +1307,7 @@ impl AppView {
             return;
         };
         if self.online.query != unit {
-            if let Some(entry) = self.online.cached(&unit) {
+            if let Some(entry) = self.online.lookup(&unit) {
                 self.online.show(unit, entry);
                 cx.notify();
                 return;

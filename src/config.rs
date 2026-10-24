@@ -25,6 +25,8 @@ pub struct Paths {
     pub config: PathBuf,
     pub seed: PathBuf,
     pub schemas: PathBuf,
+    /// 在线解释的本地缓存：一个词条一个 JSON 文件，不设上限。
+    pub explain_cache: PathBuf,
 }
 
 impl Paths {
@@ -35,7 +37,8 @@ impl Paths {
         let articles = root.join("articles");
         let seed = root.join("seed");
         let schemas = root.join("schemas");
-        for dir in [&root, &articles, &seed, &schemas] {
+        let explain_cache = root.join("explain-cache");
+        for dir in [&root, &articles, &seed, &schemas, &explain_cache] {
             fs::create_dir_all(dir).with_context(|| format!("创建目录失败: {}", dir.display()))?;
         }
         Ok(Self {
@@ -44,6 +47,7 @@ impl Paths {
             articles,
             seed,
             schemas,
+            explain_cache,
         })
     }
 }
@@ -521,6 +525,7 @@ mod tests {
             articles: root.join("articles"),
             seed: root.join("seed"),
             schemas: root.join("schemas"),
+            explain_cache: root.join("explain-cache"),
             root,
         }
     }

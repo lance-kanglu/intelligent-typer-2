@@ -773,16 +773,10 @@ fn online_explanation_section(
             body = body.child(online_hint("打字时这里显示当前字词的解释", text_color));
         }
         OnlineStatus::Loading => {
-            body = body.child(online_hint("正在查询…", text_color));
+            body = body.child(online_hint("暂无释义", text_color));
         }
-        OnlineStatus::Error(message) => {
-            body = body.child(
-                div()
-                    .w_full()
-                    .text_xs()
-                    .text_color(text_color)
-                    .child(format!("查询失败：{message}")),
-            );
+        OnlineStatus::Error(_) => {
+            body = body.child(online_hint("暂无释义", text_color));
         }
         OnlineStatus::Ready => match &app.online.entry {
             Some(entry) if !entry.readings.is_empty() => {
@@ -800,7 +794,7 @@ fn online_explanation_section(
                 }
             }
             _ => {
-                body = body.child(online_hint("没有找到解释", text_color));
+                body = body.child(online_hint("暂无释义", text_color));
             }
         },
     }

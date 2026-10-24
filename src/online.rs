@@ -8,11 +8,12 @@
 //! `meanings[].extras` 是例句，不取；部分条目的 `text` 开头还混着
 //! 「dí ㄉㄧˊ 」这样的读音前缀，也在这里剥掉，免得和「音」一行重复。
 
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::article::chars::is_han;
 
@@ -30,17 +31,56 @@ static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
 });
 
 /// 一个词条：几条读音，以及双击时打开的来源页。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub readings: Vec<Reading>,
     pub source_url: Option<String>,
 }
 
 /// 一条读音：拼音 + 对应的全部释义 (已去掉例句与句首读音)。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     pub pinyin: String,
     pub explanation: String,
+}
+
+/// 落盘缓存的一条记录：带上原始查询词，文件名冲突或旧数据都能校验。
+#[derive(Serialize, Deserialize)]
+struct CachedEntry {
+    query: String,
+    entry: Entry,
+}
+
+/// 读本地缓存；没有文件、文件损坏或查询词对不上都当作未命中。
+pub fn load_cached(cache_dir: &Path, query: &str) -> Option<Entry> {
+    let text = std::fs::read_to_string(cache_path(cache_dir, query)).ok()?;
+    let cached: CachedEntry = serde_json::from_str(&text).ok()?;
+    (cached.query == query).then_some(cached.entry)
+}
+
+/// 写本地缓存：一个查询一个文件，覆盖写；失败不影响本次显示。
+pub fn save_cached(cache_dir: &Path, query: &str, entry: &Entry) -> Result<()> {
+    let cached = CachedEntry {
+        query: query.to_string(),
+        entry: entry.clone(),
+    };
+    let text = serde_json::to_string_pretty(&cached).context("序列化释义缓存失败")?;
+    crate::fsutil::write_atomic(&cache_path(cache_dir, query), &text)
+}
+
+/// 文件名用查询词的 UTF-8 十六进制，避开 Windows 文件名的非法字符与大小写歧义。
+fn cache_path(cache_dir: &Path, query: &str) -> PathBuf {
+    cache_dir.join(format!("{}.json", hex_encode(query)))
+}
+
+fn hex_encode(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 /// 查询一个汉字或词语。
@@ -60,10 +100,12 @@ pub fn fetch(query: &str) -> Result<Entry> {
         .body_mut()
         .read_to_string()
         .context("读取在线解释响应失败")?;
-    if !(200..300).contains(&status) {
-        bail!("在线解释服务返回 HTTP {status}");
+    if (200..300).contains(&status) {
+        parse(&text)
+    } else {
+        // 404 也可能是合法的「未收录」，由 parse 按 NOT_FOUND 转成空词条。
+        parse(&text).with_context(|| format!("在线解释服务返回 HTTP {status}"))
     }
-    parse(&text)
 }
 
 /// 解析接口响应，只保留「音」与「释」。
@@ -71,11 +113,15 @@ fn parse(text: &str) -> Result<Entry> {
     let envelope: Envelope = serde_json::from_str(text)
         .with_context(|| format!("在线解释响应不是合法 JSON：{}", truncate(text, 200)))?;
     if !envelope.ok {
-        let message = envelope
-            .error
-            .map(|error| error.message)
-            .filter(|message| !message.trim().is_empty())
-            .unwrap_or_else(|| "在线解释服务返回失败".to_string());
+        let error = envelope.error.unwrap_or_default();
+        if error.code == "NOT_FOUND" {
+            return Ok(Entry::default());
+        }
+        let message = if error.message.trim().is_empty() {
+            "在线解释服务返回失败".to_string()
+        } else {
+            error.message
+        };
         bail!("{message}");
     }
     let raw = envelope
@@ -432,8 +478,10 @@ struct RawMeaning {
     text: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct RawError {
+    #[serde(default)]
+    code: String,
     #[serde(default)]
     message: String,
 }
@@ -441,6 +489,16 @@ struct RawError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "intelligent-typer-2-online-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn parses_readings_and_drops_examples_and_reading_prefix() {
@@ -528,6 +586,43 @@ mod tests {
         }"#;
         let error = parse(text).expect_err("ok=false 应当报错");
         assert_eq!(error.to_string(), "只支持汉字或由汉字组成的词语。");
+    }
+
+    #[test]
+    fn not_found_is_an_empty_entry() {
+        let text = r#"{
+            "ok": false,
+            "error": {"code": "NOT_FOUND", "message": "未收录这个词。"}
+        }"#;
+        assert_eq!(parse(text).unwrap(), Entry::default());
+    }
+
+    #[test]
+    fn disk_cache_round_trips_success_and_negative_entries() {
+        let dir = temp_dir("cache");
+        let entry = Entry {
+            readings: vec![Reading {
+                pinyin: "pàn".into(),
+                explanation: "① 见「盼」".into(),
+            }],
+            source_url: Some("https://example.com/zi-30460".into()),
+        };
+        assert_eq!(load_cached(&dir, "盼"), None);
+        save_cached(&dir, "盼", &entry).unwrap();
+        assert_eq!(load_cached(&dir, "盼"), Some(entry));
+        assert_eq!(
+            load_cached(&dir, "望"),
+            None,
+            "不同查询词不能命中别人的缓存"
+        );
+
+        save_cached(&dir, "不存在的词", &Entry::default()).unwrap();
+        assert_eq!(
+            load_cached(&dir, "不存在的词"),
+            Some(Entry::default()),
+            "查不到也要缓存，避免反复请求"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

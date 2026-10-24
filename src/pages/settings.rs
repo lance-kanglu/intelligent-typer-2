@@ -292,7 +292,7 @@ pub fn settings_page(
 fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> AnyElement {
     section(
         "路径",
-        "配置文件与文章目录由程序维护，码表支持 Rime 的 .yaml 词典或 .zip 方案",
+        "配置文件、文章目录与释义缓存由程序维护，码表支持 Rime 的 .yaml 词典或 .zip 方案",
         palette,
     )
     .child(div().mt(px(BLOCK_GAP_FIRST)).child(path_row(
@@ -311,6 +311,15 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
         vec![
             app.settings.open_articles.clone().into_any_element(),
             app.settings.copy_articles.clone().into_any_element(),
+        ],
+    )))
+    .child(div().mt(px(BLOCK_GAP)).child(path_row(
+        "释义缓存",
+        &app.settings.explain_cache_field,
+        palette,
+        vec![
+            app.settings.open_explain_cache.clone().into_any_element(),
+            app.settings.copy_explain_cache.clone().into_any_element(),
         ],
     )))
     .child(div().mt(px(BLOCK_GAP)).child(path_row(
