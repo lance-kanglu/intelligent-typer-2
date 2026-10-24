@@ -504,7 +504,7 @@ fn article_editor_section(app: &AppView, palette: Palette) -> AnyElement {
                                 palette,
                             ))
                             .child(stat_row(
-                                "其他字符",
+                                "其他汉字",
                                 &format!("{:.1}%", stats.percentages.2),
                                 palette.warning,
                                 palette,

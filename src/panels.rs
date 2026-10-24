@@ -24,7 +24,7 @@ pub struct EditorStats {
     pub chars: usize,
     pub words: usize,
     pub paragraphs: usize,
-    /// 一级字表 / 二级字表 / 其他字符的百分比。
+    /// 一级字表 / 二级字表 / 其他汉字的百分比。
     pub percentages: (f32, f32, f32),
 }
 

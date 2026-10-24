@@ -128,7 +128,7 @@ impl Article {
         self.lines().iter().filter(|line| !line.is_empty()).count()
     }
 
-    /// 成分统计 (一级字表 / 二级字表 / 其他)。
+    /// 成分统计 (一级字表 / 二级字表 / 其他汉字，只数汉字)。
     pub fn composition(&self) -> Composition {
         chars::composition(&self.content)
     }

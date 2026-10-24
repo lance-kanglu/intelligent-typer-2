@@ -107,7 +107,7 @@ fn info_row(label: &'static str, value: String, palette: Palette, wrap: bool) ->
         .into_any_element()
 }
 
-/// 「成分」那一行：只剩三个百分数，按一级 / 二级 / 其他分别用主题色、success、warning。
+/// 「成分」那一行：只剩三个百分数，按一级 / 二级 / 其他汉字分别用主题色、success、warning。
 fn composition_row(article: &crate::article::Article, palette: Palette) -> AnyElement {
     let (level1, level2, other) = article.composition().percentages();
     h_flex()
