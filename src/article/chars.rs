@@ -67,7 +67,10 @@ impl Composition {
         }
         let p1 = self.level1 as f32 * 100.0 / total as f32;
         let p2 = self.level2 as f32 * 100.0 / total as f32;
-        (p1, p2, 100.0 - p1 - p2)
+        let other = 100.0 - p1 - p2;
+        // f32 的除法可能让 p1 + p2 比 100 大一点点，残差会变成 -1e-6；
+        // `{:.1}` 会把它格式化成刺眼的「-0.0%」，这里统一夹成 +0.0。
+        (p1, p2, if other > 0.0 { other } else { 0.0 })
     }
 }
 
@@ -135,6 +138,20 @@ mod tests {
         assert!(!is_han('A'));
         assert!(!is_han('，'));
         assert!(!is_han(' '));
+    }
+
+    /// 一级 + 二级刚好覆盖全部汉字时，f32 残差不能显示成「-0.0%」。
+    #[test]
+    fn percentages_never_show_negative_zero() {
+        // 5/6 与 1/6 的 f32 表示相加会略微超过 100，残差约 -1.9e-6。
+        let c = Composition {
+            level1: 5,
+            level2: 1,
+            other: 0,
+        };
+        let (_, _, other) = c.percentages();
+        assert_eq!(format!("{other:.1}%"), "0.0%");
+        assert!(!other.is_sign_negative(), "残差不能是负零");
     }
 
     /// 成分只数汉字：三种「文章字词」模式下，同一篇正文的汉字成分应当一致。
