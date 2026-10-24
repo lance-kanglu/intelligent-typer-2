@@ -9,6 +9,7 @@
 
 mod dom;
 mod page;
+mod rate_limit;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -65,6 +66,10 @@ static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .build()
         .new_agent()
 });
+
+/// 全局上游请求节流：每秒最多发出 1 次请求，重试也计入。
+static THROTTLE: LazyLock<rate_limit::Throttle> =
+    LazyLock::new(|| rate_limit::Throttle::new(rate_limit::MIN_INTERVAL));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueryKind {
@@ -236,6 +241,8 @@ fn url_path(url: &str) -> &str {
 fn fetch_page(url: &str) -> Result<PageResponse> {
     let mut last_error = String::new();
     for attempt in 0..2 {
+        // 每次真正发请求前先排队；首次请求与失败重试都算一次上游请求。
+        THROTTLE.wait();
         let mut request = HTTP.get(url);
         for (name, value) in REQUEST_HEADERS {
             request = request.header(*name, *value);
