@@ -52,10 +52,25 @@ struct CachedEntry {
 }
 
 /// 读本地缓存；没有文件、文件损坏或查询词对不上都当作未命中。
+///
+/// 旧缓存可能是在修正机制之前写下的，读取时再过一遍规范化，保证界面与
+/// 磁盘里的修正规则一致。
 pub fn load_cached(cache_dir: &Path, query: &str) -> Option<Entry> {
     let text = std::fs::read_to_string(cache_path(cache_dir, query)).ok()?;
     let cached: CachedEntry = serde_json::from_str(&text).ok()?;
-    (cached.query == query).then_some(cached.entry)
+    if cached.query != query {
+        return None;
+    }
+    Some(normalize_entry(cached.entry))
+}
+
+fn normalize_entry(mut entry: Entry) -> Entry {
+    for reading in &mut entry.readings {
+        reading.explanation = normalize_explanation(&reading.explanation)
+            .trim()
+            .to_string();
+    }
+    entry
 }
 
 /// 写本地缓存：一个查询一个文件，覆盖写；失败不影响本次显示。
@@ -174,7 +189,8 @@ fn clean_meaning(meaning: &RawMeaning) -> Option<String> {
 /// 统一「释」里的编号与标点：`1. ` → `① `，全角圆括号按正文规则改半角。
 fn normalize_explanation(text: &str) -> String {
     let numbered = normalize_numbering(text);
-    normalize_punctuation(&numbered)
+    // 词典里用项目符号「•」分条，UI 统一改成间隔号「·」。
+    normalize_punctuation(&numbered).replace('•', "·")
 }
 
 /// 把列表编号换成带圈数字；编号前的分隔空格一并收掉，接在上一句后面。
@@ -551,6 +567,22 @@ mod tests {
         );
     }
 
+    /// 项目符号替换属于通用修正，网络结果与缓存读取都走同一条路径。
+    #[test]
+    fn parse_replaces_bullets_too() {
+        let text = r#"{
+            "ok": true,
+            "result": {
+                "readings": [{
+                    "pinyin": "jiǎ",
+                    "meanings": [{"marker": "①", "text": "甲 • 乙"}]
+                }]
+            }
+        }"#;
+        let entry = parse(text).expect("响应可解析");
+        assert_eq!(entry.readings[0].explanation, "① 甲 · 乙");
+    }
+
     #[test]
     fn drops_english_only_meanings_and_keeps_readings_with_pinyin() {
         let text = r#"{
@@ -626,6 +658,22 @@ mod tests {
     }
 
     #[test]
+    fn old_cache_explanation_is_normalized_on_load() {
+        let dir = temp_dir("old-cache");
+        let old = Entry {
+            readings: vec![Reading {
+                pinyin: "jiǎ".into(),
+                explanation: "① 甲 • 乙".into(),
+            }],
+            source_url: None,
+        };
+        save_cached(&dir, "甲", &old).unwrap();
+        let loaded = load_cached(&dir, "甲").expect("旧缓存可读");
+        assert_eq!(loaded.readings[0].explanation, "① 甲 · 乙");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn strips_pinyin_and_zhuyin_but_not_markers() {
         assert_eq!(
             strip_reading_prefix("dí ㄉㄧˊ 真实，实在。"),
@@ -671,6 +719,7 @@ mod tests {
             "穿 (衣)，走。",
             "右括号后是标点时不加空格"
         );
+        assert_eq!(normalize_explanation("甲•乙•丙"), "甲·乙·丙");
     }
 
     #[test]
