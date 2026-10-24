@@ -1327,6 +1327,11 @@ impl AppView {
         if elapsed < ONLINE_DEBOUNCE {
             return;
         }
+        // 同一时刻只保留一个在途请求：限流器会让后发的请求排队，这里继续发
+        // 只会把已经翻过去的字词也塞进队列，白白占用每秒一次的名额。
+        if self.online.in_flight.is_some() {
+            return;
+        }
         let token = self.online.begin(&unit);
         let query = unit;
         let work_query = query.clone();

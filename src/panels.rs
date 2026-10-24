@@ -122,6 +122,8 @@ pub struct OnlinePanel {
     pub(crate) pending: Option<(String, Instant)>,
     /// 请求序号：连续换字词时只认最后一次的结果。
     pub(crate) token: u64,
+    /// 正在后台进行的请求序号；非空时不再发新请求，避免限流器后面排队积压。
+    pub(crate) in_flight: Option<u64>,
 }
 
 /// 「在线解释」的三种结果状态。
@@ -177,6 +179,7 @@ impl OnlinePanel {
         self.entry = None;
         self.status = OnlineStatus::Loading;
         self.pending = None;
+        self.in_flight = Some(self.token);
         self.scroll_to_top();
         self.token
     }
@@ -193,6 +196,10 @@ impl OnlinePanel {
 
     /// 请求结束：序号或字词已经过期就丢弃，避免旧响应覆盖新字词。
     pub(crate) fn finish(&mut self, token: u64, query: &str, result: Result<Entry, String>) {
+        // 只清掉自己这一笔；reset 后又发起的新请求不能被旧结果放行。
+        if self.in_flight == Some(token) {
+            self.in_flight = None;
+        }
         if self.token != token || self.query != query {
             return;
         }
@@ -221,6 +228,7 @@ impl OnlinePanel {
         self.entry = None;
         self.status = OnlineStatus::Idle;
         self.pending = None;
+        self.in_flight = None;
         self.scroll_to_top();
     }
 }
