@@ -29,6 +29,9 @@ chrono = "0.4"
 dirs = "6"
 encoding_rs = "0.8"
 flate2 = "1"
+# 在线解释直接解析汉语国学的网页；html5ever 负责容错解析，rcdom 提供遍历用的 DOM。
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

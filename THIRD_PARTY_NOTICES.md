@@ -19,6 +19,35 @@
 - **用途**：rust-cn-seg 的词典 (`data/dict.txt`) 与 HMM 参数 (`data/prob_emit.json`)
   源自 jieba，本项目沿用同一份数据用于「分词」与「分词乱序」。
 
+## hanyu-explanation
+
+- **来源**：https://github.com/lance-kanglu/hanyu-explanation
+- **许可**：ISC (以上游 `package.json` 的 `license` 字段为准)
+- **版权**：Lance Kànglù
+- **用途**：`src/online/page.rs` 的汉语国学页面选择器、读音与释义解析口径移植自该项目的
+  `src/parser.js` 与 `src/selectors.js`；本项目改为 Rust + html5ever 实现，并只保留
+  「音」与「释」两部分。
+
+ISC 许可全文：
+
+```text
+ISC License
+
+Copyright (c) 2026 Lance Kànglù
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## Rust 依赖
 
 第三方 crate 的完整清单、各 crate 的版权声明、所采用条款的全文与上游 NOTICE 文件见

@@ -3202,6 +3202,8 @@ dependencies = [
  "flate2",
  "gpui-kit",
  "gpui-kit-skeuomorph",
+ "html5ever",
+ "markup5ever_rcdom",
  "raw-window-handle",
  "serde",
  "serde_json",

@@ -1,34 +1,56 @@
-//! 在线解释：把当前高亮的字词送到本地词典服务，取回读音与释义。
+//! 在线解释：直接抓取汉语国学页面，解析当前字词的读音与释义。
 //!
-//! 服务约定：`GET http://127.0.0.1:3000/api/v1/entries?q=<汉字或词语>`，正常时返回
-//! `{ ok: true, result: { readings: [...], sourceUrl } }`，失败时返回
-//! `{ ok: false, error: { message } }`。面板只要「音」和「释」：
-//! `readings[].pinyin` 与 `readings[].meanings[].text`。
+//! 单字走 `/zidian/zi-<codepoint>`，词语先走 `/cidian/search?words=<词语>`
+//! 再跟随重定向到 `/cidian/ci-<hash>`。页面解析在 [`page`] 里，选择器与
+//! 文本口径移植自 hanyu-explanation 的 `src/parser.js` (ISC)。
 //!
-//! `meanings[].extras` 是例句，不取；部分条目的 `text` 开头还混着
-//! 「dí ㄉㄧˊ 」这样的读音前缀，也在这里剥掉，免得和「音」一行重复。
+//! 只保留「音」和「释」：例句、英文、引证等 extra 内容不取；释义里混入的
+//! 句首读音、纯读音括号、列表编号等项目在 [`normalize_explanation`] 统一修正。
+
+mod dom;
+mod page;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use ureq::ResponseExt;
 
 use crate::article::chars::is_han;
 
-/// 本地词典服务的入口。
-pub const ENDPOINT: &str = "http://127.0.0.1:3000/api/v1/entries";
-
-/// 本地服务不该慢：超过这个时间就当作不可用，避免后台任务一直挂着。
-const TIMEOUT: Duration = Duration::from_secs(5);
+const BASE_URL: &str = "https://www.hanyuguoxue.com";
+const MAX_QUERY_LENGTH: usize = 24;
+const TIMEOUT: Duration = Duration::from_secs(15);
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .new_agent()
 });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueryKind {
+    Character,
+    Word,
+}
+
+struct PageResponse {
+    final_url: String,
+    status: u16,
+    content_type: String,
+    body: String,
+}
 
 /// 一个词条：几条读音，以及双击时打开的来源页。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,85 +122,159 @@ fn hex_encode(text: &str) -> String {
 
 /// 查询一个汉字或词语。
 pub fn fetch(query: &str) -> Result<Entry> {
-    let mut response = HTTP
-        .get(ENDPOINT)
-        .query("q", query)
-        .header("Accept", "application/json")
-        .config()
-        // 4xx / 5xx 也把响应体读出来，交给 parse 里的 error 分支给出中文提示。
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .map_err(|error| anyhow!("连接在线解释服务失败：{error}"))?;
-    let status = response.status().as_u16();
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .context("读取在线解释响应失败")?;
-    if (200..300).contains(&status) {
-        parse(&text)
-    } else {
-        // 404 也可能是合法的「未收录」，由 parse 按 NOT_FOUND 转成空词条。
-        parse(&text).with_context(|| format!("在线解释服务返回 HTTP {status}"))
+    let (query, kind) = normalize_query(query)?;
+    let requested_url = build_url(&query, kind);
+    let response = fetch_page(&requested_url)?;
+
+    if response.status == 404 {
+        return Ok(Entry::default());
+    }
+    if matches!(response.status, 403 | 429) {
+        bail!("汉语国学暂时限制了访问，请稍后再试");
+    }
+    if !(200..300).contains(&response.status) {
+        bail!("汉语国学返回了异常状态 {}", response.status);
+    }
+    if kind == QueryKind::Word && !url_path(&response.final_url).starts_with("/cidian/ci-") {
+        return Ok(Entry::default());
+    }
+    if !response.content_type.contains("text/html") {
+        bail!("汉语国学返回了非网页内容");
+    }
+
+    match kind {
+        QueryKind::Character => page::parse_character(&response.body, &response.final_url),
+        QueryKind::Word => page::parse_word(&response.body, &response.final_url),
     }
 }
 
-/// 解析接口响应，只保留「音」与「释」。
-fn parse(text: &str) -> Result<Entry> {
-    let envelope: Envelope = serde_json::from_str(text)
-        .with_context(|| format!("在线解释响应不是合法 JSON：{}", truncate(text, 200)))?;
-    if !envelope.ok {
-        let error = envelope.error.unwrap_or_default();
-        if error.code == "NOT_FOUND" {
-            return Ok(Entry::default());
-        }
-        let message = if error.message.trim().is_empty() {
-            "在线解释服务返回失败".to_string()
-        } else {
-            error.message
-        };
-        bail!("{message}");
+fn normalize_query(input: &str) -> Result<(String, QueryKind)> {
+    let query: String = input.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if query.is_empty() {
+        bail!("请输入一个汉字或词语");
     }
-    let raw = envelope
-        .result
-        .ok_or_else(|| anyhow!("在线解释响应里没有 result"))?;
-    let readings = raw
-        .readings
-        .into_iter()
-        .filter_map(|reading| {
-            let pinyin = reading.pinyin.trim().to_string();
-            let explanation = reading
-                .meanings
-                .iter()
-                .filter_map(clean_meaning)
-                .collect::<Vec<_>>()
-                .join(" ");
-            let explanation = normalize_explanation(&explanation).trim().to_string();
-            if pinyin.is_empty() && explanation.is_empty() {
-                None
-            } else {
-                Some(Reading {
-                    pinyin,
-                    explanation,
-                })
+    let length = query.chars().count();
+    if length > MAX_QUERY_LENGTH {
+        bail!("查询内容不能超过 {MAX_QUERY_LENGTH} 个汉字");
+    }
+    if !query.chars().all(is_han) {
+        bail!("只支持汉字或由汉字组成的词语");
+    }
+    Ok((
+        query,
+        if length == 1 {
+            QueryKind::Character
+        } else {
+            QueryKind::Word
+        },
+    ))
+}
+
+fn build_url(query: &str, kind: QueryKind) -> String {
+    match kind {
+        QueryKind::Character => {
+            let codepoint = query.chars().next().map(|ch| ch as u32).unwrap_or(0);
+            format!("{BASE_URL}/zidian/zi-{codepoint}")
+        }
+        QueryKind::Word => format!("{BASE_URL}/cidian/search?words={}", percent_encode(query)),
+    }
+}
+
+fn percent_encode(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len() * 3);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn url_path(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    rest.find('/').map(|index| &rest[index..]).unwrap_or("/")
+}
+
+fn fetch_page(url: &str) -> Result<PageResponse> {
+    let mut last_error = String::new();
+    for attempt in 0..2 {
+        let response = HTTP
+            .get(url)
+            .header(
+                "accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.6")
+            .header("user-agent", USER_AGENT)
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .call();
+        match response {
+            Ok(mut response) => {
+                let status = response.status().as_u16();
+                if status >= 500 && attempt == 0 {
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+                let final_url = response.get_uri().to_string();
+                let content_type = response
+                    .headers()
+                    .get("content-type")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let body = response
+                    .body_mut()
+                    .read_to_string()
+                    .context("读取汉语国学页面失败")?;
+                return Ok(PageResponse {
+                    final_url,
+                    status,
+                    content_type,
+                    body,
+                });
             }
-        })
-        .collect();
-    Ok(Entry {
-        readings,
-        source_url: raw.source_url.filter(|url| !url.trim().is_empty()),
-    })
+            Err(error) => {
+                last_error = error.to_string();
+                if attempt == 0 {
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+    }
+    bail!("无法连接汉语国学：{last_error}")
+}
+
+/// 把一条读音的原始释义整理成面板直接可用的文本。
+pub(super) fn build_reading(pinyin: &str, meanings: &[(String, String)]) -> Reading {
+    let explanation = meanings
+        .iter()
+        .filter_map(|(marker, text)| clean_meaning(marker, text))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let explanation = normalize_explanation(&explanation).trim().to_string();
+    Reading {
+        pinyin: pinyin.trim().to_string(),
+        explanation,
+    }
 }
 
 /// 一条释义：去掉句首的拼音 / 注音、括号里的纯读音与纯英文内容，只留中文解释。
-fn clean_meaning(meaning: &RawMeaning) -> Option<String> {
-    let text = strip_reading_prefix(meaning.text.trim());
+fn clean_meaning(marker: &str, text: &str) -> Option<String> {
+    let text = strip_reading_prefix(text.trim());
     let text = strip_reading_parentheticals(text);
     let text = text.trim();
     if text.is_empty() || !text.chars().any(is_han) {
         return None;
     }
-    let marker = meaning.marker.trim();
+    let marker = marker.trim();
     Some(match marker {
         // 「◎」只是单条释义的装饰，不占一个编号位。
         "" | "◎" => text.to_string(),
@@ -451,57 +547,6 @@ fn is_zhuyin_char(ch: char) -> bool {
     )
 }
 
-fn truncate(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(limit).collect();
-    out.push('…');
-    out
-}
-
-#[derive(Deserialize)]
-struct Envelope {
-    #[serde(default)]
-    ok: bool,
-    #[serde(default)]
-    result: Option<RawEntry>,
-    #[serde(default)]
-    error: Option<RawError>,
-}
-
-#[derive(Deserialize)]
-struct RawEntry {
-    #[serde(default)]
-    readings: Vec<RawReading>,
-    #[serde(rename = "sourceUrl", default)]
-    source_url: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RawReading {
-    #[serde(default)]
-    pinyin: String,
-    #[serde(default)]
-    meanings: Vec<RawMeaning>,
-}
-
-#[derive(Deserialize)]
-struct RawMeaning {
-    #[serde(default)]
-    marker: String,
-    #[serde(default)]
-    text: String,
-}
-
-#[derive(Default, Deserialize)]
-struct RawError {
-    #[serde(default)]
-    code: String,
-    #[serde(default)]
-    message: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,116 +562,15 @@ mod tests {
     }
 
     #[test]
-    fn parses_readings_and_drops_examples_and_reading_prefix() {
-        let text = r#"{
-            "ok": true,
-            "result": {
-                "query": "的",
-                "readings": [
-                    {
-                        "pinyin": "dí",
-                        "meanings": [
-                            {
-                                "marker": "◎",
-                                "text": "dí ㄉㄧˊ 真实，实在。",
-                                "extras": [{"label": "例如", "text": "～确。"}]
-                            }
-                        ]
-                    },
-                    {
-                        "pinyin": "de",
-                        "meanings": [
-                            {
-                                "marker": "①",
-                                "text": "用在词或词组后表明形容词性。",
-                                "extras": [{"label": "例如", "text": "美丽～。"}]
-                            }
-                        ]
-                    }
-                ],
-                "sourceUrl": "https://example.com/zi-30340"
-            }
-        }"#;
-        let entry = parse(text).expect("响应可解析");
+    fn normalize_query_accepts_han_and_rejects_other() {
         assert_eq!(
-            entry.readings,
-            vec![
-                Reading {
-                    pinyin: "dí".into(),
-                    explanation: "真实，实在。".into(),
-                },
-                Reading {
-                    pinyin: "de".into(),
-                    explanation: "① 用在词或词组后表明形容词性。".into(),
-                },
-            ]
+            normalize_query(" 盼 望 ").unwrap(),
+            ("盼望".into(), QueryKind::Word)
         );
-        assert_eq!(
-            entry.source_url.as_deref(),
-            Some("https://example.com/zi-30340")
-        );
-    }
-
-    /// 项目符号替换属于通用修正，网络结果与缓存读取都走同一条路径。
-    #[test]
-    fn parse_replaces_bullets_too() {
-        let text = r#"{
-            "ok": true,
-            "result": {
-                "readings": [{
-                    "pinyin": "jiǎ",
-                    "meanings": [{"marker": "①", "text": "甲 • 乙"}]
-                }]
-            }
-        }"#;
-        let entry = parse(text).expect("响应可解析");
-        assert_eq!(entry.readings[0].explanation, "① 甲 · 乙");
-    }
-
-    #[test]
-    fn drops_english_only_meanings_and_keeps_readings_with_pinyin() {
-        let text = r#"{
-            "ok": true,
-            "result": {
-                "readings": [
-                    {
-                        "pinyin": "yī",
-                        "meanings": [
-                            {"marker": "◎", "text": "one"},
-                            {"marker": "①", "text": "最小的正整数。"}
-                        ]
-                    },
-                    {
-                        "pinyin": "",
-                        "meanings": [{"marker": "◎", "text": "hello"}]
-                    }
-                ]
-            }
-        }"#;
-        let entry = parse(text).expect("响应可解析");
-        assert_eq!(entry.readings.len(), 1);
-        assert_eq!(entry.readings[0].pinyin, "yī");
-        assert_eq!(entry.readings[0].explanation, "① 最小的正整数。");
-        assert_eq!(entry.source_url, None);
-    }
-
-    #[test]
-    fn parses_service_error_message() {
-        let text = r#"{
-            "ok": false,
-            "error": {"code": "INVALID_QUERY", "message": "只支持汉字或由汉字组成的词语。"}
-        }"#;
-        let error = parse(text).expect_err("ok=false 应当报错");
-        assert_eq!(error.to_string(), "只支持汉字或由汉字组成的词语。");
-    }
-
-    #[test]
-    fn not_found_is_an_empty_entry() {
-        let text = r#"{
-            "ok": false,
-            "error": {"code": "NOT_FOUND", "message": "未收录这个词。"}
-        }"#;
-        assert_eq!(parse(text).unwrap(), Entry::default());
+        assert_eq!(normalize_query("好").unwrap().1, QueryKind::Character);
+        assert!(normalize_query("hello").is_err());
+        assert!(normalize_query("好a").is_err());
+        assert!(normalize_query(&"好".repeat(MAX_QUERY_LENGTH + 1)).is_err());
     }
 
     #[test]
