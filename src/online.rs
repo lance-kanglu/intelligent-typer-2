@@ -24,8 +24,35 @@ use crate::article::chars::is_han;
 const BASE_URL: &str = "https://www.hanyuguoxue.com";
 const MAX_QUERY_LENGTH: usize = 24;
 const TIMEOUT: Duration = Duration::from_secs(15);
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
-    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// 上游请求头：与 Chrome 直接打开详情页时发送的一致。
+///
+/// 汉语国学按出口 IP 限流时，缺少 `Referer` 与 `Sec-Fetch-*` 的请求更容易被
+/// 判成爬虫；这里按 hanyu-explanation 的 `REQUEST_HEADERS` 补齐。
+const REQUEST_HEADERS: &[(&str, &str)] = &[
+    (
+        "accept",
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+    ),
+    ("accept-language", "zh-CN,zh;q=0.9,en;q=0.6"),
+    ("cache-control", "max-age=0"),
+    ("referer", "https://www.hanyuguoxue.com/"),
+    (
+        "sec-ch-ua",
+        "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+    ),
+    ("sec-ch-ua-mobile", "?0"),
+    ("sec-ch-ua-platform", "\"Windows\""),
+    ("sec-fetch-dest", "document"),
+    ("sec-fetch-mode", "navigate"),
+    ("sec-fetch-site", "same-origin"),
+    ("sec-fetch-user", "?1"),
+    ("upgrade-insecure-requests", "1"),
+    (
+        "user-agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    ),
+];
 
 static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
@@ -129,11 +156,8 @@ pub fn fetch(query: &str) -> Result<Entry> {
     if response.status == 404 {
         return Ok(Entry::default());
     }
-    if matches!(response.status, 403 | 429) {
-        bail!("汉语国学暂时限制了访问，请稍后再试");
-    }
     if !(200..300).contains(&response.status) {
-        bail!("汉语国学返回了异常状态 {}", response.status);
+        bail!("{}", response_error_message(response.status));
     }
     if kind == QueryKind::Word && !url_path(&response.final_url).starts_with("/cidian/ci-") {
         return Ok(Entry::default());
@@ -145,6 +169,15 @@ pub fn fetch(query: &str) -> Result<Entry> {
     match kind {
         QueryKind::Character => page::parse_character(&response.body, &response.final_url),
         QueryKind::Word => page::parse_word(&response.body, &response.final_url),
+    }
+}
+
+/// 上游非 2xx 状态对应的提示；404 在调用处单独处理成「未收录」。
+fn response_error_message(status: u16) -> String {
+    match status {
+        403 | 429 => "汉语国学暂时限制了访问，请稍后再试。".to_string(),
+        503 => "汉语国学的详情页暂时返回 503，可能是站点限流或当前网络访问受限；请稍后重试，或切换网络与代理。".to_string(),
+        status => format!("汉语国学返回了异常状态 {status}"),
     }
 }
 
@@ -203,14 +236,11 @@ fn url_path(url: &str) -> &str {
 fn fetch_page(url: &str) -> Result<PageResponse> {
     let mut last_error = String::new();
     for attempt in 0..2 {
-        let response = HTTP
-            .get(url)
-            .header(
-                "accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            )
-            .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.6")
-            .header("user-agent", USER_AGENT)
+        let mut request = HTTP.get(url);
+        for (name, value) in REQUEST_HEADERS {
+            request = request.header(*name, *value);
+        }
+        let response = request
             .config()
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
@@ -571,6 +601,37 @@ mod tests {
         assert!(normalize_query("hello").is_err());
         assert!(normalize_query("好a").is_err());
         assert!(normalize_query(&"好".repeat(MAX_QUERY_LENGTH + 1)).is_err());
+    }
+
+    #[test]
+    fn request_headers_look_like_a_browser_navigation() {
+        let header = |name: &str| {
+            REQUEST_HEADERS
+                .iter()
+                .find_map(|(key, value)| (*key == name).then_some(*value))
+        };
+
+        assert_eq!(header("referer"), Some("https://www.hanyuguoxue.com/"));
+        assert_eq!(header("sec-fetch-dest"), Some("document"));
+        assert_eq!(header("sec-fetch-mode"), Some("navigate"));
+        assert_eq!(header("sec-fetch-site"), Some("same-origin"));
+        assert_eq!(header("sec-fetch-user"), Some("?1"));
+        assert_eq!(header("upgrade-insecure-requests"), Some("1"));
+        assert_eq!(header("cache-control"), Some("max-age=0"));
+        assert!(header("accept").unwrap().contains("image/avif"));
+        assert!(header("user-agent").unwrap().contains("Mozilla/5.0"));
+    }
+
+    #[test]
+    fn response_error_message_explains_503() {
+        let unavailable = response_error_message(503);
+        assert!(unavailable.contains("503"));
+        assert!(unavailable.contains("切换网络与代理"));
+        assert_eq!(
+            response_error_message(403),
+            "汉语国学暂时限制了访问，请稍后再试。"
+        );
+        assert!(response_error_message(500).contains("500"));
     }
 
     #[test]
