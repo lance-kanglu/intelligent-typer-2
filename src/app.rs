@@ -34,7 +34,9 @@ use crate::ui::widgets::TextField;
 use crate::pages::articles::{AnalysisTable, ArticlesTable, articles_page};
 use crate::pages::settings::{AiConfigTable, PendingAi, settings_page};
 use crate::pages::typing::{quick_settings_overlay, typing_page};
-use crate::panels::{AiPanel, ArticleEditor, DictPanel, QuickSettings, SettingsPanel, sk_button};
+use crate::panels::{
+    AiPanel, ArticleEditor, DictPanel, OnlinePanel, QuickSettings, SettingsPanel, sk_button,
+};
 
 /// 截图核对用的环境变量：启动时覆盖字号档位、把页面滚到某一节。
 pub const FONT_ENV: &str = "ITYPER2_FONT";
@@ -46,6 +48,9 @@ const CONFIG_READ_ONLY_HINT: &str = "读取配置失败，本次运行不会保�
 /// 判定「打得慢」的停留阈值：基准 2.2 秒，再按当前字词的字数每字加 0.26 秒。
 const SLOW_UNIT_BASE_MS: f64 = 2200.0;
 const SLOW_UNIT_PER_CHAR_MS: f64 = 260.0;
+
+/// 在线解释的防抖：字词连续变化时，稳定这么久才发请求。
+const ONLINE_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// 一次保存文章时，标题已经存在时的确认动作。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,6 +227,7 @@ pub struct AppView {
     pub article: Option<Article>,
     pub session: Option<Session>,
     pub typing: TypingView,
+    pub online: OnlinePanel,
     pub quick_settings: QuickSettings,
     pub editor: ArticleEditor,
     pub ai: AiPanel,
@@ -708,6 +714,7 @@ impl AppView {
             article: None,
             session: None,
             typing,
+            online: OnlinePanel::default(),
             quick_settings,
             editor,
             ai,
@@ -1091,6 +1098,9 @@ impl AppView {
                     .await;
                 let alive = this.update_in(cx, |this, _window, cx| {
                     this.drain_key_presses(cx);
+                    if this.page == Page::Typing {
+                        this.sync_online_explanation(cx);
+                    }
                     let running = this.session.as_ref().is_some_and(|s| s.is_counting());
                     if running {
                         this.now = Instant::now();
@@ -1269,6 +1279,64 @@ impl AppView {
             .and_then(|session| session.current_hint(self.hint_mode()))
             .map(|hint| hint.text)
             .unwrap_or_default()
+    }
+
+    /// 「在线解释」要查的字词：当前高亮单元，且整段都是汉字。
+    fn current_online_unit(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        if session.pos >= session.target.len() {
+            return None;
+        }
+        let unit = session.current_hint(self.hint_mode())?.text;
+        let unit = unit.trim();
+        if unit.is_empty() || !unit.chars().all(crate::article::chars::is_han) {
+            return None;
+        }
+        Some(unit.to_string())
+    }
+
+    /// 让「在线解释」跟上当前高亮字词：稳定一小段时间后发请求，结果按字词缓存。
+    pub(crate) fn sync_online_explanation(&mut self, cx: &mut Context<Self>) {
+        let Some(unit) = self.current_online_unit() else {
+            if !self.online.query.is_empty() || !self.online.is_idle() {
+                self.online.reset();
+                cx.notify();
+            }
+            return;
+        };
+        if self.online.query != unit {
+            if let Some(entry) = self.online.cached(&unit) {
+                self.online.show(unit, entry);
+                cx.notify();
+                return;
+            }
+            // 先显示新字词的「正在查询」，请求等下一次 tick 的防抖判断再发。
+            self.online.queue(&unit);
+            cx.notify();
+            return;
+        }
+        let waited = match self.online.pending.as_ref() {
+            Some((pending, since)) if pending == &unit => Some(since.elapsed()),
+            _ => None,
+        };
+        let Some(elapsed) = waited else {
+            return;
+        };
+        if elapsed < ONLINE_DEBOUNCE {
+            return;
+        }
+        let token = self.online.begin(&unit);
+        let query = unit;
+        let work_query = query.clone();
+        self.run_background(
+            cx,
+            move || crate::online::fetch(&work_query).map_err(|error| error.to_string()),
+            move |this, result, _window, cx| {
+                this.online.finish(token, &query, result);
+                cx.notify();
+            },
+        );
+        cx.notify();
     }
 
     /// 设置页「文章字词」：按新顺序重新派生练习文本，进度从头来。

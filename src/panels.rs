@@ -4,6 +4,7 @@
 //! [`AppView`] 上，从 app.rs 拆出来是为了让那个文件只留跨域的核心。
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui_kit::*;
 use gpui_kit_skeuomorph::{ChoiceCheckbox, ChoiceRadioGroup, GradientButton, GradientSelect};
@@ -13,6 +14,7 @@ use crate::article::{Article, ArticleSource, OrderMode};
 use crate::config::{
     AiCacheKey, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
 };
+use crate::online::Entry;
 use crate::pages::articles::AnalysisRow;
 use crate::pages::settings::PendingAi;
 use crate::typing::HintMode;
@@ -100,6 +102,102 @@ impl ArticleEditor {
 
     pub fn is_empty(&self, cx: &App) -> bool {
         self.title_text(cx).is_empty() && self.content_text(cx).trim().is_empty()
+    }
+}
+
+/// 打字页「在线解释」的状态：当前字词、请求结果与缓存。
+#[derive(Default)]
+pub struct OnlinePanel {
+    /// 当前显示或正在查询的字词。
+    pub query: String,
+    pub status: OnlineStatus,
+    pub entry: Option<Entry>,
+    /// 查过的词条按字词缓存，来回打同一个字词时不再发请求。
+    cache: HashMap<String, Entry>,
+    /// 已进入防抖的字词与它第一次出现的时刻。
+    pub(crate) pending: Option<(String, Instant)>,
+    /// 请求序号：连续换字词时只认最后一次的结果。
+    pub(crate) token: u64,
+}
+
+/// 「在线解释」的三种结果状态。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OnlineStatus {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Error(String),
+}
+
+/// 缓存上限：够覆盖一篇文章里的常用字词；超过就整体清空，不做 LRU。
+const ONLINE_CACHE_LIMIT: usize = 128;
+
+impl OnlinePanel {
+    pub(crate) fn is_idle(&self) -> bool {
+        matches!(self.status, OnlineStatus::Idle)
+    }
+
+    pub(crate) fn cached(&self, query: &str) -> Option<Entry> {
+        self.cache.get(query).cloned()
+    }
+
+    /// 直接展示缓存里的结果；同时作废在途请求。
+    pub(crate) fn show(&mut self, query: String, entry: Entry) {
+        self.token = self.token.wrapping_add(1);
+        self.query = query;
+        self.entry = Some(entry);
+        self.status = OnlineStatus::Ready;
+        self.pending = None;
+    }
+
+    /// 开始一次查询，返回这次请求的序号。
+    pub(crate) fn begin(&mut self, query: &str) -> u64 {
+        self.token = self.token.wrapping_add(1);
+        self.query = query.to_string();
+        self.entry = None;
+        self.status = OnlineStatus::Loading;
+        self.pending = None;
+        self.token
+    }
+
+    /// 字词刚变化：先把面板切到「正在查询」，真正的请求等防抖时间到了再发。
+    pub(crate) fn queue(&mut self, query: &str) {
+        self.token = self.token.wrapping_add(1);
+        self.query = query.to_string();
+        self.entry = None;
+        self.status = OnlineStatus::Loading;
+        self.pending = Some((query.to_string(), Instant::now()));
+    }
+
+    /// 请求结束：序号或字词已经过期就丢弃，避免旧响应覆盖新字词。
+    pub(crate) fn finish(&mut self, token: u64, query: &str, result: Result<Entry, String>) {
+        if self.token != token || self.query != query {
+            return;
+        }
+        match result {
+            Ok(entry) => {
+                if self.cache.len() >= ONLINE_CACHE_LIMIT {
+                    self.cache.clear();
+                }
+                self.cache.insert(query.to_string(), entry.clone());
+                self.entry = Some(entry);
+                self.status = OnlineStatus::Ready;
+            }
+            Err(message) => {
+                self.entry = None;
+                self.status = OnlineStatus::Error(message);
+            }
+        }
+    }
+
+    /// 回到空闲状态；作废在途请求。
+    pub(crate) fn reset(&mut self) {
+        self.token = self.token.wrapping_add(1);
+        self.query.clear();
+        self.entry = None;
+        self.status = OnlineStatus::Idle;
+        self.pending = None;
     }
 }
 

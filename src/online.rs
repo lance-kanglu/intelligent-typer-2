@@ -1,0 +1,382 @@
+//! 在线解释：把当前高亮的字词送到本地词典服务，取回读音与释义。
+//!
+//! 服务约定：`GET http://127.0.0.1:3000/api/v1/entries?q=<汉字或词语>`，正常时返回
+//! `{ ok: true, result: { readings: [...], sourceUrl } }`，失败时返回
+//! `{ ok: false, error: { message } }`。面板只要「音」和「释」：
+//! `readings[].pinyin` 与 `readings[].meanings[].text`。
+//!
+//! `meanings[].extras` 是例句，不取；部分条目的 `text` 开头还混着
+//! 「dí ㄉㄧˊ 」这样的读音前缀，也在这里剥掉，免得和「音」一行重复。
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+
+use crate::article::chars::is_han;
+
+/// 本地词典服务的入口。
+pub const ENDPOINT: &str = "http://127.0.0.1:3000/api/v1/entries";
+
+/// 本地服务不该慢：超过这个时间就当作不可用，避免后台任务一直挂着。
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .new_agent()
+});
+
+/// 一个词条：几条读音，以及双击时打开的来源页。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub readings: Vec<Reading>,
+    pub source_url: Option<String>,
+}
+
+/// 一条读音：拼音 + 对应的全部释义 (已去掉例句与句首读音)。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub pinyin: String,
+    pub explanation: String,
+}
+
+/// 查询一个汉字或词语。
+pub fn fetch(query: &str) -> Result<Entry> {
+    let mut response = HTTP
+        .get(ENDPOINT)
+        .query("q", query)
+        .header("Accept", "application/json")
+        .config()
+        // 4xx / 5xx 也把响应体读出来，交给 parse 里的 error 分支给出中文提示。
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|error| anyhow!("连接在线解释服务失败：{error}"))?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .context("读取在线解释响应失败")?;
+    if !(200..300).contains(&status) {
+        bail!("在线解释服务返回 HTTP {status}");
+    }
+    parse(&text)
+}
+
+/// 解析接口响应，只保留「音」与「释」。
+fn parse(text: &str) -> Result<Entry> {
+    let envelope: Envelope = serde_json::from_str(text)
+        .with_context(|| format!("在线解释响应不是合法 JSON：{}", truncate(text, 200)))?;
+    if !envelope.ok {
+        let message = envelope
+            .error
+            .map(|error| error.message)
+            .filter(|message| !message.trim().is_empty())
+            .unwrap_or_else(|| "在线解释服务返回失败".to_string());
+        bail!("{message}");
+    }
+    let raw = envelope
+        .result
+        .ok_or_else(|| anyhow!("在线解释响应里没有 result"))?;
+    let readings = raw
+        .readings
+        .into_iter()
+        .filter_map(|reading| {
+            let pinyin = reading.pinyin.trim().to_string();
+            let explanation = reading
+                .meanings
+                .iter()
+                .filter_map(clean_meaning)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if pinyin.is_empty() && explanation.is_empty() {
+                None
+            } else {
+                Some(Reading {
+                    pinyin,
+                    explanation,
+                })
+            }
+        })
+        .collect();
+    Ok(Entry {
+        readings,
+        source_url: raw.source_url.filter(|url| !url.trim().is_empty()),
+    })
+}
+
+/// 一条释义：去掉句首的拼音 / 注音、括号里的纯读音与纯英文内容，只留中文解释。
+fn clean_meaning(meaning: &RawMeaning) -> Option<String> {
+    let text = strip_reading_prefix(meaning.text.trim());
+    let text = strip_reading_parentheticals(text);
+    let text = text.trim();
+    if text.is_empty() || !text.chars().any(is_han) {
+        return None;
+    }
+    let marker = meaning.marker.trim();
+    Some(match marker {
+        // 「◎」只是单条释义的装饰，不占一个编号位。
+        "" | "◎" => text.to_string(),
+        marker => format!("{marker} {text}"),
+    })
+}
+
+/// 剥掉释义开头的「拼音 + 注音」：`dí ㄉㄧˊ 真实，实在。` → `真实，实在。`。
+///
+/// 只剥开头连续出现的拼音 / 注音词；碰到第一个中文或标点就停，避免误伤
+/// 以英文缩写开头的正常解释。
+fn strip_reading_prefix(text: &str) -> &str {
+    let mut rest = text;
+    let mut stripped = false;
+    while let Some(end) = rest.find(|ch: char| ch.is_whitespace()) {
+        let token = &rest[..end];
+        if is_pinyin_token(token) || is_zhuyin_token(token) {
+            rest = rest[end..].trim_start();
+            stripped = true;
+        } else {
+            break;
+        }
+    }
+    if stripped { rest } else { text }
+}
+
+/// 剥掉只含读音的括号：`〔自～儿（ gěr ）〕` → `〔自～儿〕`。
+///
+/// 词典里的括注有时只是给多音字再标一遍读音；「音」一行已经有拼音了，不需要。
+/// 括号里只要出现汉字就原样保留 —— 那是解释，不是读音。
+fn strip_reading_parentheticals(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        let close = match ch {
+            '(' => Some(')'),
+            '（' => Some('）'),
+            _ => None,
+        };
+        let Some(close) = close else {
+            out.push(ch);
+            continue;
+        };
+        let mut inner = String::new();
+        let mut closed = false;
+        for next in chars.by_ref() {
+            if next == close {
+                closed = true;
+                break;
+            }
+            inner.push(next);
+        }
+        if closed && is_reading_only(&inner) {
+            continue;
+        }
+        out.push(ch);
+        out.push_str(&inner);
+        if closed {
+            out.push(close);
+        }
+    }
+    out
+}
+
+/// 括号里是不是只有读音 / 英文：有汉字就不算，数字也保守地当正文保留。
+fn is_reading_only(inner: &str) -> bool {
+    let inner = inner.trim();
+    !inner.is_empty()
+        && !inner.chars().any(is_han)
+        && inner
+            .chars()
+            .all(|ch| ch.is_whitespace() || is_pinyin_char(ch) || is_zhuyin_char(ch) || ch == '·')
+}
+
+/// 形如 `dí` / `lǜ` / `dǎ` 的拼音词。
+fn is_pinyin_token(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(is_pinyin_char)
+}
+
+fn is_pinyin_char(ch: char) -> bool {
+    ch.is_ascii_alphabetic()
+        // 带声调的字母：ā á ǎ à、ǖ ǘ ǚ ǜ、ê 等都在 Latin-1 / Extended-A。
+        || ('\u{00C0}'..='\u{024F}').contains(&ch)
+}
+
+/// 形如 `ㄉㄧˊ` / `ㄏㄠˇ` 的注音词。
+fn is_zhuyin_token(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(is_zhuyin_char)
+}
+
+fn is_zhuyin_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        // 注音符号、扩展注音与四个声调符号。
+        0x3100..=0x312F | 0x31A0..=0x31BF | 0x02C7..=0x02CC | 0x02D9
+    )
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(limit).collect();
+    out.push('…');
+    out
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    result: Option<RawEntry>,
+    #[serde(default)]
+    error: Option<RawError>,
+}
+
+#[derive(Deserialize)]
+struct RawEntry {
+    #[serde(default)]
+    readings: Vec<RawReading>,
+    #[serde(rename = "sourceUrl", default)]
+    source_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawReading {
+    #[serde(default)]
+    pinyin: String,
+    #[serde(default)]
+    meanings: Vec<RawMeaning>,
+}
+
+#[derive(Deserialize)]
+struct RawMeaning {
+    #[serde(default)]
+    marker: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct RawError {
+    #[serde(default)]
+    message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_readings_and_drops_examples_and_reading_prefix() {
+        let text = r#"{
+            "ok": true,
+            "result": {
+                "query": "的",
+                "readings": [
+                    {
+                        "pinyin": "dí",
+                        "meanings": [
+                            {
+                                "marker": "◎",
+                                "text": "dí ㄉㄧˊ 真实，实在。",
+                                "extras": [{"label": "例如", "text": "～确。"}]
+                            }
+                        ]
+                    },
+                    {
+                        "pinyin": "de",
+                        "meanings": [
+                            {
+                                "marker": "①",
+                                "text": "用在词或词组后表明形容词性。",
+                                "extras": [{"label": "例如", "text": "美丽～。"}]
+                            }
+                        ]
+                    }
+                ],
+                "sourceUrl": "https://example.com/zi-30340"
+            }
+        }"#;
+        let entry = parse(text).expect("响应可解析");
+        assert_eq!(
+            entry.readings,
+            vec![
+                Reading {
+                    pinyin: "dí".into(),
+                    explanation: "真实，实在。".into(),
+                },
+                Reading {
+                    pinyin: "de".into(),
+                    explanation: "① 用在词或词组后表明形容词性。".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            entry.source_url.as_deref(),
+            Some("https://example.com/zi-30340")
+        );
+    }
+
+    #[test]
+    fn drops_english_only_meanings_and_keeps_readings_with_pinyin() {
+        let text = r#"{
+            "ok": true,
+            "result": {
+                "readings": [
+                    {
+                        "pinyin": "yī",
+                        "meanings": [
+                            {"marker": "◎", "text": "one"},
+                            {"marker": "①", "text": "最小的正整数。"}
+                        ]
+                    },
+                    {
+                        "pinyin": "",
+                        "meanings": [{"marker": "◎", "text": "hello"}]
+                    }
+                ]
+            }
+        }"#;
+        let entry = parse(text).expect("响应可解析");
+        assert_eq!(entry.readings.len(), 1);
+        assert_eq!(entry.readings[0].pinyin, "yī");
+        assert_eq!(entry.readings[0].explanation, "① 最小的正整数。");
+        assert_eq!(entry.source_url, None);
+    }
+
+    #[test]
+    fn parses_service_error_message() {
+        let text = r#"{
+            "ok": false,
+            "error": {"code": "INVALID_QUERY", "message": "只支持汉字或由汉字组成的词语。"}
+        }"#;
+        let error = parse(text).expect_err("ok=false 应当报错");
+        assert_eq!(error.to_string(), "只支持汉字或由汉字组成的词语。");
+    }
+
+    #[test]
+    fn strips_pinyin_and_zhuyin_but_not_markers() {
+        assert_eq!(
+            strip_reading_prefix("dí ㄉㄧˊ 真实，实在。"),
+            "真实，实在。"
+        );
+        assert_eq!(
+            strip_reading_prefix("de ㄉㄜ˙ 用在词或词组后。"),
+            "用在词或词组后。"
+        );
+        assert_eq!(strip_reading_prefix("① 优点多。"), "① 优点多。");
+        assert_eq!(strip_reading_prefix("X光。"), "X光。");
+        assert_eq!(
+            strip_reading_parentheticals("〔自～儿（ gěr ）〕自己，亦作“自个儿”。"),
+            "〔自～儿〕自己，亦作“自个儿”。"
+        );
+        assert_eq!(strip_reading_parentheticals("同“地2”（ dì ）"), "同“地2”");
+        assert_eq!(
+            strip_reading_parentheticals("按（甲）处理"),
+            "按（甲）处理",
+            "括号里有汉字时是正文，不能删"
+        );
+    }
+}

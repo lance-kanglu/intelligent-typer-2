@@ -6,6 +6,7 @@
 //! - [`article`]：练习文章的导入、统计、持久化与「不熟字词」
 //! - [`cn_seg`]：中文分词，供「分词」按钮使用
 //! - [`ai`]：调用 OpenAI 兼容接口生成练习文章
+//! - [`online`]：调用本地词典服务查询当前字词的解释
 //! - [`config`]：配置、数据目录与 AI 配置
 //! - [`app`] / [`pages`] / [`theme`]：GPUI 界面
 //! - [`applog`]：写入 `%APPDATA%\intelligent-typer-2\app.log` 的运行日志
@@ -25,6 +26,7 @@ mod cn_seg;
 mod config;
 mod fsutil;
 mod icon_toggle;
+mod online;
 mod pages;
 mod panels;
 mod platform;

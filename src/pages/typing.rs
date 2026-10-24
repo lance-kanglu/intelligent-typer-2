@@ -16,6 +16,7 @@ use gpui_kit_skeuomorph::ChoiceRadioGroup;
 use crate::app::{AppView, ScrollKey};
 use crate::config::InputHeightMode;
 use crate::pages::Page;
+use crate::panels::OnlineStatus;
 use crate::theme::Palette;
 use crate::typing::CharState;
 use crate::ui::layout;
@@ -232,6 +233,15 @@ fn prompt_section(app: &AppView) -> AnyElement {
         .into_any_element()
 }
 
+/// 「不熟字词」与「在线解释」共用的小字卡底色：比侧栏底色略深 / 略浅，不抢文字。
+fn soft_chip_bg(app: &AppView) -> Hsla {
+    if app.mode.is_dark() {
+        rgb(0x151515).into()
+    } else {
+        rgb(0xfbfbfb).into()
+    }
+}
+
 fn unfamiliar_section(app: &AppView) -> AnyElement {
     let palette = app.palette;
     // 最新加入的排在最前；只改显示顺序，文章里仍按追加顺序存。
@@ -252,11 +262,7 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
             palette.warning
         }
     };
-    let chip_bg: Hsla = if app.mode.is_dark() {
-        rgb(0x151515).into()
-    } else {
-        rgb(0xfbfbfb).into()
-    };
+    let chip_bg = soft_chip_bg(app);
     v_flex()
         .w_full()
         .flex_1()
@@ -730,6 +736,157 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
                     .child(app.progress.clone()),
             )
         })
+        .child(online_explanation_section(app, palette, cx))
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- 在线解释
+
+fn online_explanation_section(
+    app: &AppView,
+    palette: Palette,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
+    let chip_bg = soft_chip_bg(app);
+    let mut body = v_flex()
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .gap(px(6.))
+        .overflow_hidden();
+    let query = app.online.query.trim();
+    if !query.is_empty() {
+        body = body.child(
+            div()
+                .w_full()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text)
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(query.to_string()),
+        );
+    }
+    match &app.online.status {
+        OnlineStatus::Idle => {
+            body = body.child(online_hint("打字时这里显示当前字词的解释", palette));
+        }
+        OnlineStatus::Loading => {
+            body = body.child(online_hint("正在查询…", palette));
+        }
+        OnlineStatus::Error(message) => {
+            body = body.child(
+                div()
+                    .w_full()
+                    .text_xs()
+                    .text_color(palette.danger)
+                    .line_clamp(4)
+                    .text_ellipsis()
+                    .child(format!("查询失败：{message}")),
+            );
+        }
+        OnlineStatus::Ready => match &app.online.entry {
+            Some(entry) if !entry.readings.is_empty() => {
+                for reading in &entry.readings {
+                    if !reading.pinyin.is_empty() {
+                        body = body.child(online_reading_line(
+                            "音",
+                            &reading.pinyin,
+                            2,
+                            chip_bg,
+                            palette,
+                        ));
+                    }
+                    if !reading.explanation.is_empty() {
+                        body = body.child(online_reading_line(
+                            "释",
+                            &reading.explanation,
+                            3,
+                            chip_bg,
+                            palette,
+                        ));
+                    }
+                }
+            }
+            _ => {
+                body = body.child(online_hint("没有找到解释", palette));
+            }
+        },
+    }
+
+    let mut section = v_flex()
+        .id("online-explanation")
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .pt(px(10.))
+        .border_t_1()
+        .border_color(palette.border)
+        .gap(px(6.))
+        .child(panel_title("在线解释", palette))
+        .child(body);
+    if let Some(url) = app
+        .online
+        .entry
+        .as_ref()
+        .and_then(|entry| entry.source_url.clone())
+    {
+        section = section.cursor_pointer().on_click(cx.listener(
+            move |_this, event: &ClickEvent, _window, cx| {
+                if event.click_count() == 2 {
+                    cx.open_url(&url);
+                }
+            },
+        ));
+    }
+    section.into_any_element()
+}
+
+fn online_hint(text: &'static str, palette: Palette) -> AnyElement {
+    div()
+        .w_full()
+        .text_xs()
+        .text_color(palette.muted)
+        .child(text)
+        .into_any_element()
+}
+
+/// 一行「音」或「释」：左侧小字卡、右侧默认字色的内容。
+fn online_reading_line(
+    label: &'static str,
+    value: &str,
+    lines: usize,
+    chip_bg: Hsla,
+    palette: Palette,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(4.))
+        .child(online_chip(label, chip_bg, palette.muted))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_xs()
+                .text_color(palette.text)
+                .line_clamp(lines)
+                .text_ellipsis()
+                .child(value.to_string()),
+        )
+        .into_any_element()
+}
+
+fn online_chip(label: &'static str, background: Hsla, color: Hsla) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .px(px(4.))
+        .py(px(1.))
+        .rounded(px(2.))
+        .bg(background)
+        .text_xs()
+        .text_color(color)
+        .child(label)
         .into_any_element()
 }
 
