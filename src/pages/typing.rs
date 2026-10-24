@@ -742,74 +742,57 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
 
 // ---------------------------------------------------------------- 在线解释
 
+/// 「在线解释」正文的固定灰色；「音」「释」小字卡另用主题色。
+const ONLINE_TEXT: u32 = 0x737373;
+
 fn online_explanation_section(
     app: &AppView,
     palette: Palette,
     cx: &mut Context<AppView>,
 ) -> AnyElement {
     let chip_bg = soft_chip_bg(app);
+    let text_color: Hsla = rgb(ONLINE_TEXT).into();
     let mut body = v_flex()
+        .id("online-explanation-body")
         .w_full()
         .flex_1()
         .min_h(px(0.))
         .gap(px(6.))
-        .overflow_hidden();
-    let query = app.online.query.trim();
-    if !query.is_empty() {
-        body = body.child(
-            div()
-                .w_full()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text)
-                .line_clamp(2)
-                .text_ellipsis()
-                .child(query.to_string()),
-        );
-    }
+        .overflow_y_scroll()
+        .track_scroll(&app.online.scroll);
     match &app.online.status {
         OnlineStatus::Idle => {
-            body = body.child(online_hint("打字时这里显示当前字词的解释", palette));
+            body = body.child(online_hint("打字时这里显示当前字词的解释", text_color));
         }
         OnlineStatus::Loading => {
-            body = body.child(online_hint("正在查询…", palette));
+            body = body.child(online_hint("正在查询…", text_color));
         }
         OnlineStatus::Error(message) => {
             body = body.child(
                 div()
                     .w_full()
                     .text_xs()
-                    .text_color(palette.danger)
-                    .line_clamp(4)
-                    .text_ellipsis()
+                    .text_color(text_color)
                     .child(format!("查询失败：{message}")),
             );
         }
         OnlineStatus::Ready => match &app.online.entry {
             Some(entry) if !entry.readings.is_empty() => {
                 for reading in &entry.readings {
-                    if !reading.pinyin.is_empty() {
-                        body = body.child(online_reading_line(
-                            "音",
-                            &reading.pinyin,
-                            2,
-                            chip_bg,
-                            palette,
-                        ));
+                    if reading.pinyin.is_empty() && reading.explanation.is_empty() {
+                        continue;
                     }
-                    if !reading.explanation.is_empty() {
-                        body = body.child(online_reading_line(
-                            "释",
-                            &reading.explanation,
-                            3,
-                            chip_bg,
-                            palette,
-                        ));
-                    }
+                    body = body.child(online_reading_row(
+                        &reading.pinyin,
+                        &reading.explanation,
+                        chip_bg,
+                        palette.accent_bright,
+                        text_color,
+                    ));
                 }
             }
             _ => {
-                body = body.child(online_hint("没有找到解释", palette));
+                body = body.child(online_hint("没有找到解释", text_color));
             }
         },
     }
@@ -831,50 +814,54 @@ fn online_explanation_section(
         .as_ref()
         .and_then(|entry| entry.source_url.clone())
     {
-        section = section.cursor_pointer().on_click(cx.listener(
-            move |_this, event: &ClickEvent, _window, cx| {
-                if event.click_count() == 2 {
-                    cx.open_url(&url);
-                }
-            },
-        ));
+        // 双击仍然打开来源页，但悬停时保持普通箭头，不换成手形。
+        section = section.on_click(cx.listener(move |_this, event: &ClickEvent, _window, cx| {
+            if event.click_count() == 2 {
+                cx.open_url(&url);
+            }
+        }));
     }
     section.into_any_element()
 }
 
-fn online_hint(text: &'static str, palette: Palette) -> AnyElement {
+fn online_hint(text: &'static str, color: Hsla) -> AnyElement {
     div()
         .w_full()
         .text_xs()
-        .text_color(palette.muted)
+        .text_color(color)
         .child(text)
         .into_any_element()
 }
 
-/// 一行「音」或「释」：左侧小字卡、右侧默认字色的内容。
-fn online_reading_line(
-    label: &'static str,
-    value: &str,
-    lines: usize,
+/// 一条读音：「音 + 拼音」与「释 + 解释」排在同一行，解释自然换行。
+fn online_reading_row(
+    pinyin: &str,
+    explanation: &str,
     chip_bg: Hsla,
-    palette: Palette,
+    accent: Hsla,
+    text_color: Hsla,
 ) -> AnyElement {
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap(px(4.))
-        .child(online_chip(label, chip_bg, palette.muted))
-        .child(
+    let mut row = h_flex().w_full().items_start().gap(px(4.));
+    if !pinyin.is_empty() {
+        row = row.child(online_chip("音", chip_bg, accent)).child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(text_color)
+                .child(pinyin.to_string()),
+        );
+    }
+    if !explanation.is_empty() {
+        row = row.child(online_chip("释", chip_bg, accent)).child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .text_xs()
-                .text_color(palette.text)
-                .line_clamp(lines)
-                .text_ellipsis()
-                .child(value.to_string()),
-        )
-        .into_any_element()
+                .text_color(text_color)
+                .child(explanation.to_string()),
+        );
+    }
+    row.into_any_element()
 }
 
 fn online_chip(label: &'static str, background: Hsla, color: Hsla) -> AnyElement {

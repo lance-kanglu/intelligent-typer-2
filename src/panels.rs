@@ -108,10 +108,12 @@ impl ArticleEditor {
 /// 打字页「在线解释」的状态：当前字词、请求结果与缓存。
 #[derive(Default)]
 pub struct OnlinePanel {
-    /// 当前显示或正在查询的字词。
+    /// 当前查询对应的字词。
     pub query: String,
     pub status: OnlineStatus,
     pub entry: Option<Entry>,
+    /// 标题以下解释内容的滚动位置。
+    pub scroll: ScrollHandle,
     /// 查过的词条按字词缓存，来回打同一个字词时不再发请求。
     cache: HashMap<String, Entry>,
     /// 已进入防抖的字词与它第一次出现的时刻。
@@ -142,6 +144,10 @@ impl OnlinePanel {
         self.cache.get(query).cloned()
     }
 
+    fn scroll_to_top(&self) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
     /// 直接展示缓存里的结果；同时作废在途请求。
     pub(crate) fn show(&mut self, query: String, entry: Entry) {
         self.token = self.token.wrapping_add(1);
@@ -149,6 +155,7 @@ impl OnlinePanel {
         self.entry = Some(entry);
         self.status = OnlineStatus::Ready;
         self.pending = None;
+        self.scroll_to_top();
     }
 
     /// 开始一次查询，返回这次请求的序号。
@@ -158,6 +165,7 @@ impl OnlinePanel {
         self.entry = None;
         self.status = OnlineStatus::Loading;
         self.pending = None;
+        self.scroll_to_top();
         self.token
     }
 
@@ -168,6 +176,7 @@ impl OnlinePanel {
         self.entry = None;
         self.status = OnlineStatus::Loading;
         self.pending = Some((query.to_string(), Instant::now()));
+        self.scroll_to_top();
     }
 
     /// 请求结束：序号或字词已经过期就丢弃，避免旧响应覆盖新字词。
@@ -183,6 +192,7 @@ impl OnlinePanel {
                 self.cache.insert(query.to_string(), entry.clone());
                 self.entry = Some(entry);
                 self.status = OnlineStatus::Ready;
+                self.scroll_to_top();
             }
             Err(message) => {
                 self.entry = None;
@@ -198,6 +208,7 @@ impl OnlinePanel {
         self.entry = None;
         self.status = OnlineStatus::Idle;
         self.pending = None;
+        self.scroll_to_top();
     }
 }
 
