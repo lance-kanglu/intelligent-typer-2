@@ -1,315 +1,333 @@
-# TODO：打字页四项调整
+# TODO：项目质量审核
 
-> 基线：`0cb6cfb`，`cargo test` 213 通过 / 4 忽略，工作区干净。
-> 范围：`src/config.rs`、`src/panels.rs`、`src/pages/{typing,settings}.rs`、`src/app.rs`、
-> `src/typing/engine.rs`，加 `README.md` 同步。
-> 用法：完成一项勾一项；全部收尾后按旧例删掉本文件 (`f4ff3f6` 就是这么做的)。
-> 第二轮 (2026-10-25)：用户追加两条修改，基线 `a725d87`，见第 5、6 条。
-> 第三轮 (2026-10-25)：再追加一条功能，基线 `b1d3ffa`，见第 7 条。
+> 基线：`7cc1345`，`cargo test` 220 通过 / 4 忽略，`cargo clippy --all-targets --locked -- -D warnings`
+> 与 `cargo fmt --check` 干净。门禁本身没有问题，本清单全是**测试与 Clippy 抓不到**的缺口。
+> 范围：全仓质量审核 (UI 层 / 打字与分词核心 / 网络与存储 / 平台与工程化)，
+> 结论已逐条对照源码核实过，路径拼接类问题另写过最小复现。
+> 用法：完成一项勾一项；按「高 → 中 → 低」推进，高优先级里第 1、2 条先做。
+> 说明：上一轮打字页调整的 TODO (7 项) 已全部完成并入库，按旧例由本文件顶替。
 
 ## 已确认的决定
 
-- 第 2 条：下划线模式只换「当前字词」的表现形式 —— 文字颜色取未打字的颜色
-  (`palette.article_dim`)，下方补一条同色的线；已完成 / 打错字的着色不变。
-- 第 3 条：文章列表首尾**循环**。最后一篇按 Tab 回到第一篇，第一篇按 Shift+Tab 到最后一篇。
-- 第 4 条：**一次退格 = 末尾程序补的空白 + 它前面的那一个字**，一起删掉；按一次就真的
-  退回一个字。打错字时原本就能退格，行为不变。
-- 第 5 条 (第二轮)：下划线整体再向下偏移 **1 逻辑像素**；线宽、颜色不变。
-- 第 6 条 (第二轮)：Tab / Shift+Tab 的顺序改为**跟随文章表格当前的临时列排序**
-  (还没排过序时就是文章库默认顺序)。
+- 第 1 条修好后，分词乱序的产物必须满足**字符多重集守恒** (只允许换序与空格分隔)，
+  现有的「词/组一个不少」测试不够，要加一条按字符计数的守恒测试。
+- 第 2、5 条都涉及「名字拼进路径」：抽一个共用的 `safe_name_component()`，
+  载入磁盘数据与新生成数据走同一个校验，不要两套口径。
+- 第 4 条**不改变**「解析失败可备份后按默认值运行」的既有设计 (见 `config.rs:452-477`
+  与对应测试)，只补字段级容错与备份不被二次覆盖。
 
-## 1. 快捷设置去掉「字号」与「录入区高度」
+## 高优先级：正确性与安全
 
-目标：打字页顶栏「快捷设置」面板只剩三组单选 (文章字词、高亮字词、自动空格)；
-设置页「打字」里的字号与录入区高度照旧保留。
+### 1. 分词乱序会静默丢字符
 
-- [x] `src/panels.rs:516-654`：`QuickSettings` 删掉 `font` / `input_height` 两个字段，
-  构造与 `sync` 里对应的下标计算、`ChoiceRadioGroup` 构造、`set_selected` 一并删掉。
-  注意 `FontTier` / `InputHeightMode` 在 `SettingsPanel` 里还在用，导入不要一起删。
-- [x] `src/pages/typing.rs:350-375`：面板去掉 `quick_group("字号", …)` 与
-  `quick_group("录入区高度", …)`；`quick_group` 的注释「五组并排成五列」改成三组三列。
-- [x] `src/pages/typing.rs:24-29`：`QUICK_SETTINGS_WIDTH` 540 改 360
-  (三组最宽的是「自动空格」的「仅分词乱序时开启」：80 + 80 + 136 + 两道 16 的间隙 +
-  32 的内边距 = 360)，同时改掉那行注释里的「五组…五列」。`QUICK_SETTINGS_TOP` 不动。
-- [x] `src/app.rs:975-983` 的 `set_font_tier` 与 `:1405-1413` 的 `set_input_height_mode`
-  注释里「快捷设置」字样去掉，它们此后只归设置页调用。
-- 验收：面板只剩三组、宽度没有空白也没被压窄；设置页两个下拉仍能改并落盘；
-  抓图核对 light / dark 各一张。**已完成**：`target/todo-quick-light.png` 与 `target/todo-quick-dark.png` 都是三组并排、宽度正好。
+`src/article/mod.rs:886-927` 的 `split_on_punctuation` 只把一部分标点当分隔符
+(`——`、`…`、`《》`、「」、`·`、`–` 等都不在表内)，它们会留在中文组里；
+`src/article/scramble.rs:141-158` 的 `word_groups` 对长组走 `cn_seg::segment` 之后
+用 `is_practice_word` 过滤，这些字符组成的 token 直接被丢掉，`shuffle_words`
+(`scramble.rs:182-192`) 拼接时**永久消失**。含破折号/书名号的文章，练习文本与
+字数统计都会变少。模块注释「分隔符不进结果」只覆盖表内标点，这批字符既不是
+分隔符也没被保留，属于漏网。
 
-## 2. 设置页新增「当前字词显示」 (高亮 / 下划线)
+- [ ] 统一口径二选一：补全 `split_on_punctuation` 的分隔符集合 (含 `——`、`…`、
+  `《》`、「」、`『』`、`〈〉`、`·`、`–`、`—` 等)，或让 `word_groups` 保留被
+  `is_practice_word` 滤掉的 token 原样回插 (`unique_words` 仍可只取可打词)。
+- [ ] 加「字符多重集守恒」测试：任意含上述标点的样本，`shuffle_words` 输出的
+  非空白字符计数与原文一致。
+- [ ] 验收：分词乱序下练含 `——` 与《书名》的段落，文章区字符一个不少。
 
-目标：设置页「打字」多一个下拉，两个选项「高亮」「下划线」，默认高亮；
-选下划线后，打字页文章区当前字词从「主题色底反色」变成「下方一条线与未打字的字同色」。
+### 2. Rime 码表/方案名可拼出码表目录之外的路径
 
-- [x] `src/config.rs:290-312` 之后新增枚举，照 `AutoSpaceMode` / `InputHeightMode` 的形状写：
+`src/rime/dict.rs:77-85` 的 `import_tables` 只拒绝 `..` 与 `:`，`src/rime/schema.rs:90-99`
+的 `translator.dictionary` 完全不校验；`dir.join(name)` 遇到以 `\`、`/` 开头的名字会
+**整体替换目录部分** (已实测：`C:\data\dicts`.join(`\evil`) → `C:\evil`)，
+`\\srv\share\x` 会拼出 UNC 路径 —— 随后 `is_file()` 一次探测就触发 SMB 认证，
+把 NTLM 哈希交给远端。恶意码表/方案包 (含解压出来的 schema) 可借此读盘上任意
+`*.dict.yaml` 或外联内网共享。
 
-  ```rust
-  /// 「当前字词显示」：反色高亮，或只加一条下划线。
-  pub enum CurrentWordStyle {
-      #[default]
-      Highlight,
-      Underline,
-  }
-  ```
+- [ ] 新增 `fn safe_name_component(name: &str) -> Result<()>`：拒绝 `..`、`:`、
+  控制字符，以及 `Path::components()` 含 RootDir/Prefix 的名字 (即前导 `\`、`/`)；
+  `import_tables` 与 `dict_path_for_schema` 共用它。
+- [ ] join 之后再断言 `import_path.starts_with(dir)` (必要时 `canonicalize` 后比)，
+  越界即 `bail!` 并写 `applog`。
+- [ ] 单测：`\evil`、`/evil`、`\\srv\share\x`、`..\x`、`a:b` 全部被拒，
+  `cn_dicts/8105` 这类合法子目录照常通过。
 
-  带 `#[serde(rename_all = "snake_case")]`、`all()`、`label()` (高亮 / 下划线)。
-- [x] `src/config.rs:317-366`：`UiConfig` 加 `pub current_word: CurrentWordStyle`，
-  `Default` 里给 `Highlight`。落盘字段名是 `current_word`，旧配置缺字段时由
-  `#[serde(default)]` 补默认值。
-- [x] `src/config.rs:607-623` 一带补测试：默认是「高亮」、`all()` 的标签顺序、
-  `serde_json::to_string` 的字面量 (`"highlight"` / `"underline"`)、旧配置缺字段回落默认。
-- [x] `src/panels.rs:656-687` 的 `SettingsPanel` 加 `current_word_select: Entity<GradientSelect>`；
-  在 `:812-823` 附近用同一个 `enum_select` 构造 (宽度 `SETTINGS_SELECT_WIDTH`)，动作接
-  `AppView::set_current_word_style`。
-- [x] `src/app.rs:1370-1380` 一带新增 setter：改配置、`save_config`、
-  状态栏「当前字词显示已切到「…」」，照 `set_hint_mode` 的写法。
-- [x] `src/pages/settings.rs`：`:229-271` 的 `selections` 加这一项 (每帧从配置同步选中项与宽度)；
-  `:365-411` 的 `typing_section` 排成两行 —— 第一行 字号 / 文章字词 / 高亮字词 / 当前字词显示，
-  第二行 自动空格 / 录入区高度；`:366-370` 的说明文字补上这个设置。
-- [x] `src/pages/typing.rs:549-608` 的 `article_text` / `style_of`：当前单元按配置分两路。
-  高亮这一路保持现状；下划线这一路：
+### 3. AI「测试」回调会吞掉用户正在填写的新配置行
 
-  ```rust
-  HighlightStyle {
-      color: Some(palette.article_dim),
-      underline: Some(UnderlineStyle {
-          thickness: px(2.),
-          color: Some(palette.article_dim),
-          wavy: false,
-      }),
-      ..Default::default()
-  }
-  ```
+`src/app.rs:2551-2583` 的 `test_and_add_ai` 完成回调只判 `pending_ai.is_none()`：
+测试在途时点「取消」再点「新增配置」开始填第二行，旧请求回来时判据成立，
+会把**点击时的旧字段值** `commit_pending_ai` 进配置，并把新行 (`pending_ai = None`)
+静默销毁；测试期间编辑字段也会被回滚。另 `save_pending_ai` (`app.rs:2533-2536`)
+在 `testing_ai` 时静默 return，点「保存」毫无反馈。
 
-  `UnderlineStyle` 由 `gpui_kit::*` 带出 (`gpui-pre` 的 `style.rs`)，文字装饰真的会画出来，
-  不必自绘。线宽 2px 是初值，抓图后按观感再调 (`font_size` 的 1/10 也能试)。
-- 注：内置下划线的纵向位置由字体度量算出，`UnderlineStyle` 没有 offset 字段，所以位置
-  改不了；第 5 条把这条线改成自绘的一层，再向下 1 逻辑像素。
-- 验收：设置页切到「下划线」后，文章区当前字词没有底色、下面有一条与未打字同色的线；
-  切回「高亮」立即恢复反色；重启后设置保留；深浅色各抓一张图。**已完成**：
-  `target/todo-current-word-open.png` (下拉两项)、`target/todo-underline-light.png` 与
-  `target/todo-underline-dark.png` (下划线，放大看线与未打字同色)、
-  `target/todo-nav-click.png` (默认高亮仍是反色底)；点选「下划线」后状态栏提示出现，
-  结束运行后已把真实 `config.json` 还原。
+- [ ] 给 `PendingAi` 加会话 id (或比对三个字段)，回调结果只提交到同一行；
+  对不上就丢弃结果并提示「测试结果已过期」。
+- [ ] `testing_ai` 期间「保存」「新增」按钮置灰或点击时状态栏提示「接口测试中」。
+- [ ] 单测/手工：测试在途时取消 → 新增 → 填第二行 → 等结果回来，第二行不丢、
+  配置里不出现旧值。
 
-## 3. 打字页用 Tab / Shift+Tab 切换文章
+### 4. 配置单字段解析失败 = 整份作废并覆盖落盘
 
-目标：在「还没开打」或「已经打完」时，Tab 切到文章列表里的下一篇，Shift+Tab 切到上一篇，
-到头循环；打到一半按 Tab 不换文章 (仍像现在一样被丢掉，不会插进缩进)。
+`src/config.rs:430-478`：`serde_json::from_str` 一个字段不合法就整份回落默认值且
+`read_only: false`，下一次 `save` 用默认值覆盖 `config.json` —— 全部 AI Key、
+码表路径等一并丢失。`AiProvider` 的三个字段 (`config.rs:106-111`) 没有
+`#[serde(default)]`，缺一个 `api_key` 就足以触发整份失败；`config.json.bak` 是
+`fs::copy` 覆盖写，第二次失败会把上次的备份也冲掉。
 
-- [x] `src/typing/engine.rs:206-218` 加一个只读访问器：
+- [ ] 字段级容错：枚举值非法时回落默认 (自定义 `Deserialize` 或
+  `serde(untagged)` 中间值)，`AiProvider` 字段补 `#[serde(default)]`；
+  解析日志写清是哪个字段。
+- [ ] 备份文件名带时间戳 (`config.json.20261025-195700.bak`)，只保留最近 N 份。
+- [ ] 单测：非法枚举值回落默认且其余字段保留；缺 `api_key` 的 AI 配置不拖垮整份。
 
-  ```rust
-  /// 这一轮是否已经开打：出现过一次输入或一下实按键。
-  pub fn has_started(&self) -> bool { self.started }
-  ```
+## 中优先级：健壮性与性能
 
-- [x] `src/app.rs:813-823` 现有的 `cx.intercept_keystrokes` 里扩展 (Tab 的键绑定比元素
-  上的键监听先分发，只能拦在这一层)：
-  - `event.keystroke.key == "tab"` 且焦点在录入框时照旧 `cx.stop_propagation()`；
-  - 带 Ctrl / Alt / Win 时只拦住、不切换；
-  - 否则按 `modifiers.shift` 取方向，调 `AppView` 上新加的方法。
-    回调里同时有 `&mut Window` 与 `&mut App`，用 `weak.update(cx, |this, cx| this.xxx(dir, window, cx))`
-    把窗口一起传进去即可；若借用检查不让，退回 `cx.defer` + `window.window_handle().update(...)`
-    的写法 (`src/panels.rs:561-571` 已有同样的模式)。
-- [x] `src/app.rs:1433` 的 `type_article` 附近新增：
+### 5. 文章 id 未消毒直接拼路径
 
-  ```rust
-  /// Tab / Shift+Tab：切到文章列表里的下一篇 / 上一篇，到头循环。
-  pub fn tab_switch_article(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>)
-  ```
+`src/article/mod.rs:338` (`save`)、`405-411` (`delete`)、`447-455` (`update_best`) 都是
+`self.dir.join(format!("{id}.json"))`，而 id 来自磁盘 JSON 的 `id` 字段
+(`reload` 只在为空时才用安全的 `file_stem`)。损坏或恶意的 JSON 写
+`"id": "..\\..\\x"` 即可让写入/删除落到文章目录之外；`make_id` 的过滤只保护新建文章。
 
-  规则：
-  - `page == Page::Typing`、`dialog.is_none()`、`!quick_settings_open` 才动手；
-  - 没有会话时不切换；会话已开始且还没打完 (`has_started() && !is_finished()`) 时不切换 ——
-    打到一半按 Tab 不换文章；
-  - 取 `self.base_article` 的 id，在 `repo.items()` 里找当前位置，`(index + direction).rem_euclid(len)`
-    取下一篇，直接复用 `open_article` (它会重置录入框、写 `last_article`、状态栏提示「已载入《…》」)；
-  - 顺序按文章库的默认顺序 (`src/article/mod.rs:281-288`，修改时间倒序) —— 与文章列表
-    的默认顺序一致；表格列排序只是表格内的临时显示顺序，不参与。
-    **第 6 条改掉了这个口径**：现在跟随表格当前的临时列排序。
-- 验收：还没打字时按 Tab 切到下一篇、Shift+Tab 切回；打完一篇按 Tab 继续下一篇；
-  最后一篇按 Tab 回到第一篇；打到一半按 Tab 什么都没发生且录入框没有插进 Tab 字符。
-  **已验证**：真实按键注入下 Tab 依次载入 `(01/03)` → `(02/03)`，Shift+Tab 回到
-  `(01/03)`，状态栏与左栏标题同步 (见 `target/todo-tab-1-next.png` 等)；先敲一个字母
-  再按 Tab 不换文章、录入框只有那个字母 (见 `target/todo-tab-4-after-typing.png`)；
-  首尾循环由 `adjacent_article_index_walks_and_wraps` 单测覆盖。
+- [ ] 与第 2 条共用 `safe_name_component()`：`reload` 载入时消毒 id，
+  不合法就降级为 `file_stem` 并把该文件记进 `corrupt`；`save`/`delete`/`update_best` 入参再校验一次。
+- [ ] 单测：id 含 `..\`、`/`、`:` 的 JSON 被降级或拒收，`delete` 不会删到目录外。
 
-## 4. 自动空格下允许退格
+### 6. 打字页每帧重算全文统计
 
-现状根因 (已用临时测试复现)：`Session::sync_from_text` 在「用户敲下的都对上」时会算出
-要补进录入框的空白 (`src/typing/engine.rs:426-438`)，界面把它插到光标处
-(`src/app.rs:1420-1431` 的 `sync_capture`)。用户退格删掉这个补的空格后，下一次同步
-算出的还是同一段空白，于是**删了又立刻补回来**，看起来就是「全对的时候不允许退格」；
-有错字时 `all_matched` 为假、不补空白，所以能退。
+`src/pages/typing.rs:117-203` (`composition_row`、`article_info_section`) 每次 render 调
+`composition()` / `char_count_without_newlines()` / `word_count()` / `paragraph_count()`；
+`src/article/chars.rs:38-46` 的 `level_of` 用 `LEVEL1.contains(ch)` 对 3500/3000 字的
+字符串线性扫描，2 万字文章每帧是上千万次字节比较 + `paragraph_count` 每帧分配整篇
+`lines()` Vec。计时中每 200ms 重绘、每打一个字都重绘，长文必掉帧。
+`panels.rs:73-75` 已有 `EditorStats` 缓存并注明「不能每帧都算」，口径不一致。
 
-做法 (已与用户确认)：拦截退格，把末尾程序补的空白**连同它前面那一个字**一起删掉。
+- [ ] 文章统计快照化：载入/编辑/切乱序时算一次 (标题、字符数、字词数、段数、成分)，
+  render 只读缓存；照 `EditorStats` 的指纹失效方案写。
+- [ ] `level_of` 改区间表二分或位图 (3500 + 3000 字表可按 `char as u32` 排序后二分)。
+- [ ] 验收：2 万字文章打字页输入不掉帧，切文章后统计数字立即刷新。
 
-- [x] `src/app.rs:100-116` 的 `TypingView` 加 `auto_filled: String` (最近一次真正插进
-  录入框的空白)，`:143-158` 初始化成空串，`:161-169` 的 `reset_measure` 里清空。
-- [x] `src/app.rs:1420-1431` 的 `sync_capture`：进来先看录入框文本是否仍以 `auto_filled`
-  结尾，不是就清掉记录；`take_pending_auto_space` 拿到非空 `fill` 并 `insert` 成功后
-  把 `auto_filled` 记为这个 `fill`。
-  (补空格走的是静默路径，但 `insert` 仍会排一个 `InputEvent::Change`，随后那一次
-  重新同步拿到的文本仍以它结尾，所以记录不会被误清。)
-- [x] `src/app.rs:813-823` 的拦截器加 `"backspace"` 分支：无 Ctrl / Alt / Win、录入框
-  有焦点、`auto_filled` 非空、录入框文本以它结尾、光标就在末尾且没有选区时，
-  用 `state.set_selected_range(range, cx)` + `state.replace("", window, cx)` 删掉
-  「补的空白 + 前一个字」 (纯函数见下一条)，然后 `cx.stop_propagation()`；
-  其余情况原样放行，普通退格不受影响。
-- [ ] 在 `src/app.rs` 里加一个可单测的纯函数：
+### 7. 下划线模式每帧对全文重新排版
 
-  ```rust
-  /// 自动空格下按退格要删掉的字节区间：末尾程序补的空白 + 它前面的一个字符。
-  fn auto_space_backspace_range(value: &str, filled: &str) -> Option<Range<usize>>
-  ```
+`src/pages/typing.rs:639-698` 的 `underline_segments` 每帧 `shape_text` 整篇文章
+(全文 shaping + `wrap_boundaries` 遍历)，只为画当前词下面那条线；
+`follow_article_scroll` 已有一套按 (text, font, width) 缓存的 `RowTable` (`shape_row_table`)
+没被复用。
 
-  单测覆盖：普通空格、全角空格 (U+3000，多字节)、文本只有补的空白 (没有前一个字)、
-  `filled` 不在末尾 (返回 `None`)。
-- [x] 回归测试：修复落在按键拦截层，单测放在 `src/app.rs` 的 `mod tests` ——
-  `auto_space_backspace_range_takes_the_fill_and_one_char` 钉住要删的区间 (含全角空格
-  与「没有前一个字」)，`backspace_over_auto_space_steps_back_without_refilling` 用
-  `Session` 模拟「打对两个字 → 插入补的空白 → 按算出的区间删除 → 再同步」，
-  断言位次退回「期」且 `take_pending_auto_space` 为空。
-- 验收：分词乱序 + 自动空格，连续打对几个词后按一次退格 —— 文章高亮退回一个字、
-  录入框末尾的补空格一起消失，接着打能正常继续并重新补空格；打错字时退格仍然只删一个字符；
-  退格数照旧由键盘钩子记，不受影响。**已验证** (自动空格 = 总是开启、原文顺序、
-  粘贴前两个词 `光 苛` 制造「全对 + 补了空格」的状态)：
-  `target/todo-bs-1-pasted.png` 录入框 `光 苛 `、高亮在下一个字 `陛`；
-  `target/todo-bs-2-backspace.png` 按一次退格后录入框回到 `光 `、高亮退回 `苛`、
-  进度 2.8% → 1.4%，退格计 1；
-  打错一个字后 `target/todo-bs-3-wrong.png` → `target/todo-bs-4-wrong-backspace.png`
-  只删掉那个错字，普通退格没被影响。
+- [ ] 复用/扩展 `typing.row_table`：文本、字号、宽度不变就不重排，下划线段从缓存行信息计算。
+- [ ] 验收：下划线模式下 2 万字文章滚动与输入不掉帧，线的位置与现状逐像素一致。
 
-## 5. 下划线再向下偏移 1 逻辑像素
+### 8. 配置每次按键/每 0.5px 拖拽都整份落盘
 
-背景：`HighlightStyle.underline` 画在哪由字体度量决定 —— gpui-pre 的
-`underline_y_offset(line_height, ascent, descent)` (见 `text_system.rs:58`，`line.rs:550` 调它)，
-`UnderlineStyle` 只有 `thickness` / `color` / `wavy`，**没有 offset 字段**，所以内置下划线
-挪不动。要低 1 逻辑像素只能自己画这一层。
+`src/app.rs:887-897` (模型输入)、`899-918` (设置页提示词)、`src/pages/typing.rs:462-480`
+(拖拽分隔条) 都在 `InputEvent::Change`/resize 回调里同步 `save_config` ——
+UI 线程上序列化 + `fsync` + rename，配合杀软实时扫描会输入卡顿，也产生大量磁盘写。
 
-- [x] `src/pages/typing.rs` 的 `article_text`：下划线模式不再给当前单元设
-  `HighlightStyle.underline`，文字色仍取 `palette.article_dim`；外层容器加 `.relative()`，
-  把线画成绝对定位的 2px div。
-- [x] 位置计算沿用文章滚动那一套：`TextStyle` + 字号 + `line_height()` + 同一个
-  `wrap_width` (`article_scroll.bounds().width - 2 * ARTICLE_PAD_X`) 调一次 `shape_text`；
-  当前单元的字节区间取 `session.byte_of[pos]` 到最后一个字 `+ len_utf8`。
-- [x] 线的 x 用 `WrappedLine` 的 `unwrapped_layout.x_for_index()` 算 (与
-  `position_for_index` 同一口径，按折行起点减去本行偏移)；y =
-  `(前面已排的行数 + 段内行号) * line_h + underline_y_offset(line_h, ascent, descent) + 1.0`；
-  跨折行的词按行切段，每段都画。
-- [x] 首帧 `article_scroll.bounds()` 还是 0 时不画 (与自动滚动同一道门槛)，下一帧补上；
-  已经打完 (`is_finished`) 时照旧不画。
-- 验收：线的位置比原来低 1 逻辑像素 (200% 缩放下是 2 物理像素)，线宽 2px、颜色与未打到的
-  字一致；多字词跨行时每段都有线；放大抓图与改前对比。**已验证**：同一字号下量线所占的
-  物理行，改前是 240~243、改后是 242~245 —— 正好低 2 物理像素 (= 1 逻辑像素)，厚度不变；
-  最长匹配下「盼望」两个字整词都有线 (`target/todo-underline-word.png`)。跨折行的切段
-  与内置下划线用同一套 `x_for_index` 口径，没有单独造换行场景截图。
+- [ ] 统一防抖：内存即改即生效，落盘合并到「最后一次改动后 500ms~1s」或失焦时；
+  拖拽期间只记内存、拖拽结束再存。
+- [ ] 验收：拖拽分隔条期间 config.json 的 mtime 不变，松手后才更新。
 
-## 6. 文章切换跟随文章表格的临时列排序
+### 9. DOM 遍历全递归、无深度/节点上限
 
-背景：第 3 条用的是文章库默认顺序，表格的列排序只存在 delegate 里。
+`src/online/dom.rs:40-73、146-170` 的 `find`/`collect_all`/`collect_text` 按树深递归，
+html5ever 不限嵌套深度；上游是第三方站点且 TLS 走系统证书库 (有意放行企业 MITM 根证书)，
+一份深层嵌套的响应体可造出百万级节点 + 远超后台线程 2MiB 栈的递归深度 ——
+Windows 上直接 stack overflow abort，panic hook 都接不住。
 
-- [x] `src/pages/articles.rs` 的 `ArticlesTable` 加 `pub fn ordered_ids(&self) -> Vec<String>`，
-  按 `self.rows` 当前顺序 (排序过的就是排好的) 取 id。
-- [x] 同文件的 `sync_article_table` 改成 `pub(crate)`：还没进过文章页时 delegate 里的
-  rows 是空的，按 Tab 前必须先同步一次快照。
-- [x] `src/app.rs` 的 `tab_switch_article`：先 `sync_article_table(self, cx)`，再用
-  `self.article_table.read(cx).delegate()` 的 `ordered_ids()` 找当前位置，循环取下一篇，
-  再 `repo.get(id)` 载入；表格没排过序时 rows 就是文章库默认顺序，行为与现状一致。
-- [x] 单测：`ArticlesTable::ordered_ids` 按 rows 顺序返回 id (直接摆几行
-  `ArticleRow` 进去，不需要窗口)。
-- 验收：文章页点「文章名称」升序后回打字页，Tab 按标题顺序切换；换「修改时间」排序后
-  Tab 跟随新顺序；`config.last_article`、左栏标题与状态栏提示三者对得上。**已验证**：
-  按「文章名称」升序排好 (顺序是 Youth、一级字表、一级简码、不熟字词、…) 后回打字页，
-  当前是「一级简码」，按一次 Tab 载入「不熟字词」—— 正是排序表里它的下一行；
-  `config.last_article` 同步变成 `不熟字词-…`，状态栏与左栏标题也都是它
-  (`target/todo-order-1-sorted.png`、`target/todo-order-3-after-tab.png`)。
+- [ ] 遍历改迭代 (显式栈) 或加深度 (如 64) 与节点数上限，超限直接报「页面结构异常」。
+- [ ] 字典页响应体上限从默认值压到 1~2 MB (`online.rs` 的读取处)。
+- [ ] 用一个深层嵌套的假页面回归：返回错误而不是崩溃。
 
-## 7. Esc 连按：重来之后再按一次重新乱序
+### 10. 归档解压：先分配后检查 + 解压前整目录删除
 
-目标：打字页第一次按 Esc 仍是「重来」 (成绩清零、回到开头)；如果重来之后还没开始打字，
-再按一次 Esc、且「文章字词」是简单乱序或分词乱序时，重新打乱一次 —— 换一个词序重练
-同一篇，连按可以一直换。
+`src/rime/archive.rs:73-83、119`：`extract_package` 先 `fs::read` 整个 zip 进内存
+(GB 级包直接 OOM)，`read_zip` 把全部解压数据攒内存，`total > EXTRACT_LIMIT` 是
+每条解压完才检查，单条可先分配 `EXTRACT_LIMIT` 量级内存；
+`src/rime/mod.rs:86-91、105-126` 解压前 `remove_dir_all(dest)`，目录名由 zip 文件名
+清洗而来 (`a+b.zip` 与 `a_b.zip` 同落 `schemas/a_b`)，同名目录会被整目录删掉，
+两个实例同时导入还会互删。
 
-- [x] `src/app.rs` 的 `TypingView` 加 `esc_restarted: bool` (上一次 Esc 是重来、之后还没
-  打字)，初始化为 false，`start_practice` 重新派生练习文本时清掉。
-- [x] `restart`：标记为真、当前模式是乱序、且有 `base_article` 时，用 `start_practice`
-  按新的随机数重新派生练习文本，状态栏提示「已按「简单乱序 / 分词乱序」重新打乱：
-  成绩清零，回到文章开头」；否则走原来的重置路径。两条路径结束时都把标记置真，
-  于是连按 Esc 会一直重新打乱。
-- [x] 清标记的时机：录入框出现非空文本 (`on_capture_changed`)，以及底层键盘钩子记到
-  实按键 (`drain_key_presses` 里分类为 [`KeyKind::Char`]) —— 输入法预编辑期间文本还没
-  上屏，只看文本会漏掉「已经开打」。
-- [x] 抽一个纯函数 `reshuffles_on_escape(esc_restarted, order)` 并单测：正常顺序永远
-  false，两个乱序档只有「已重来」时才 true。
-- 验收：分词乱序下按 Esc → 状态栏「已重来」、文章顺序不变；再按 Esc → 文章换序、
-  状态栏「已按「分词乱序」重新打乱」、进度归零；打一个字后再按 Esc 回到「已重来」；
-  正常顺序下连按两次 Esc 都只有「已重来」。**已验证** (真按键注入)：
-  `target/todo-esc-words-1-restart.png` 第一次 Esc 文章不动、状态栏「已重来」；
-  `target/todo-esc-words-2-second.png` 第二次 Esc 整篇换序、状态栏
-  「已按「分词乱序」重新打乱：成绩清零，回到文章开头」；
-  `target/todo-esc-words-3-after-typing.png` 打一个字再按 Esc 回到「已重来」且顺序不再变；
-  `target/todo-esc-normal-2-second.png` 正常顺序连按两次都只是「已重来」。
+- [ ] 读包前 `metadata().len()` 拒绝超大输入；按中央目录声明大小做累计预算，
+  超限在分配之前报错。
+- [ ] 解压到带随机后缀的临时目录再原子换名；复用前只清理由程序写下的清单文件。
+- [ ] `src/rime/archive.rs:231-239` 保留设备名判断补尾随空格/点的规整
+  (`NUL `、`CON `、`a.` 实测可绕过或撞名)，段名带尾随空格/点直接拒绝。
 
-## 文档同步
+### 11. 原子写的临时文件名固定，存在竞态
 
-- [x] `README.md:86`：当前字词「用主题色底高亮」补一句可切下划线；录入区 Tab 那句
-  「**Tab 键一律被丢掉**」改成「Tab / Shift+Tab 在未开打或打完后切换文章，其余情况下
-  一律丢掉」。
-- [x] `README.md:100-104` 的按键表加一行 `Tab` / `Shift+Tab` (切下一篇 / 上一篇，首尾循环)。
-- [x] `README.md:98` 快捷设置：五组 → 三组，删掉「字号」「录入区高度」两个名字。
-- [x] `README.md:132` 设置页「打字」：五个下拉 → 六个；`:134-141` 的表格加
-  「当前字词显示 | 高亮、下划线 | 默认高亮；下划线时当前字词改用与未打字同色的下划线」；
-  `:142` 快捷设置那句改成「三组」并注明不含字号与录入区高度。
-- [x] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
-- [x] `README.md` 的按键表与文章列表段：Tab 的顺序注明「跟随文章列表当前的列排序」，
-  文章列表段补一句列头排序图标的用法 (降序 → 升序 → 默认)。
-- [x] `README.md` 三处补 Esc 连按：打字页那段、按键表的 Esc 行、文章字词的「重来」说明。
-- [x] 版本号与「更新说明」：`Cargo.toml` 从 `2.3.1` bump 到 `2.4.0` (README 写 v2.4)，
-  `Cargo.lock` 同步，README 更新说明补 `### v2.4` 与「当前版本」两处；tag `v2.4` 已打。
+`src/fsutil.rs:44-53`：临时文件固定为 `.名字.tmp`。程序没有单实例保护，两个实例
+同时写同一目标会在同一临时文件上交错 `write_all`，任一方 rename 都可能把混杂内容
+装进 config.json/文章文件；外部进程也可预占该名字制造写失败。
 
-## 验证
+- [ ] 临时名带 PID + 随机数，或 `create_new(true)` 失败即换名重试。
+- [ ] 单测：并发写同一路径后文件仍是合法 JSON。
 
-- [x] `cargo test` 与 `cargo check --all-targets` 零告警；`cargo clippy --all-targets --locked -- -D warnings`
-  与 `cargo fmt --check` 也干净。最终一轮：218 通过 / 4 忽略。
-- [x] 抓图核对 (脚本没有 `--env`，先在 PowerShell 里设环境变量再起程序)：
+### 12. 目标字符过滤留下隐形字符，且无 NFC 归一
 
-  ```powershell
-  $env:ITYPER2_PAGE='typing'; $env:ITYPER2_THEME='light'
-  python utils/window_capture.py --launch-exe target\debug\IntelligentTyper2.exe --kill --out target\todo-typing-light.png
-  ```
+`src/typing/engine.rs:89-96` 的 `is_target_char` 只剔 Cc 控制字符，ZWSP (U+200B)、
+软连字符 (U+00AD)、中段 BOM (U+FEFF)、方向标记等 Cf 隐形字符会进入目标流 ——
+肉眼看不见也打不出，进度永远卡住；`sync_from_text` 两侧都是 char 逐个比对且无 NFC 归一，
+文章与输入法给出的组合形式不同时 (`e`+U+0301 vs `é`) 从该点起全部误判。
 
-  需要核对的画面：快捷设置三组 (light / dark)、下划线模式 (light / dark)、设置页六个下拉。
-  **已完成**：`target/todo-quick-light.png`、`target/todo-quick-dark.png`、
-  `target/todo-underline-light.png`、`target/todo-underline-dark.png`、
-  `target/todo-settings-light.png`。
-- [x] 第二轮 (第 5、6 条) 的门禁同样全绿：格式、Clippy 与 `cargo test` 219 通过 / 4 忽略；
-  下划线与排序切换都抓图核对过 (见各条验收)。
-- [x] 第三轮 (第 7 条) 同上：格式、Clippy 与 `cargo test` 220 通过 / 4 忽略；Esc 连按用
-  真按键注入核对过 (见该条验收)。
-- [x] Tab / 退格这类必须真按键的行为：单测覆盖纯逻辑，另外用 `SetCursorPos` + `mouse_event` /
-  `keybd_event` 注入真按键核对过 —— Tab 切换见 `target/todo-tab-*.png`，退格见
-  `target/todo-bs-*.png`。
+- [ ] 目标流与录入侧统一过滤 Cf/不可见字符 (同一函数)，并做 NFC 归一。
+- [ ] 单测：含 ZWSP、软连字符、组合字符的文章，进度与判定不卡死、不错位。
+
+### 13. 字数口径不一致，注释失实
+
+`src/article/mod.rs:96-101` 的 `char_count_without_newlines` 只剔 `\n|\r`，文档称
+「与打字目标流的口径一致」，但 `target_stream` 剔的是全部控制字符 (含行内 `\t`) ——
+含制表符的文章，打字页「字符数 (换行除外)」大于实际可打字符数，进度与字数对不上。
+
+- [ ] `char_count_without_newlines` 复用 `is_target_char` 过滤 (或统计 `target_stream` 长度)，
+  修正文档注释。
+- [ ] 单测：含 `\t` 与控制字符的文章，字数与目标流长度一致。
+
+### 14. AI 请求：永久性错误也重试，取消不终止
+
+`src/ai/mod.rs:253-285`：DNS 失败、TLS 握手失败、连接被拒这类不会自愈的错误与 5xx
+一样重试 4 次，单次 `timeout_global` 180s，最坏约 12 分钟才报错；
+`generate_cancellable` 的取消只让 UI 立即返回，worker 线程仍把请求跑完 (结果丢弃)，
+反复取消/重开会积压在途请求并持续扣费。
+
+- [ ] 按错误类别重试：只重试超时/连接中断/5xx/429，其余首错即报。
+- [ ] 取消时把分段超时压短或主动断开连接，让请求尽快终止。
+
+### 15. 释义缓存无限增长，空结果永久负缓存
+
+`src/online.rs:131-138` 一个查询一个 JSON 文件且永不清理 (内存侧 `OnlinePanel.cache`
+同样只增不减)；404/查不到的 `Entry::default()` 永久缓存，上游后补词条永远显示
+「未收录」，只能手动删文件恢复。另 `src/pages/typing.rs:863-892` 把
+`OnlineStatus::Error` 也渲染成「暂无释义」，网络失败与真没有释义无法区分。
+
+- [ ] 缓存加条目数/总字节上限 (LRU)；空结果缓存带 TTL (如 7 天)；设置页加
+  「清空释义缓存」。
+- [ ] 界面区分三态：`Loading` 显示「正在查询…」、`Error` 显示失败原因与重试、
+  仅 Ready 空结果显示「暂无释义」。
+
+## 低优先级：清理与可维护性
+
+### 16. 分词反向消歧形同虚设
+
+`src/cn_seg/disambiguation.rs:12-20` 把字符整体倒置后跑 `dag_segment`，词典里是正序词，
+倒序串几乎匹配不到多字词，反向结果退化为单字、`score` 永远不优于正向 ——
+每个中文块白跑一遍 DAG+DP；个别「赢」的情形还可能切出原文没有的词片段。
+
+- [ ] 二选一：删掉 disambiguation 省掉双倍开销 (与上游 rust-cn-seg 的差异写进注释)，
+  或改按 `dict.is_word(&reversed(word))` 修正反向匹配，并补一条「反向能赢」的测试。
+
+### 17. `drop.ps1` 递归删除的路径围栏可绕过
+
+`utils/drop.ps1:82-86、121`：`$TargetDir = Join-Path $DesktopDir $ProjectName` 只做字符串
+`StartsWith` 校验，`$ProjectName` 取自 dist 里的 exe 名，`..exe` 之类可让
+`"$DesktopDir\.."` 仍以桌面路径开头、校验通过，`Remove-Item -Recurse -Force` 删到桌面之外。
+
+- [ ] `[IO.Path]::GetFullPath` 归一化后要求目标父目录等于桌面目录，且 `$ProjectName`
+  不含分隔符/点段，否则拒绝执行。
+
+### 18. `window_capture.py` GDI 句柄泄漏
+
+`utils/window_capture.py:163-186`：`GetWindowDC`/`CreateCompatibleDC` 成功后、
+`CreateDIBSection` 失败 raise 时在 `try/finally` 之外，句柄不会释放；`GetWindowDC`
+返回 NULL 也未检查。
+
+- [ ] DIB 创建挪进 try/finally，raise 前补 `DeleteDC`/`ReleaseDC`；`hdc` 为空即报错。
+
+### 19. 键盘钩子被系统摘除后不重装；Alt 不计入组合键
+
+`src/platform.rs:216-264`：WH_KEYBOARD_LL 回调超时会被 Windows 无声摘除，
+`self.hook` 仍是 `Some`，`install()` 早退、`take()` 永远返回空，击键统计静默归零；
+`UnhookWindowsHookEx` 返回值未检查。`src/platform.rs:279-283` 的 `KeyState` 只跟踪
+Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把会话判为「已开打」。
+
+- [ ] `take()`/`set_active` 链路检测「active 但长时间无回调」→ 卸载重装；卸载失败
+  记日志并把 `self.hook` 置回 `None`。
+- [ ] `KeyState` 增加 `alt` (VK_MENU/VK_LMENU/VK_RMENU) 并纳入 `shortcut` 判定；
+  单测钉住 Alt+字母不计击键。
+
+### 20. `build.rs` 版本号与文件说明
+
+`build.rs:13-16` 用 `env!("CARGO_PKG_VERSION")` 在编译期把版本烧进资源段，
+`rerun-if-changed` 不保证重编译 build script 本体，可能产出版本资源过期的 exe
+(`build.ps1:125` 的自检正是在兜这个)；`build.rs:21` 的 `FileDescription` 硬编码
+「智能跟打器 v2」，升 3.x 时会与 ProductVersion 脱节。
+
+- [ ] 改运行时 `std::env::var("CARGO_PKG_VERSION")`；`FileDescription` 由主版本号拼出。
+- [ ] `build.rs:93-108` 的 `GetModuleHandleW` 挪到 `kernel32` extern 块 (现在写在
+  `user32` 块里纯属侥幸能链)。
+
+### 21. 死条件、重复校验与注释漂移
+
+- [ ] `src/app.rs:418` 与 `1029-1031` 的 `set_disabled(!page.has_nav() && page != Page::Typing)`
+  恒为 `false`：删掉或写成显式白名单。
+- [ ] 重名校验写了两遍 (`app.rs:2163-2184` 与 `2843-2869`)：提取 `rename_validity()` 共用。
+- [ ] `app.rs:1522-1524` 注释称按键拦截器在 `Self::new`，实际在 `wire` (831-862)：改引。
+- [ ] `src/pages/articles.rs:853-855` 的 `clamp(1, 200)` 与 `MAX_GENERATED_ARTICLES` 统一。
+- [ ] `src/pages/typing.rs:441-451` 录入区高度下限误用 `ARTICLE_MIN_HEIGHT`，改
+  `INPUT_MIN_HEIGHT`，窗口过矮时给整块最小高度短路。
+- [ ] `src/article/scramble.rs:67-73` 的 `from_clock` 注释称连续两次不会同种子 ——
+  加进程内自增计数器混入；`below` 的取模偏差顺手改拒绝采样。
+- [ ] `src/article/seed.rs:6-9` tags 元组第三列全项目无人读取：删除或真正启用。
+
+### 22. 杂项：导入、Markdown、日志、路径回退
+
+- [ ] `src/article/mod.rs:643-645` 的 `normalise_content` 去首部空行用 `lines.remove(0)`，
+  O(n²)：改记首/尾非空下标后 `drain`/`truncate`。
+- [ ] `src/article/mod.rs:694-699` 的 `is_ordered_list_item("2.5 版本")` 会把正文当列表剥掉：
+  要求序号后紧跟空白才命中，且最多剥一层。
+- [ ] `src/rime/dict.rs:345-352` 的 `decode_text` 补 UTF-16 BOM 识别；GBK 兜底
+  `had_errors` 时给「疑似编码不对」的加载警告。
+- [ ] `src/rime/dict.rs:578-590` 的 `parse_plain_table` 按空格切列会截断含空格词组：
+  优先按首个 Tab/逗号切两列，无 Tab 才退回按空格。
+- [ ] `src/main.rs:42-44` 与 `src/app.rs:615-626` 各自 resolve 数据目录、失败静默回退
+  `"."`：resolve 只做一次往下传，失败弹窗/写 stderr 而不是默默换目录。
+- [ ] `src/applog.rs:26-30` 日志轮转只在 init 查一次：`write` 前查大小滚动到
+  `app.log.1`。
+- [ ] `src/app.rs:1704-1732` 打字页失焦就抢焦点：鼠标划选文章会被打断，
+  改为只在「上次交互是键盘」或面板全关时 refocus。
+- [ ] `src/pages/typing.rs:253-264` 每帧 `split_whitespace` 收集不熟词：载入时缓存快照。
+- [ ] `src/online.rs`/`src/panels.rs` 释义与渲染处若干 `set_*` 每帧无条件同步：
+  先比较旧值、变了才 `update`。
+
+### 23. 结构与测试盲区
+
+- [ ] `src/app.rs` (3279 行) 拆分：AI 配置 CRUD + 模型缓存 (2190-2628) → 新 `ai_config.rs`，
+  导入批次状态机独立；`on_capture_changed` (1609-1702) 按「计时起点 / 慢打收录 /
+  错词记账 / 完成播报」拆四个私有函数。
+- [ ] 补关键单测：`markdown_to_text` / `strip_inline_markdown` / `strip_block_marker`
+  (围栏、HTML、表格、转义)、`normalise_content`、`cap_content`、`make_id`；
+  `engine::sync_from_text` / `target_stream` (非 BMP、组合字符、CRLF)；
+  `shuffle_words` 字符守恒 (第 1 条)、`cn_seg::hmm::hmm_cut` 兜底路径、
+  `engine::error_units` 切分一致性、`Metrics::compute` 的 `pos > total_chars` 边界。
 
 ## 待确认 (不阻塞编码)
 
-- ~~文章列表顺序~~：已按第 6 条改成跟随文章表格当前的临时列排序。
-- ~~是否要 bump 版本号~~：已按用户要求 bump 到 `2.4.0` 并打 tag `v2.4`。
+- 释义缓存的 TTL 与「清空缓存」入口放设置页哪一区，等用户定。
+- 第 16 条反向消歧是删是修：删掉最省事，但与上游 rust-cn-seg 行为分叉。
 
-## 提交计划 (每项一条，先小步后风险)
+## 验证
 
-1. `docs: 添加打字页调整的 TODO 清单` (本文件)
-2. `refactor: 快捷设置去掉字号与录入区高度`
-3. `feat: 添加当前字词显示方式设置`
-4. `feat: 打字页用 Tab 切换文章`
-5. `fix: 允许在自动空格下退格`
-6. `docs: 更新项目文档`
-7. `fix: 下划线再向下偏移 1 逻辑像素`
-8. `feat: 文章切换跟随表格排序`
-9. `docs: 更新项目文档`
-10. `feat: 重来之后再按 Esc 重新乱序`
-11. `docs: 更新项目文档`
+- [ ] 每项改完跑 `cargo test` 与 `cargo check --all-targets`；收尾统一
+  `cargo clippy --all-targets --locked -- -D warnings` 与 `cargo fmt --check`。
+- [ ] 第 1、12、13 条用「含破折号/书名号/制表符/组合字符」的样本文章过一遍全流程。
+- [ ] 第 2、5 条的恶意名字样本只进单测，不做真实外联复现 (UNC 探测会真的出网)。
+- [ ] 第 6、7、8 条用 2 万字文章对比改前改后的输入延迟与帧耗时
+  (`utils/window_capture.py` 抓图不掉帧即可作粗标准)。
+- [ ] 第 9、10 条用深层嵌套假页面与超大假 zip 回归「报错不崩溃」。
 
-每条提交前跑 `cargo test` 与 `cargo check --all-targets`；改动集中在 `app.rs` 时按文件
-拆不开的部分用快照重建，保证每条提交单独都是绿的。
+## 提交计划 (每项一条，先安全后性能)
+
+1. `docs: 添加项目质量审核的 TODO 清单` (本文件)
+2. `fix: 分词乱序不再丢标点字符`
+3. `fix: 校验码表与文章的路径成分`
+4. `fix: AI 测试回调不再吞掉新配置行`
+5. `fix: 配置解析失败时做字段级容错`
+6. `perf: 打字页统计与下划线改为缓存`
+7. `fix: 配置落盘加防抖`
+8. `fix: DOM 遍历加深度上限`
+9. `fix: 归档解压加大小预算与临时目录`
+10. `fix: 原子写的临时文件名加随机后缀`
+11. `fix: 目标字符过滤隐形字符并归一`
+12. `docs: 更新项目文档`
+13. 低优先级各项按「一批一条 `chore`」合并提交。
+
+每条提交前跑 `cargo test` 与 `cargo check --all-targets`，保证每条单独都是绿的。
