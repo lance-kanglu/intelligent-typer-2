@@ -5,7 +5,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -23,12 +23,20 @@ pub fn init(path: PathBuf) {
     let Ok(mut guard) = slot.lock() else {
         return;
     };
-    if fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_MAX_BYTES) {
+    rotate_if_needed(&path);
+    *guard = Some(path);
+}
+
+/// 当前日志超过上限就换成 `app.log.1`。
+///
+/// 每次写之前都查一次，而不是只在 [`init`] 查：程序可能连续跑很多天，只在启动
+/// 时检查的话日志会一直长下去。
+fn rotate_if_needed(path: &Path) {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_MAX_BYTES) {
         let backup = path.with_extension("log.1");
         let _ = fs::remove_file(&backup);
-        let _ = fs::rename(&path, &backup);
+        let _ = fs::rename(path, &backup);
     }
-    *guard = Some(path);
 }
 
 /// 写一行日志 (自动补时间戳)。没有初始化时静默跳过。
@@ -42,6 +50,7 @@ pub fn write(message: &str) {
     let Some(path) = guard.as_ref() else {
         return;
     };
+    rotate_if_needed(path);
     let line = format!(
         "[{}] {}\n",
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
@@ -90,7 +99,28 @@ pub fn install_panic_hook() {
 mod tests {
     use super::*;
 
-    /// 一次测完写日志与 panic hook：两者共用全局路径，拆成两个测试会互相抢。
+    /// 日志超过上限时换成 `.1`；没超就原地追加。
+    #[test]
+    fn rotates_the_log_when_it_grows_past_the_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "intelligent-typer-2-applog-rotate-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.log");
+        fs::write(&path, vec![b'x'; LOG_MAX_BYTES as usize + 1]).unwrap();
+        rotate_if_needed(&path);
+        assert!(!path.exists(), "超限的日志要换走");
+        assert!(path.with_extension("log.1").is_file());
+
+        fs::write(&path, b"small").unwrap();
+        rotate_if_needed(&path);
+        assert!(path.is_file(), "没超限就不动");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 一次测完写日志与 panic hook：两者共用全局路径，拆成两个测试会互相抢。    /// 一次测完写日志与 panic hook：两者共用全局路径，拆成两个测试会互相抢。
     #[test]
     fn writes_lines_and_captures_panics() {
         let path = std::env::temp_dir().join(format!(

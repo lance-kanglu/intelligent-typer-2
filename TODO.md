@@ -280,7 +280,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
   优先按首个 Tab/逗号切两列，无 Tab 才退回按空格。
 - [x] `src/main.rs:42-44` 与 `src/app.rs:615-626` 各自 resolve 数据目录、失败静默回退
   `"."`：resolve 只做一次往下传，失败弹窗/写 stderr 而不是默默换目录。
-- [ ] `src/applog.rs:26-30` 日志轮转只在 init 查一次：`write` 前查大小滚动到
+- [x] `src/applog.rs:26-30` 日志轮转只在 init 查一次：`write` 前查大小滚动到
   `app.log.1`。
 - [ ] `src/app.rs:1704-1732` 打字页失焦就抢焦点：鼠标划选文章会被打断，
   改为只在「上次交互是键盘」或面板全关时 refocus。
