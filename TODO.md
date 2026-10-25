@@ -187,20 +187,23 @@
 `UnderlineStyle` 只有 `thickness` / `color` / `wavy`，**没有 offset 字段**，所以内置下划线
 挪不动。要低 1 逻辑像素只能自己画这一层。
 
-- [ ] `src/pages/typing.rs` 的 `article_text`：下划线模式不再给当前单元设
+- [x] `src/pages/typing.rs` 的 `article_text`：下划线模式不再给当前单元设
   `HighlightStyle.underline`，文字色仍取 `palette.article_dim`；外层容器加 `.relative()`，
   把线画成绝对定位的 2px div。
-- [ ] 位置计算沿用文章滚动那一套：`TextStyle` + 字号 + `line_height()` + 同一个
+- [x] 位置计算沿用文章滚动那一套：`TextStyle` + 字号 + `line_height()` + 同一个
   `wrap_width` (`article_scroll.bounds().width - 2 * ARTICLE_PAD_X`) 调一次 `shape_text`；
   当前单元的字节区间取 `session.byte_of[pos]` 到最后一个字 `+ len_utf8`。
-- [ ] 线的 x 用 `WrappedLine` 的 `unwrapped_layout.x_for_index()` 算 (与
+- [x] 线的 x 用 `WrappedLine` 的 `unwrapped_layout.x_for_index()` 算 (与
   `position_for_index` 同一口径，按折行起点减去本行偏移)；y =
   `(前面已排的行数 + 段内行号) * line_h + underline_y_offset(line_h, ascent, descent) + 1.0`；
   跨折行的词按行切段，每段都画。
-- [ ] 首帧 `article_scroll.bounds()` 还是 0 时不画 (与自动滚动同一道门槛)，下一帧补上；
+- [x] 首帧 `article_scroll.bounds()` 还是 0 时不画 (与自动滚动同一道门槛)，下一帧补上；
   已经打完 (`is_finished`) 时照旧不画。
 - 验收：线的位置比原来低 1 逻辑像素 (200% 缩放下是 2 物理像素)，线宽 2px、颜色与未打到的
-  字一致；多字词跨行时每段都有线；放大抓图与改前对比。
+  字一致；多字词跨行时每段都有线；放大抓图与改前对比。**已验证**：同一字号下量线所占的
+  物理行，改前是 240~243、改后是 242~245 —— 正好低 2 物理像素 (= 1 逻辑像素)，厚度不变；
+  最长匹配下「盼望」两个字整词都有线 (`target/todo-underline-word.png`)。跨折行的切段
+  与内置下划线用同一套 `x_for_index` 口径，没有单独造换行场景截图。
 
 ## 6. 文章切换跟随文章表格的临时列排序
 

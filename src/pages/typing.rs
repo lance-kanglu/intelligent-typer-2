@@ -28,6 +28,11 @@ const QUICK_SETTINGS_WIDTH: f32 = 360.;
 /// 正好隔 2px，与下拉框到弹出菜单的间距一致。
 const QUICK_SETTINGS_TOP: f32 = -4.5;
 
+/// 「当前字词显示 → 下划线」那条线的粗细，以及相对内置下划线位置的向下偏移
+/// (都是逻辑像素)。内置下划线画在哪由字体度量决定、挪不动，所以这条线是自绘的。
+const CURRENT_WORD_UNDERLINE_THICKNESS: f32 = 2.;
+const CURRENT_WORD_UNDERLINE_OFFSET: f32 = 1.;
+
 /// 默认录入区高度：窗口高度的 34%，夹在 150~320px 之间。
 const INPUT_HEIGHT_RATIO: f32 = 0.34;
 const INPUT_DEFAULT_MIN_HEIGHT: f32 = 150.;
@@ -488,7 +493,7 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
         .into_any_element()
 }
 
-fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>) -> AnyElement {
+fn article_panel(app: &AppView, window: &mut Window, _cx: &mut Context<AppView>) -> AnyElement {
     let palette = app.palette;
     let Some((_article, session)) = app.article.as_ref().zip(app.session.as_ref()) else {
         return v_flex()
@@ -524,7 +529,7 @@ fn article_panel(app: &AppView, _window: &mut Window, _cx: &mut Context<AppView>
                 .track_scroll(&app.typing.article_scroll)
                 .px(px(layout::ARTICLE_PAD_X))
                 .py(px(layout::ARTICLE_PAD_Y))
-                .child(article_text(app, session, &palette, unit_len)),
+                .child(article_text(app, session, &palette, unit_len, window)),
         )
         .child(
             div().absolute().inset_0().child(
@@ -541,6 +546,7 @@ fn article_text(
     session: &crate::typing::Session,
     palette: &Palette,
     unit_len: usize,
+    window: &Window,
 ) -> AnyElement {
     let size = app.font_size();
     let text = session.text.clone();
@@ -556,14 +562,10 @@ fn article_text(
                     background_color: Some(palette.cursor_bg),
                     ..Default::default()
                 },
-                // 下划线：字色与未打到的字一致，只在下方补一条同色的线。
+                // 下划线：字色与未打到的字一致；线在下面单独画 (要再低 1 逻辑像素，
+                // 内置的 underline 位置由字体度量决定、动不了)。
                 CurrentWordStyle::Underline => HighlightStyle {
                     color: Some(palette.article_dim),
-                    underline: Some(UnderlineStyle {
-                        thickness: px(2.),
-                        color: Some(palette.article_dim),
-                        wavy: false,
-                    }),
                     ..Default::default()
                 },
             };
@@ -602,12 +604,98 @@ fn article_text(
         line_height: relative(layout::ARTICLE_LINE_HEIGHT),
         ..Default::default()
     };
-    div()
+    let mut container = div()
+        .relative()
         .w_full()
         .text_size(px(size))
         .line_height(relative(layout::ARTICLE_LINE_HEIGHT))
-        .child(StyledText::new(text).with_default_highlights(&base, ranges))
-        .into_any_element()
+        .child(StyledText::new(text.clone()).with_default_highlights(&base, ranges));
+    // 下划线模式的线是自绘的：位置按同一套 shaping 结果算，再比内置位置低 1 像素。
+    if current_word == CurrentWordStyle::Underline && !finished && !unit.is_empty() {
+        let first = session.byte_of[unit.start];
+        let last = unit.end - 1;
+        let end = session.byte_of[last] + session.target[last].len_utf8();
+        let wrap_width =
+            app.typing.article_scroll.bounds().size.width.as_f32() - layout::ARTICLE_PAD_X * 2.0;
+        for (x, y, width) in underline_segments(window, &text, size, wrap_width, first..end) {
+            container = container.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(width.max(1.0)))
+                    .h(px(CURRENT_WORD_UNDERLINE_THICKNESS))
+                    .bg(palette.article_dim),
+            );
+        }
+    }
+    container.into_any_element()
+}
+
+/// 下划线模式下当前字词的线：按折行切成若干段，返回每段的 `(x, y, 宽)`。
+///
+/// 位置与文章自动滚动共用一套 shaping 参数；y 取内置下划线的基线位置
+/// ([`underline_y_offset`]) 再向下 `CURRENT_WORD_UNDERLINE_OFFSET`。
+fn underline_segments(
+    window: &Window,
+    text: &str,
+    font_size: f32,
+    wrap_width: f32,
+    bytes: Range<usize>,
+) -> Vec<(f32, f32, f32)> {
+    if wrap_width <= 0.0 || bytes.start >= bytes.end {
+        return Vec::new();
+    }
+    let style = TextStyle {
+        font_size: px(font_size).into(),
+        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
+        ..Default::default()
+    };
+    let size = style.font_size.to_pixels(window.rem_size());
+    let line_h = line_height(window, font_size);
+    let runs = [style.to_run(text.len())];
+    let Ok(lines) =
+        window
+            .text_system()
+            .shape_text(text.into(), size, &runs, Some(px(wrap_width)), None)
+    else {
+        return Vec::new();
+    };
+
+    let mut segments = Vec::new();
+    let mut line_start = 0usize;
+    let mut rows_before = 0usize;
+    for line in &lines {
+        let len = line.len();
+        let layout = &line.unwrapped_layout;
+        let mut row_starts: Vec<usize> = line
+            .wrap_boundaries()
+            .iter()
+            .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+            .collect();
+        row_starts.insert(0, 0);
+        let underline_y = underline_y_offset(px(line_h), layout.ascent, layout.descent).as_f32()
+            + CURRENT_WORD_UNDERLINE_OFFSET;
+        for (row, &row_start) in row_starts.iter().enumerate() {
+            let row_end = row_starts.get(row + 1).copied().unwrap_or(len);
+            let seg_start = bytes.start.max(line_start + row_start);
+            let seg_end = bytes.end.min(line_start + row_end);
+            if seg_start < seg_end {
+                let x_of = |at: usize| layout.x_for_index(at - line_start).as_f32();
+                let x0 = x_of(seg_start) - layout.x_for_index(row_start).as_f32();
+                let x1 = x_of(seg_end) - layout.x_for_index(row_start).as_f32();
+                segments.push((
+                    x0,
+                    (rows_before + row) as f32 * line_h + underline_y,
+                    x1 - x0,
+                ));
+            }
+        }
+        rows_before += row_starts.len();
+        // 段落之间隔着被 shape_text 丢掉的那个换行。
+        line_start += len + 1;
+    }
+    segments
 }
 
 fn input_panel(
