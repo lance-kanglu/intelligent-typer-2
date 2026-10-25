@@ -731,11 +731,18 @@ fn is_horizontal_rule(line: &str) -> bool {
             || compact.chars().all(|ch| ch == '_'))
 }
 
+/// `2. 版本` / `2) 版本` 是有序列表项；`2.5 版本` 这种小数不是 —— 序号后面必须
+/// 紧跟空白 (或整行只有序号)，否则正文里的小数点会被当成列表标记剥掉。
 fn is_ordered_list_item(line: &str) -> bool {
-    let Some((head, _rest)) = line.split_once(['.', ')']) else {
+    let Some(index) = line.find(['.', ')']) else {
         return false;
     };
-    !head.is_empty() && head.chars().all(|ch| ch.is_ascii_digit())
+    let head = &line[..index];
+    if head.is_empty() || !head.chars().all(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
+    let rest = &line[index + 1..];
+    rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace)
 }
 
 fn strip_block_marker(line: &str) -> String {
@@ -746,7 +753,9 @@ fn strip_block_marker(line: &str) -> String {
         return String::new();
     }
     let mut rest = trimmed;
-    // 引用可以嵌套 (`> >`)，列表可以带多个前缀。
+    // 引用 / 列表前缀可以嵌套 (`> - 1.`)，但有序序号只剥一层：`1. 2. 正文` 里
+    // 第二个「2.」是正文，不该继续当标记吞掉。
+    let mut stripped_ordered = false;
     loop {
         let before = rest;
         rest = rest.strip_prefix('>').map(str::trim_start).unwrap_or(rest);
@@ -756,10 +765,12 @@ fn strip_block_marker(line: &str) -> String {
                 break;
             }
         }
-        if is_ordered_list_item(rest)
+        if !stripped_ordered
+            && is_ordered_list_item(rest)
             && let Some((_head, tail)) = rest.split_once(['.', ')'])
         {
             rest = tail.trim_start();
+            stripped_ordered = true;
         }
         if rest.starts_with('#') {
             rest = rest.trim_start_matches('#').trim_start();
@@ -1044,6 +1055,25 @@ fn make_id<'a>(title: &str, existing: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 有序列表标记只在序号后紧跟空白时成立，`2.5` 这类小数不是列表。
+    #[test]
+    fn ordered_list_markers_need_whitespace_after_the_number() {
+        assert!(is_ordered_list_item("2. 版本"));
+        assert!(is_ordered_list_item("2) 版本"));
+        assert!(is_ordered_list_item("12."));
+        assert!(!is_ordered_list_item("2.5 版本"), "小数不是列表");
+        assert!(!is_ordered_list_item("2.5"));
+        assert!(!is_ordered_list_item("版本 2.0"), "序号前不能有别的字");
+    }
+
+    /// Markdown 只剥一层有序序号：`1. 2. 正文` 里的 `2.` 属于正文。
+    #[test]
+    fn markdown_strips_only_one_ordered_list_marker() {
+        assert_eq!(markdown_to_text("2.5 版本"), "2.5 版本");
+        assert_eq!(markdown_to_text("1. 2. 正文"), "2. 正文");
+        assert_eq!(markdown_to_text("> 1. 引用里的列表"), "引用里的列表");
+    }
 
     /// 规整正文：首尾空行去掉、行尾空白去掉、中间空行保留；全空正文得到空串。
     #[test]
