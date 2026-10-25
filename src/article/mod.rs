@@ -1172,6 +1172,52 @@ fn main() {}
         assert!(make_id("   ", std::iter::empty()).starts_with("article-"));
     }
 
+    /// 第 1、12、13 条的联合样本：破折号 / 书名号 / 制表符 / 组合字符走一遍
+    /// 「导入规整 → 分词乱序 → 建会话」，字数、字符守恒与目标流都对得上。
+    #[test]
+    fn pipeline_sample_conserves_chars_and_aligns_counts() {
+        let raw = "《春》——盼望着\t东风 e\u{0301}来了\n\n「引号」·间隔–破折—长";
+        let article = Article::new("样本", raw, ArticleSource::Imported);
+        let stream = crate::typing::engine::target_stream(&article.lines());
+        assert_eq!(
+            article.char_count_without_newlines(),
+            stream.target.len(),
+            "字符数与目标流一致 (制表符不计、组合字符归一)"
+        );
+
+        let mut rng = crate::article::scramble::Rng::new(7);
+        let shuffled =
+            crate::article::scramble::scramble(&article.content, OrderMode::Words, &mut rng);
+        let mut got: Vec<char> = shuffled.chars().filter(|ch| !ch.is_whitespace()).collect();
+        let mut want: Vec<char> = article
+            .content
+            .chars()
+            .filter(|ch| !ch.is_whitespace() && !is_separator(*ch))
+            .collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want, "只允许换序与空格分隔：{shuffled}");
+
+        let shuffled_lines: Vec<String> = shuffled.lines().map(str::to_string).collect();
+        let mut session = crate::typing::Session::from_lines(&shuffled_lines);
+        let target_non_ws = stream
+            .target
+            .iter()
+            .filter(|ch| !ch.is_whitespace())
+            .count();
+        let shuffled_non_ws = session
+            .target
+            .iter()
+            .filter(|ch| !ch.is_whitespace())
+            .count();
+        assert_eq!(shuffled_non_ws, target_non_ws, "乱序不改变可打字数");
+
+        // 按目标流原样打一遍：进度走完，不会卡在隐形字符或组合序列上。
+        let typed: String = session.target.iter().collect();
+        session.sync_from_text(&typed);
+        assert!(session.is_finished());
+    }
+
     /// 规整正文：首尾空行去掉、行尾空白去掉、中间空行保留；全空正文得到空串。
     #[test]
     fn normalise_content_trims_edges_and_line_ends() {
