@@ -159,8 +159,8 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 同时写同一目标会在同一临时文件上交错 `write_all`，任一方 rename 都可能把混杂内容
 装进 config.json/文章文件；外部进程也可预占该名字制造写失败。
 
-- [ ] 临时名带 PID + 随机数，或 `create_new(true)` 失败即换名重试。
-- [ ] 单测：并发写同一路径后文件仍是合法 JSON。
+- [x] 临时名带 PID + 随机数，或 `create_new(true)` 失败即换名重试。
+- [x] 单测：并发写同一路径后文件仍是合法 JSON。
 
 ### 12. 目标字符过滤留下隐形字符，且无 NFC 归一
 
