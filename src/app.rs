@@ -54,6 +54,9 @@ const SLOW_UNIT_PER_CHAR_MS: f64 = 260.0;
 /// 在线解释的防抖：字词连续变化时，稳定这么久才发请求。
 const ONLINE_DEBOUNCE: Duration = Duration::from_millis(150);
 
+/// 配置落盘的防抖：输入框或拖拽停下这么久之后才写 `config.json`。
+const CONFIG_SAVE_DEBOUNCE: Duration = Duration::from_millis(700);
+
 /// 一次保存文章时，标题已经存在时的确认动作。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConfirmAction {
@@ -178,6 +181,37 @@ impl TypingView {
     }
 }
 
+/// 配置落盘防抖的状态机。
+///
+/// 高频改动 (模型名、提示词、分隔条拖拽) 只记内存并领一个代号；定时器到点后
+/// 只有「代号仍是最新」的那一次才写盘。立即保存与退出 flush 会把代号推进一格，
+/// 让所有排队中的定时器全部过期，不必逐个取消任务。
+#[derive(Default)]
+struct SaveDebounce {
+    generation: u64,
+    dirty: bool,
+}
+
+impl SaveDebounce {
+    /// 记一次改动并返回它的代号。
+    fn touch(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.dirty = true;
+        self.generation
+    }
+
+    /// 这一次定时器到点时，该不该由它来写盘。
+    fn should_write(&self, generation: u64) -> bool {
+        self.dirty && self.generation == generation
+    }
+
+    /// 取走「有未落盘的改动」并把排队中的定时器作废。
+    fn take(&mut self) -> bool {
+        self.generation = self.generation.wrapping_add(1);
+        std::mem::take(&mut self.dirty)
+    }
+}
+
 /// 应用根视图。
 pub struct AppView {
     pub paths: Paths,
@@ -221,6 +255,8 @@ pub struct AppView {
     pub save_error: Option<SharedString>,
     /// 读取配置文件失败：本次运行禁止写盘，避免默认值覆盖用户原文件。
     pub config_read_only: bool,
+    /// 配置落盘的防抖状态：高频改动先留在内存里，稍后合并成一次写盘。
+    config_save: SaveDebounce,
     pub now: Instant,
     titlebar: TitlebarAppearance,
     pub nav_switch: Entity<GradientSegmented>,
@@ -708,6 +744,7 @@ impl AppView {
                 None
             },
             config_read_only,
+            config_save: SaveDebounce::default(),
             now: Instant::now(),
             titlebar: TitlebarAppearance::default(),
             nav_switch,
@@ -891,9 +928,13 @@ impl AppView {
         let model_sub = cx.subscribe(
             &model_input,
             |this: &mut Self, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    this.flush_config_save(cx);
+                    return;
+                }
                 if matches!(event, InputEvent::Change) && this.ai.manual_model {
                     this.config.ui.ai_model = state.read(cx).value().to_string();
-                    this.save_config(cx);
+                    this.schedule_config_save(cx);
                 }
             },
         );
@@ -904,6 +945,10 @@ impl AppView {
             &settings_prompt,
             window,
             |this: &mut Self, state, event, window, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    this.flush_config_save(cx);
+                    return;
+                }
                 if !matches!(event, InputEvent::Change) {
                     return;
                 }
@@ -916,10 +961,16 @@ impl AppView {
                     this.ai.prompt.set(new_prompt.clone(), window, cx);
                 }
                 this.config.ui.default_prompt = new_prompt;
-                this.save_config(cx);
+                this.schedule_config_save(cx);
             },
         );
         this._subs.push(settings_prompt_sub);
+        let quit_sub = cx.on_app_quit(|this, cx| {
+            // 排队中的防抖写盘赶在进程退出前落一次，别把最后几个字弄丢。
+            this.flush_config_save(cx);
+            async {}
+        });
+        this._subs.push(quit_sub);
         let closed_sub = cx.on_window_closed(|cx, _id| cx.quit());
         this._subs.push(closed_sub);
         this.start_ticker(cx);
@@ -961,11 +1012,43 @@ impl AppView {
         cx.notify();
     }
 
-    /// 保存配置。失败时把错误留在状态栏，直到下一次保存成功才撤下 ——
-    /// 调用方紧接着的「已载入」之类成功提示不能把它盖掉。
+    /// 立即保存配置，并作废所有排队中的防抖写盘。
     ///
-    /// 启动时读配置失败则整个运行期都不写盘，见 [`CONFIG_READ_ONLY_HINT`]。
+    /// 失败时把错误留在状态栏，直到下一次保存成功才撤下 —— 调用方紧接着的
+    /// 「已载入」之类成功提示不能把它盖掉。启动时读配置失败则整个运行期都不写盘，
+    /// 见 [`CONFIG_READ_ONLY_HINT`]。
     pub fn save_config(&mut self, cx: &mut Context<Self>) {
+        self.config_save.take();
+        self.write_config(cx);
+    }
+
+    /// 高频改动的落盘入口：内存立即生效，[`CONFIG_SAVE_DEBOUNCE`] 内没有新改动
+    /// 才真正写盘。拖拽分隔条时每次 resize 都会调到这里，所以文件 mtime 只在
+    /// 松手之后才变。
+    pub fn schedule_config_save(&mut self, cx: &mut Context<Self>) {
+        let generation = self.config_save.touch();
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONFIG_SAVE_DEBOUNCE).await;
+            this.update(cx, |this, cx| {
+                if this.config_save.should_write(generation) {
+                    this.config_save.take();
+                    this.write_config(cx);
+                }
+            })
+            .ok();
+        });
+        self._tasks.retain(|task| !task.is_ready());
+        self._tasks.push(task);
+    }
+
+    /// 把排队中的改动立即落盘：输入框失焦、应用退出时调用。
+    pub fn flush_config_save(&mut self, cx: &mut Context<Self>) {
+        if self.config_save.take() {
+            self.write_config(cx);
+        }
+    }
+
+    fn write_config(&mut self, cx: &mut Context<Self>) {
         // 启动时读配置失败：这一次运行一律不写盘。原文件可能只是暂时被占用或权限不足，
         // 但内容完好；拿「默认值 + 本次改动」覆盖它才是真正不可逆的损失。
         // 状态栏由 `save_error` 常驻提示，详见 [`CONFIG_READ_ONLY_HINT`]。
@@ -3228,7 +3311,7 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
 #[cfg(test)]
 mod tests {
     use super::{
-        adjacent_article_index, ai_test_result_applies, auto_space_backspace_range,
+        SaveDebounce, adjacent_article_index, ai_test_result_applies, auto_space_backspace_range,
         reshuffles_on_escape, startup_warning,
     };
     use crate::article::OrderMode;
@@ -3361,6 +3444,24 @@ mod tests {
         assert!(text.contains("f2.json"), "{text}");
         assert!(!text.contains("f3.json"), "只点名前三个：{text}");
         assert!(text.ends_with('等'), "还有更多时要带「等」：{text}");
+    }
+
+    /// 防抖只让「最后一次改动」的定时器写盘；立即保存 / 退出 flush 让排队中的
+    /// 定时器全部作废，不会在退出后再补写一次旧状态。
+    #[test]
+    fn debounce_only_writes_the_latest_change() {
+        let mut save = SaveDebounce::default();
+        let first = save.touch();
+        let second = save.touch();
+        assert!(!save.should_write(first), "旧定时器到点不能写");
+        assert!(save.should_write(second));
+        assert!(save.take(), "最新的一次要写盘");
+        assert!(!save.should_write(second), "写过之后同一个代号不再写");
+        assert!(!save.take(), "没有新改动时 flush 不写");
+
+        let third = save.touch();
+        assert!(save.take(), "flush 会把新改动拿走");
+        assert!(!save.should_write(third), "flush 之后排队中的定时器作废");
     }
 
     fn ai_provider() -> AiProvider {

@@ -476,7 +476,8 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
                     weak.update(cx, |this, cx| {
                         if (this.config.ui.input_height - height).abs() > 0.5 {
                             this.config.ui.input_height = height;
-                            this.save_config(cx);
+                            // 拖拽期间只记内存：松手 700ms 后由防抖合并成一次写盘。
+                            this.schedule_config_save(cx);
                             cx.notify();
                         }
                     })
