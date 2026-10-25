@@ -384,7 +384,7 @@ fn decode_utf16(raw: &[u8], little_endian: bool) -> String {
             u16::from_be_bytes([pair[0], pair[1]])
         });
     }
-    if raw.len() % 2 != 0 {
+    if !raw.len().is_multiple_of(2) {
         units.push(0xFFFD);
     }
     String::from_utf16_lossy(&units)
