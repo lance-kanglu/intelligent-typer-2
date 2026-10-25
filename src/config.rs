@@ -30,10 +30,11 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// 解析一次就往下传：启动流程里只有 `main` 调它，失败直接报错而不是默默
+    /// 退回当前目录 —— 那样配置、文章与缓存会散落到工作目录里，用户也找不到。
     pub fn resolve() -> Result<Self> {
-        let root = dirs::data_dir()
-            .map(|p| p.join("intelligent-typer-2"))
-            .unwrap_or_else(|| PathBuf::from(".").join("data"));
+        let data_dir = dirs::data_dir().context("找不到系统数据目录 (APPDATA)")?;
+        let root = data_dir.join("intelligent-typer-2");
         let articles = root.join("articles");
         let seed = root.join("seed");
         let schemas = root.join("schemas");

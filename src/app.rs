@@ -647,20 +647,10 @@ impl AppView {
         primary: Option<u32>,
         forced: bool,
         palette: Palette,
+        paths: Paths,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let paths = Paths::resolve().unwrap_or_else(|_| {
-            let root = PathBuf::from(".");
-            Paths {
-                articles: root.join("articles"),
-                config: root.join("config.json"),
-                seed: root.join("seed"),
-                schemas: root.join("schemas"),
-                explain_cache: root.join("explain-cache"),
-                root,
-            }
-        });
         let ConfigLoad {
             mut config,
             warning: config_warning,

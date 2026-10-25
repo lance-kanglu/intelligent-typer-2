@@ -38,10 +38,19 @@ mod ui;
 use gpui_kit::*;
 
 fn main() {
-    // 日志要抢在任何可能 panic 的代码之前就位：数据目录建不出来时退化为不写日志。
-    if let Ok(paths) = config::Paths::resolve() {
-        applog::init(paths.root.join("app.log"));
-    }
+    // 数据目录只在这里解析一次，失败就明确报错：没有可用目录时继续跑，
+    // 配置、文章与缓存会散落到当前工作目录里，比直接退出更难排查。
+    let paths = match config::Paths::resolve() {
+        Ok(paths) => paths,
+        Err(error) => {
+            let message = format!("无法准备数据目录：{error}");
+            eprintln!("{message}");
+            platform::show_error_dialog("智能跟打器", &message);
+            std::process::exit(1);
+        }
+    };
+    // 日志要抢在任何可能 panic 的代码之前就位。
+    applog::init(paths.root.join("app.log"));
     applog::install_panic_hook();
     applog::write(&format!(
         "应用启动：v{}，{}",
@@ -55,7 +64,7 @@ fn main() {
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
-        .run(|cx| {
+        .run(move |cx| {
             gpui_kit::init(cx);
             // 组件内置文案 (文本编辑右键菜单、表格菜单等) 默认是英文，统一切成中文。
             gpui_kit::component::set_locale("zh-CN");
@@ -97,6 +106,7 @@ fn main() {
                         startup.primary,
                         startup.forced,
                         palette,
+                        paths,
                         window,
                         cx,
                     )
