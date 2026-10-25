@@ -270,7 +270,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
 
 ### 22. 杂项：导入、Markdown、日志、路径回退
 
-- [ ] `src/article/mod.rs:643-645` 的 `normalise_content` 去首部空行用 `lines.remove(0)`，
+- [x] `src/article/mod.rs:643-645` 的 `normalise_content` 去首部空行用 `lines.remove(0)`，
   O(n²)：改记首/尾非空下标后 `drain`/`truncate`。
 - [ ] `src/article/mod.rs:694-699` 的 `is_ordered_list_item("2.5 版本")` 会把正文当列表剥掉：
   要求序号后紧跟空白才命中，且最多剥一层。

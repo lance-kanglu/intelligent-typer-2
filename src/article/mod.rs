@@ -675,17 +675,18 @@ pub fn cap_content(content: &str, cap: usize) -> (String, bool) {
 /// 规整正文：统一换行、去掉行尾空白与首尾空行。
 pub fn normalise_content(text: &str) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines: Vec<String> = text
-        .split('\n')
-        .map(|line| line.trim_end().to_string())
-        .collect();
-    while lines.first().is_some_and(|line| line.trim().is_empty()) {
-        lines.remove(0);
-    }
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
-        lines.pop();
-    }
-    lines.join("\n")
+    // 先记下首尾第一个 / 最后一个非空行，再切片拼接：原先 `lines.remove(0)` 在
+    // 大量首部空行时是 O(n²) (每删一行都搬整个 Vec)。
+    let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |last| last + 1);
+    lines[start..end].join("\n")
 }
 
 /// 把 Markdown 转成纯文本：删掉格式字符，保留文字内容。
@@ -1043,6 +1044,14 @@ fn make_id<'a>(title: &str, existing: impl Iterator<Item = &'a str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 规整正文：首尾空行去掉、行尾空白去掉、中间空行保留；全空正文得到空串。
+    #[test]
+    fn normalise_content_trims_edges_and_line_ends() {
+        let text = "\r\n  \r\n第一行  \r\n\n第二行\t\r\n  \r\n";
+        assert_eq!(normalise_content(text), "第一行\n\n第二行");
+        assert_eq!(normalise_content("\r\n  \r\n"), "");
+    }
 
     #[test]
     fn char_count_includes_spaces_and_newlines() {
