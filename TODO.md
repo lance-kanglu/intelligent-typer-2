@@ -175,22 +175,22 @@
 
 ## 文档同步
 
-- [ ] `README.md:86`：当前字词「用主题色底高亮」补一句可切下划线；录入区 Tab 那句
+- [x] `README.md:86`：当前字词「用主题色底高亮」补一句可切下划线；录入区 Tab 那句
   「**Tab 键一律被丢掉**」改成「Tab / Shift+Tab 在未开打或打完后切换文章，其余情况下
   一律丢掉」。
-- [ ] `README.md:100-104` 的按键表加一行 `Tab` / `Shift+Tab` (切下一篇 / 上一篇，首尾循环)。
-- [ ] `README.md:98` 快捷设置：五组 → 三组，删掉「字号」「录入区高度」两个名字。
-- [ ] `README.md:132` 设置页「打字」：五个下拉 → 六个；`:134-141` 的表格加
+- [x] `README.md:100-104` 的按键表加一行 `Tab` / `Shift+Tab` (切下一篇 / 上一篇，首尾循环)。
+- [x] `README.md:98` 快捷设置：五组 → 三组，删掉「字号」「录入区高度」两个名字。
+- [x] `README.md:132` 设置页「打字」：五个下拉 → 六个；`:134-141` 的表格加
   「当前字词显示 | 高亮、下划线 | 默认高亮；下划线时当前字词改用与未打字同色的下划线」；
   `:142` 快捷设置那句改成「三组」并注明不含字号与录入区高度。
-- [ ] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
-- [ ] 版本号与「更新说明」等确认后再动 (见下一条待确认)。
+- [x] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
+- [ ] 版本号与「更新说明」等确认后再动 (见下一条待确认)。**未做**，等你发话。
 
 ## 验证
 
-- [ ] `cargo test` (基线 213 通过 / 4 忽略) 与 `cargo check --all-targets` 零告警；
-  也可以直接跑 `utils/check.ps1`。
-- [ ] 抓图核对 (脚本没有 `--env`，先在 PowerShell 里设环境变量再起程序)：
+- [x] `cargo test` 与 `cargo check --all-targets` 零告警；`cargo clippy --all-targets --locked -- -D warnings`
+  与 `cargo fmt --check` 也干净。最终一轮：218 通过 / 4 忽略。
+- [x] 抓图核对 (脚本没有 `--env`，先在 PowerShell 里设环境变量再起程序)：
 
   ```powershell
   $env:ITYPER2_PAGE='typing'; $env:ITYPER2_THEME='light'
@@ -198,7 +198,12 @@
   ```
 
   需要核对的画面：快捷设置三组 (light / dark)、下划线模式 (light / dark)、设置页六个下拉。
-- [ ] Tab / 退格这类必须真按键的行为，单测覆盖纯逻辑后，再自己启动程序按一遍。
+  **已完成**：`target/todo-quick-light.png`、`target/todo-quick-dark.png`、
+  `target/todo-underline-light.png`、`target/todo-underline-dark.png`、
+  `target/todo-settings-light.png`。
+- [x] Tab / 退格这类必须真按键的行为：单测覆盖纯逻辑，另外用 `SetCursorPos` + `mouse_event` /
+  `keybd_event` 注入真按键核对过 —— Tab 切换见 `target/todo-tab-*.png`，退格见
+  `target/todo-bs-*.png`。
 
 ## 待确认 (不阻塞编码)
 
