@@ -18,18 +18,18 @@
 目标：打字页顶栏「快捷设置」面板只剩三组单选 (文章字词、高亮字词、自动空格)；
 设置页「打字」里的字号与录入区高度照旧保留。
 
-- [ ] `src/panels.rs:516-654`：`QuickSettings` 删掉 `font` / `input_height` 两个字段，
+- [x] `src/panels.rs:516-654`：`QuickSettings` 删掉 `font` / `input_height` 两个字段，
   构造与 `sync` 里对应的下标计算、`ChoiceRadioGroup` 构造、`set_selected` 一并删掉。
   注意 `FontTier` / `InputHeightMode` 在 `SettingsPanel` 里还在用，导入不要一起删。
-- [ ] `src/pages/typing.rs:350-375`：面板去掉 `quick_group("字号", …)` 与
+- [x] `src/pages/typing.rs:350-375`：面板去掉 `quick_group("字号", …)` 与
   `quick_group("录入区高度", …)`；`quick_group` 的注释「五组并排成五列」改成三组三列。
-- [ ] `src/pages/typing.rs:24-29`：`QUICK_SETTINGS_WIDTH` 540 改 360
+- [x] `src/pages/typing.rs:24-29`：`QUICK_SETTINGS_WIDTH` 540 改 360
   (三组最宽的是「自动空格」的「仅分词乱序时开启」：80 + 80 + 136 + 两道 16 的间隙 +
   32 的内边距 = 360)，同时改掉那行注释里的「五组…五列」。`QUICK_SETTINGS_TOP` 不动。
-- [ ] `src/app.rs:975-983` 的 `set_font_tier` 与 `:1405-1413` 的 `set_input_height_mode`
+- [x] `src/app.rs:975-983` 的 `set_font_tier` 与 `:1405-1413` 的 `set_input_height_mode`
   注释里「快捷设置」字样去掉，它们此后只归设置页调用。
 - 验收：面板只剩三组、宽度没有空白也没被压窄；设置页两个下拉仍能改并落盘；
-  抓图核对 light / dark 各一张。
+  抓图核对 light / dark 各一张。**已完成**：`target/todo-quick-light.png` 与 `target/todo-quick-dark.png` 都是三组并排、宽度正好。
 
 ## 2. 设置页新增「当前字词显示」 (高亮 / 下划线)
 

@@ -972,7 +972,7 @@ impl AppView {
         }
     }
 
-    /// 字号：设置页「打字」的下拉与快捷设置的单选框共用。
+    /// 字号：设置页「打字」的字号下拉。
     pub fn set_font_tier(&mut self, tier: FontTier, cx: &mut Context<Self>) {
         if self.config.ui.font_tier == tier {
             return;
@@ -1402,7 +1402,7 @@ impl AppView {
         self.set_status(format!("自动空格已切到「{}」", mode.label()), cx);
     }
 
-    /// 设置页 / 快捷设置「录入区高度」：默认按窗口取固定比例，自定义用记住的高度。
+    /// 设置页「录入区高度」：默认按窗口取固定比例，自定义用记住的高度。
     pub fn set_input_height_mode(&mut self, mode: InputHeightMode, cx: &mut Context<Self>) {
         if self.config.ui.input_height_mode == mode {
             return;

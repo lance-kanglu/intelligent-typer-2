@@ -513,13 +513,11 @@ impl AiPanel {
     }
 }
 
-/// 打字页「快捷设置」的五组单选。
+/// 打字页「快捷设置」的三组单选：文章字词、高亮字词、自动空格。
 pub struct QuickSettings {
-    pub font: Entity<ChoiceRadioGroup>,
     pub order: Entity<ChoiceRadioGroup>,
     pub hint: Entity<ChoiceRadioGroup>,
     pub auto_space: Entity<ChoiceRadioGroup>,
-    pub input_height: Entity<ChoiceRadioGroup>,
 }
 
 impl QuickSettings {
@@ -528,27 +526,10 @@ impl QuickSettings {
         weak: WeakEntity<AppView>,
         config: &Config,
     ) -> Self {
-        let font_index = option_index(&FontTier::all(), &config.ui.font_tier, 1);
         let order_index = option_index(&OrderMode::all(), &config.ui.order_mode, 0);
         let hint_index = option_index(&HintMode::all(), &config.ui.hint_mode, 0);
         let auto_space_index = option_index(&AutoSpaceMode::all(), &config.ui.auto_space, 0);
-        let input_height_index =
-            option_index(&InputHeightMode::all(), &config.ui.input_height_mode, 0);
 
-        let font = {
-            let weak = weak.clone();
-            cx.new(move |cx| {
-                ChoiceRadioGroup::new(cx, FontTier::all().map(|tier| tier.label()))
-                    .selected(font_index)
-                    .on_change(move |index, cx| {
-                        let Some(tier) = FontTier::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_font_tier(tier, cx))
-                            .ok();
-                    })
-            })
-        };
         let order = {
             let weak = weak.clone();
             cx.new(move |cx| {
@@ -609,47 +590,25 @@ impl QuickSettings {
                     })
             })
         };
-        let input_height = {
-            let weak = weak.clone();
-            cx.new(move |cx| {
-                ChoiceRadioGroup::new(cx, InputHeightMode::all().map(|mode| mode.label()))
-                    .selected(input_height_index)
-                    .on_change(move |index, cx| {
-                        let Some(mode) = InputHeightMode::all().get(index).copied() else {
-                            return;
-                        };
-                        weak.update(cx, |this, cx| this.set_input_height_mode(mode, cx))
-                            .ok();
-                    })
-            })
-        };
 
         Self {
-            font,
             order,
             hint,
             auto_space,
-            input_height,
         }
     }
 
     pub(crate) fn sync(&self, ui: &UiConfig, cx: &mut App) {
-        let font = option_index(&FontTier::all(), &ui.font_tier, 1);
         let order = option_index(&OrderMode::all(), &ui.order_mode, 0);
         let hint = option_index(&HintMode::all(), &ui.hint_mode, 0);
         let auto_space = option_index(&AutoSpaceMode::all(), &ui.auto_space, 0);
-        let input_height = option_index(&InputHeightMode::all(), &ui.input_height_mode, 0);
 
-        self.font
-            .update(cx, |group, cx| group.set_selected(font, cx));
         self.order
             .update(cx, |group, cx| group.set_selected(order, cx));
         self.hint
             .update(cx, |group, cx| group.set_selected(hint, cx));
         self.auto_space
             .update(cx, |group, cx| group.set_selected(auto_space, cx));
-        self.input_height
-            .update(cx, |group, cx| group.set_selected(input_height, cx));
     }
 }
 

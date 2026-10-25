@@ -21,8 +21,8 @@ use crate::theme::Palette;
 use crate::typing::CharState;
 use crate::ui::layout;
 
-/// 「快捷设置」面板的宽度：五组单选并排成五列，最长的「仅分词乱序时开启」也放得下。
-const QUICK_SETTINGS_WIDTH: f32 = 540.;
+/// 「快捷设置」面板的宽度：三组单选并排成三列，最长的「仅分词乱序时开启」也放得下。
+const QUICK_SETTINGS_WIDTH: f32 = 360.;
 /// 面板顶边相对页面顶边的位置：顶栏 48 高 (含下边框 1px，内容区 47)，按钮 34 高且
 /// 居中，按钮底边在页面顶边上方 7.5px；面板光环画在版面盒外 1px，取 -4.5 时画出来
 /// 正好隔 2px，与下拉框到弹出菜单的间距一致。
@@ -331,7 +331,7 @@ pub fn quick_settings_overlay(app: &AppView, cx: &mut Context<AppView>) -> AnyEl
         .into_any_element()
 }
 
-/// 面板本体：五组单选，分别对应设置页「打字」的五个下拉菜单。
+/// 面板本体：三组单选，对应设置页「打字」里的文章字词、高亮字词与自动空格。
 fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppView>) -> AnyElement {
     app.quick_settings.sync(&app.config.ui, cx);
     h_flex()
@@ -348,11 +348,6 @@ fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppVie
         // 挡住遮罩层：点面板里的空白或单选框都不该收起面板。
         .occlude()
         .child(quick_group(
-            "字号",
-            palette,
-            app.quick_settings.font.clone(),
-        ))
-        .child(quick_group(
             "文章字词",
             palette,
             app.quick_settings.order.clone(),
@@ -367,15 +362,10 @@ fn quick_settings_panel(app: &AppView, palette: Palette, cx: &mut Context<AppVie
             palette,
             app.quick_settings.auto_space.clone(),
         ))
-        .child(quick_group(
-            "录入区高度",
-            palette,
-            app.quick_settings.input_height.clone(),
-        ))
         .into_any_element()
 }
 
-/// 一组：小标题 + 一列单选；五组在面板里并排成五列。
+/// 一组：小标题 + 一列单选；三组在面板里并排成三列。
 fn quick_group(
     title: &'static str,
     palette: Palette,
