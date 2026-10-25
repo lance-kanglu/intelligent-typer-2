@@ -103,7 +103,11 @@ impl FontTier {
 }
 
 /// OpenAI 兼容接口的一份配置 (设置页「AI 配置」里的一条)。
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// 每个字段都带 `default`：旧版本或手工改坏的配置缺一个 `api_key` 时只让这个字段
+/// 为空，不至于把整份配置 (连同别家的 Key) 一起判成解析失败。
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AiProvider {
     pub name: String,
     pub base_url: String,
@@ -338,21 +342,84 @@ impl CurrentWordStyle {
 /// 默认提示词：可在「设置 → 提示词」里修改，文章页的提示词框只是临时覆盖。
 pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
 
+// 单次 `Config::load` 里回落过默认值的字段，由 `tolerant_field_value` 记录。
+// 用线程局部而不是全局：`Config::load` 只在启动线程跑一次，测试又是每个用例
+// 一个线程，串不到别的用例里去。
+thread_local! {
+    static FIELD_WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn take_field_warnings() -> Vec<String> {
+    FIELD_WARNINGS.with(|slot| std::mem::take(&mut *slot.borrow_mut()))
+}
+
+/// 字段级容错：先整段读成 `Value`，再转成目标类型；值非法时回落默认值。
+///
+/// 直接让 `serde` 在字段上报错会整份失败，下一次 `save` 就用默认值覆盖掉全部
+/// AI Key 与码表路径。读成 `Value` 还有个好处：解析器一定把这段值完整吃掉，
+/// 回落默认值之后还能继续读后面的字段。
+fn tolerant_field_value<T>(value: serde_json::Value, field: &str) -> T
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    match <T as Deserialize>::deserialize(value) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let message = format!("{field} 的值非法，已回落默认值 ({error})");
+            crate::applog::write(&format!("[警告] config.json 的 {message}"));
+            FIELD_WARNINGS.with(|slot| slot.borrow_mut().push(format!("{field} ({error})")));
+            T::default()
+        }
+    }
+}
+
+/// 给一个字段生成带字段名的容错反序列化函数 (字段名只用于日志与提示)。
+macro_rules! tolerant_field {
+    ($fn_name:ident, $ty:ty, $field:literal) => {
+        fn $fn_name<'de, D>(deserializer: D) -> std::result::Result<$ty, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            let value = <serde_json::Value as Deserialize>::deserialize(deserializer)?;
+            Ok(tolerant_field_value::<$ty>(value, $field))
+        }
+    };
+}
+
+tolerant_field!(de_font_tier, FontTier, "ui.font_tier");
+tolerant_field!(de_order_mode, OrderMode, "ui.order_mode");
+tolerant_field!(de_hint_mode, HintMode, "ui.hint_mode");
+tolerant_field!(de_current_word, CurrentWordStyle, "ui.current_word");
+tolerant_field!(de_auto_space, AutoSpaceMode, "ui.auto_space");
+tolerant_field!(
+    de_input_height_mode,
+    InputHeightMode,
+    "ui.input_height_mode"
+);
+tolerant_field!(de_coverage, CoverageMode, "ui.coverage");
+tolerant_field!(de_effort, ReasoningEffort, "ui.effort");
+
 /// 界面外观配置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     /// 打字区字号档位 (文章区与录入框同步)。
+    #[serde(deserialize_with = "de_font_tier")]
     pub font_tier: FontTier,
     /// 练习文本的字符 / 词序：正常顺序、简单乱序、分词乱序。
+    #[serde(deserialize_with = "de_order_mode")]
     pub order_mode: OrderMode,
     /// 高亮字词的粒度：最短匹配 (单字) 或最长匹配 (按码表取词)。
+    #[serde(deserialize_with = "de_hint_mode")]
     pub hint_mode: HintMode,
     /// 当前字词的显示方式：反色高亮或下划线。
+    #[serde(deserialize_with = "de_current_word")]
     pub current_word: CurrentWordStyle,
     /// 自动空格：目标里的空白要不要由程序完成。
+    #[serde(deserialize_with = "de_auto_space")]
     pub auto_space: AutoSpaceMode,
     /// 录入区高度：默认随窗口，或自定义拖动。
+    #[serde(deserialize_with = "de_input_height_mode")]
     pub input_height_mode: InputHeightMode,
     /// 自定义模式记住的录入区高度 (逻辑像素)；默认模式忽略。
     pub input_height: f32,
@@ -366,7 +433,9 @@ pub struct UiConfig {
     pub ai_manual_model: bool,
     /// 「设置 → 提示词」里的默认提示词；文章页的提示词框只是本次运行的临时覆盖。
     pub default_prompt: String,
+    #[serde(deserialize_with = "de_coverage")]
     pub coverage: CoverageMode,
+    #[serde(deserialize_with = "de_effort")]
     pub effort: ReasoningEffort,
 }
 
@@ -451,21 +520,32 @@ impl Config {
                 };
             }
         };
-        match serde_json::from_str::<Self>(&text) {
-            Ok(config) => ConfigLoad {
-                config,
-                warning: None,
-                read_only: false,
-            },
+        // 上一轮 (或同一次重试) 留下的字段告警不能串到下一条配置上。
+        take_field_warnings();
+        let parsed = serde_json::from_str::<Self>(&text);
+        let field_warnings = take_field_warnings();
+        match parsed {
+            Ok(config) => {
+                let warning = (!field_warnings.is_empty()).then(|| {
+                    format!(
+                        "config.json 有字段值非法，已回落默认值：{}",
+                        field_warnings.join("；")
+                    )
+                });
+                ConfigLoad {
+                    config,
+                    warning,
+                    read_only: false,
+                }
+            }
             Err(error) => {
-                let bak = paths.config.with_extension("json.bak");
-                let message = match fs::copy(&paths.config, &bak) {
-                    Ok(_) => format!(
+                let message = match backup_config(&paths.config) {
+                    Ok(bak) => format!(
                         "config.json 解析失败 ({error})，本次按默认配置运行；原文件已备份到 {}",
                         bak.display()
                     ),
                     Err(copy_error) => format!(
-                        "config.json 解析失败 ({error})，本次按默认配置运行；备份原文件也失败：{copy_error}"
+                        "config.json 解析失败 ({error})，本次按默认运行；备份原文件也失败：{copy_error}"
                     ),
                 };
                 ConfigLoad {
@@ -536,6 +616,57 @@ impl Config {
     }
 }
 
+/// 解析失败时保留几份配置备份。
+const CONFIG_BACKUP_KEEP: usize = 5;
+
+/// 解析失败时的配置备份：`config.json.20261025-195700.bak`。
+///
+/// 名字带时间戳，第二次失败不会把上一次的备份冲掉；同一秒内连续失败再加序号。
+fn backup_config(path: &Path) -> std::io::Result<PathBuf> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.json".into());
+    let mut backup = path.with_file_name(format!("{file_name}.{stamp}.bak"));
+    let mut index = 1;
+    while backup.exists() {
+        backup = path.with_file_name(format!("{file_name}.{stamp}-{index}.bak"));
+        index += 1;
+    }
+    fs::copy(path, &backup)?;
+    prune_config_backups(path);
+    Ok(backup)
+}
+
+/// 只保留最近 [`CONFIG_BACKUP_KEEP`] 份；文件名带时间戳，字典序就是时间序。
+fn prune_config_backups(path: &Path) {
+    let (Some(dir), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    if dir.as_os_str().is_empty() {
+        return;
+    }
+    let prefix = format!("{}.", file_name.to_string_lossy());
+    let mut backups: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|candidate| {
+            candidate.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with(&prefix) && name.ends_with(".bak")
+            })
+        })
+        .collect();
+    backups.sort();
+    let keep_from = backups.len().saturating_sub(CONFIG_BACKUP_KEEP);
+    for old in &backups[..keep_from] {
+        let _ = fs::remove_file(old);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,6 +686,23 @@ mod tests {
             explain_cache: root.join("explain-cache"),
             root,
         }
+    }
+
+    /// 这一份配置留下的全部备份，按文件名排序 (也就是时间顺序)。
+    fn config_backups(paths: &Paths) -> Vec<PathBuf> {
+        let mut backups: Vec<PathBuf> = fs::read_dir(&paths.root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with("config.json.") && name.ends_with(".bak")
+                })
+            })
+            .collect();
+        backups.sort();
+        backups
     }
 
     #[test]
@@ -606,8 +754,121 @@ mod tests {
         assert!(warning.contains("解析失败"), "{warning}");
         assert!(warning.contains("已备份"), "{warning}");
 
-        let bak = paths.config.with_extension("json.bak");
-        assert_eq!(fs::read_to_string(&bak).unwrap(), "{ 不是 JSON");
+        let backups = config_backups(&paths);
+        assert_eq!(backups.len(), 1, "解析失败要留一份带时间戳的备份");
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), "{ 不是 JSON");
+    }
+
+    /// 第二次解析失败不能把上一次的备份冲掉：文件名带时间戳，各留各的。
+    #[test]
+    fn repeated_failures_keep_every_backup() {
+        let paths = temp_paths("broken-twice");
+        fs::write(&paths.config, "{ 第一次").unwrap();
+        Config::load(&paths);
+        fs::write(&paths.config, "{ 第二次").unwrap();
+        Config::load(&paths);
+
+        let backups = config_backups(&paths);
+        assert_eq!(backups.len(), 2, "{backups:?}");
+        let contents: Vec<String> = backups
+            .iter()
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect();
+        assert!(
+            contents.iter().any(|text| text == "{ 第一次"),
+            "{contents:?}"
+        );
+        assert!(
+            contents.iter().any(|text| text == "{ 第二次"),
+            "{contents:?}"
+        );
+    }
+
+    /// 备份只保留最近 [`CONFIG_BACKUP_KEEP`] 份，老的不无限堆积。
+    #[test]
+    fn old_backups_are_pruned() {
+        let paths = temp_paths("broken-prune");
+        for index in 0..(CONFIG_BACKUP_KEEP + 2) {
+            fs::write(
+                paths
+                    .root
+                    .join(format!("config.json.2020010{index}-000000.bak")),
+                format!("旧备份 {index}"),
+            )
+            .unwrap();
+        }
+        fs::write(&paths.config, "{ 坏配置").unwrap();
+        Config::load(&paths);
+        assert_eq!(config_backups(&paths).len(), CONFIG_BACKUP_KEEP);
+    }
+
+    /// 单个枚举字段的值非法时只回落该字段，别的字段照旧读入，也不整份作废。
+    #[test]
+    fn invalid_enum_fields_fall_back_and_keep_the_rest() {
+        let paths = temp_paths("enum-fallback");
+        fs::write(
+            &paths.config,
+            r#"{
+                "dict_path": "C:\\Rime\\wubi.dict.yaml",
+                "ui": {
+                    "font_tier": "huge",
+                    "order_mode": "words",
+                    "current_word": "rainbow",
+                    "input_height": 240.0,
+                    "show_left_panel": false
+                },
+                "ai": [{"name": "本地", "base_url": "http://127.0.0.1:8080/v1", "api_key": "k"}]
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = Config::load(&paths);
+        assert!(!loaded.read_only);
+        assert_eq!(
+            loaded.config.ui.font_tier,
+            FontTier::default(),
+            "非法值回落默认"
+        );
+        assert_eq!(
+            loaded.config.ui.order_mode,
+            OrderMode::Words,
+            "合法字段照旧读入"
+        );
+        assert_eq!(loaded.config.ui.current_word, CurrentWordStyle::default());
+        assert_eq!(loaded.config.ui.input_height, 240.0);
+        assert!(!loaded.config.ui.show_left_panel);
+        assert_eq!(loaded.config.dict_path, "C:\\Rime\\wubi.dict.yaml");
+        assert_eq!(loaded.config.ai.len(), 1);
+        assert_eq!(loaded.config.ai[0].api_key, "k");
+        let warning = loaded.warning.expect("回落要告诉用户");
+        assert!(warning.contains("ui.font_tier"), "{warning}");
+        assert!(warning.contains("ui.current_word"), "{warning}");
+        assert!(config_backups(&paths).is_empty(), "字段级容错不是整份失败");
+    }
+
+    /// 缺一个 `api_key` 只让那一份配置的 Key 为空，不拖垮整份配置。
+    #[test]
+    fn missing_ai_key_does_not_break_the_whole_config() {
+        let paths = temp_paths("ai-missing-key");
+        fs::write(
+            &paths.config,
+            r#"{
+                "dict_path": "C:\\Rime\\wubi.dict.yaml",
+                "ai": [
+                    {"name": "本地", "base_url": "http://127.0.0.1:8080/v1"},
+                    {"name": "云端", "base_url": "https://api.example.com", "api_key": "keep-me"}
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = Config::load(&paths);
+        assert!(loaded.warning.is_none(), "缺字段有默认值，不算错误");
+        assert_eq!(loaded.config.dict_path, "C:\\Rime\\wubi.dict.yaml");
+        assert_eq!(loaded.config.ai.len(), 2);
+        assert_eq!(loaded.config.ai[0].api_key, "");
+        assert_eq!(loaded.config.ai[0].name, "本地");
+        assert_eq!(loaded.config.ai[1].api_key, "keep-me", "别家的 Key 不能丢");
     }
 
     /// 文件存在但读不出来 (这里用目录模拟)：必须只读运行，绝不写盘覆盖原文件。
