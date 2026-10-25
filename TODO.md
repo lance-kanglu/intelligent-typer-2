@@ -209,17 +209,21 @@
 
 背景：第 3 条用的是文章库默认顺序，表格的列排序只存在 delegate 里。
 
-- [ ] `src/pages/articles.rs` 的 `ArticlesTable` 加 `pub fn ordered_ids(&self) -> Vec<String>`，
+- [x] `src/pages/articles.rs` 的 `ArticlesTable` 加 `pub fn ordered_ids(&self) -> Vec<String>`，
   按 `self.rows` 当前顺序 (排序过的就是排好的) 取 id。
-- [ ] 同文件的 `sync_article_table` 改成 `pub(crate)`：还没进过文章页时 delegate 里的
+- [x] 同文件的 `sync_article_table` 改成 `pub(crate)`：还没进过文章页时 delegate 里的
   rows 是空的，按 Tab 前必须先同步一次快照。
-- [ ] `src/app.rs` 的 `tab_switch_article`：先 `sync_article_table(self, cx)`，再用
+- [x] `src/app.rs` 的 `tab_switch_article`：先 `sync_article_table(self, cx)`，再用
   `self.article_table.read(cx).delegate()` 的 `ordered_ids()` 找当前位置，循环取下一篇，
   再 `repo.get(id)` 载入；表格没排过序时 rows 就是文章库默认顺序，行为与现状一致。
-- [ ] 单测：`ArticlesTable::ordered_ids` 按 rows 顺序返回 id (直接摆几行
+- [x] 单测：`ArticlesTable::ordered_ids` 按 rows 顺序返回 id (直接摆几行
   `ArticleRow` 进去，不需要窗口)。
 - 验收：文章页点「文章名称」升序后回打字页，Tab 按标题顺序切换；换「修改时间」排序后
-  Tab 跟随新顺序；`config.last_article`、左栏标题与状态栏提示三者对得上。
+  Tab 跟随新顺序；`config.last_article`、左栏标题与状态栏提示三者对得上。**已验证**：
+  按「文章名称」升序排好 (顺序是 Youth、一级字表、一级简码、不熟字词、…) 后回打字页，
+  当前是「一级简码」，按一次 Tab 载入「不熟字词」—— 正是排序表里它的下一行；
+  `config.last_article` 同步变成 `不熟字词-…`，状态栏与左栏标题也都是它
+  (`target/todo-order-1-sorted.png`、`target/todo-order-3-after-tab.png`)。
 
 ## 文档同步
 

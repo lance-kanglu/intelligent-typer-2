@@ -33,7 +33,7 @@ use crate::typing::{HintMode, Session, classify};
 use crate::ui::layout;
 use crate::ui::widgets::TextField;
 
-use crate::pages::articles::{AnalysisTable, ArticlesTable, articles_page};
+use crate::pages::articles::{AnalysisTable, ArticlesTable, articles_page, sync_article_table};
 use crate::pages::settings::{AiConfigTable, PendingAi, settings_page};
 use crate::pages::typing::{quick_settings_overlay, typing_page};
 use crate::panels::{
@@ -1537,13 +1537,16 @@ impl AppView {
         let Some(current) = self.base_article.as_ref().map(|article| article.id.clone()) else {
             return;
         };
-        let next_article = {
-            let items = self.repo.items();
-            let current_index = items.iter().position(|article| article.id == current);
-            let Some(next) = adjacent_article_index(items.len(), current_index, direction) else {
-                return;
-            };
-            items[next].clone()
+        // 顺序跟着文章表格当前的临时列排序走：还没进过文章页时表格快照是空的，
+        // 这里先同步一次 (没排过序时它就是文章库默认顺序)。
+        sync_article_table(self, cx);
+        let order = self.article_table.read(cx).delegate().ordered_ids();
+        let current_index = order.iter().position(|id| id == &current);
+        let Some(next) = adjacent_article_index(order.len(), current_index, direction) else {
+            return;
+        };
+        let Some(next_article) = self.repo.get(&order[next]).cloned() else {
+            return;
         };
         self.open_article(next_article, window, cx);
     }

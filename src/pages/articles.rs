@@ -98,6 +98,11 @@ impl ArticlesTable {
         self.revision
     }
 
+    /// 当前表格的显示顺序：按列排序之后就是排好的顺序，没排序时是文章库默认顺序。
+    pub fn ordered_ids(&self) -> Vec<String> {
+        self.rows.iter().map(|row| row.id.clone()).collect()
+    }
+
     fn sort_rows(&mut self) {
         let Some((col_ix, sort)) = self.sort else {
             return;
@@ -415,7 +420,7 @@ fn sync_analysis_table(app: &mut AppView, cx: &mut Context<AppView>) {
     });
 }
 
-fn sync_article_table(app: &mut AppView, cx: &mut Context<AppView>) {
+pub(crate) fn sync_article_table(app: &mut AppView, cx: &mut Context<AppView>) {
     let revision = app.repo.revision();
     if app.article_table.read(cx).delegate().revision() == revision {
         return;
@@ -1266,8 +1271,10 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArticleRow, BestTone, auto_article_count, best_tone, compare_rows, resolve_article_count,
+        ArticleRow, ArticlesTable, BestTone, auto_article_count, best_tone, compare_rows,
+        resolve_article_count,
     };
+    use gpui_kit::WeakEntity;
 
     fn row(title: &str, modified: &str, words: usize, best_cpm: Option<f32>) -> ArticleRow {
         ArticleRow {
@@ -1319,6 +1326,18 @@ mod tests {
         // 没有最佳记录的行排在最后，对应 `None` 取 `f32::MIN`。
         rows.sort_by(|a, b| compare_rows(a, b, 3));
         assert_eq!(rows[0].title, "B");
+    }
+
+    /// 表格的显示顺序就是 rows 的顺序：排过序之后按排好的来；没排序时 rows 本身
+    /// 就是文章库默认顺序，所以 Tab 切换直接用这个结果即可。
+    #[test]
+    fn ordered_ids_follows_the_rows_order() {
+        let mut table = ArticlesTable::new(WeakEntity::new_invalid());
+        table.rows = vec![
+            row("B", "2026-10-21 10:00", 20, None),
+            row("A", "2026-10-22 09:00", 9, Some(88.0)),
+        ];
+        assert_eq!(table.ordered_ids(), ["B", "A"], "顺序就是 rows 的当前顺序");
     }
 
     /// 最佳记录的颜色档位：60 起 warning，120 起 success，没有记录时按普通色。
