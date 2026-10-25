@@ -25,6 +25,9 @@ use crate::article::chars::is_han;
 const BASE_URL: &str = "https://www.hanyuguoxue.com";
 const MAX_QUERY_LENGTH: usize = 24;
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// 词典页响应体上限：正常页面几十 KB，超过 2 MB 的多半不是我们要解析的东西，
+/// 先挡住，免得先读进内存再被 DOM 遍历拖垮。
+const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// 上游请求头：与 Chrome 直接打开详情页时发送的一致。
 ///
@@ -269,6 +272,8 @@ fn fetch_page(url: &str) -> Result<PageResponse> {
                     .to_string();
                 let body = response
                     .body_mut()
+                    .with_config()
+                    .limit(MAX_PAGE_BYTES)
                     .read_to_string()
                     .context("读取汉语国学页面失败")?;
                 return Ok(PageResponse {

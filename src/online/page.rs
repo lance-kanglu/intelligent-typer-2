@@ -12,7 +12,7 @@ use super::{Entry, build_reading};
 
 /// 解析单字页 `<domain>/zidian/zi-<codepoint>`。
 pub fn parse_character(html: &str, source_url: &str) -> Result<Entry> {
-    let doc = Document::parse(html).ok_or_else(|| anyhow!("解析汉语国学单字页失败"))?;
+    let doc = Document::parse(html).map_err(|error| anyhow!("解析汉语国学单字页失败：{error}"))?;
     let main = doc
         .find_by_id("main")
         .ok_or_else(|| anyhow!("单字页缺少 #main"))?;
@@ -54,7 +54,7 @@ pub fn parse_character(html: &str, source_url: &str) -> Result<Entry> {
 
 /// 解析词语页 `<domain>/cidian/ci-<hash>`。
 pub fn parse_word(html: &str, source_url: &str) -> Result<Entry> {
-    let doc = Document::parse(html).ok_or_else(|| anyhow!("解析汉语国学词语页失败"))?;
+    let doc = Document::parse(html).map_err(|error| anyhow!("解析汉语国学词语页失败：{error}"))?;
     let pinyin_box = doc
         .find_first_by_class("ci-attrs")
         .and_then(|attrs| {
