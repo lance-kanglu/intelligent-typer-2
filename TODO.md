@@ -1,0 +1,203 @@
+# TODO：打字页四项调整
+
+> 基线：`0cb6cfb`，`cargo test` 213 通过 / 4 忽略，工作区干净。
+> 范围：`src/config.rs`、`src/panels.rs`、`src/pages/{typing,settings}.rs`、`src/app.rs`、
+> `src/typing/engine.rs`，加 `README.md` 同步。
+> 用法：完成一项勾一项；四项收尾后按旧例删掉本文件 (`f4ff3f6` 就是这么做的)。
+
+## 已确认的决定
+
+- 第 2 条：下划线模式只换「当前字词」的表现形式 —— 文字颜色取未打字的颜色
+  (`palette.article_dim`)，下方补一条同色的线；已完成 / 打错字的着色不变。
+- 第 3 条：文章列表首尾**循环**。最后一篇按 Tab 回到第一篇，第一篇按 Shift+Tab 到最后一篇。
+- 第 4 条：**一次退格 = 末尾程序补的空白 + 它前面的那一个字**，一起删掉；按一次就真的
+  退回一个字。打错字时原本就能退格，行为不变。
+
+## 1. 快捷设置去掉「字号」与「录入区高度」
+
+目标：打字页顶栏「快捷设置」面板只剩三组单选 (文章字词、高亮字词、自动空格)；
+设置页「打字」里的字号与录入区高度照旧保留。
+
+- [ ] `src/panels.rs:516-654`：`QuickSettings` 删掉 `font` / `input_height` 两个字段，
+  构造与 `sync` 里对应的下标计算、`ChoiceRadioGroup` 构造、`set_selected` 一并删掉。
+  注意 `FontTier` / `InputHeightMode` 在 `SettingsPanel` 里还在用，导入不要一起删。
+- [ ] `src/pages/typing.rs:350-375`：面板去掉 `quick_group("字号", …)` 与
+  `quick_group("录入区高度", …)`；`quick_group` 的注释「五组并排成五列」改成三组三列。
+- [ ] `src/pages/typing.rs:24-29`：`QUICK_SETTINGS_WIDTH` 540 改 360
+  (三组最宽的是「自动空格」的「仅分词乱序时开启」：80 + 80 + 136 + 两道 16 的间隙 +
+  32 的内边距 = 360)，同时改掉那行注释里的「五组…五列」。`QUICK_SETTINGS_TOP` 不动。
+- [ ] `src/app.rs:975-983` 的 `set_font_tier` 与 `:1405-1413` 的 `set_input_height_mode`
+  注释里「快捷设置」字样去掉，它们此后只归设置页调用。
+- 验收：面板只剩三组、宽度没有空白也没被压窄；设置页两个下拉仍能改并落盘；
+  抓图核对 light / dark 各一张。
+
+## 2. 设置页新增「当前字词显示」 (高亮 / 下划线)
+
+目标：设置页「打字」多一个下拉，两个选项「高亮」「下划线」，默认高亮；
+选下划线后，打字页文章区当前字词从「主题色底反色」变成「下方一条线与未打字的字同色」。
+
+- [ ] `src/config.rs:290-312` 之后新增枚举，照 `AutoSpaceMode` / `InputHeightMode` 的形状写：
+
+  ```rust
+  /// 「当前字词显示」：反色高亮，或只加一条下划线。
+  pub enum CurrentWordStyle {
+      #[default]
+      Highlight,
+      Underline,
+  }
+  ```
+
+  带 `#[serde(rename_all = "snake_case")]`、`all()`、`label()` (高亮 / 下划线)。
+- [ ] `src/config.rs:317-366`：`UiConfig` 加 `pub current_word: CurrentWordStyle`，
+  `Default` 里给 `Highlight`。落盘字段名是 `current_word`，旧配置缺字段时由
+  `#[serde(default)]` 补默认值。
+- [ ] `src/config.rs:607-623` 一带补测试：默认是「高亮」、`all()` 的标签顺序、
+  `serde_json::to_string` 的字面量 (`"highlight"` / `"underline"`)、旧配置缺字段回落默认。
+- [ ] `src/panels.rs:656-687` 的 `SettingsPanel` 加 `current_word_select: Entity<GradientSelect>`；
+  在 `:812-823` 附近用同一个 `enum_select` 构造 (宽度 `SETTINGS_SELECT_WIDTH`)，动作接
+  `AppView::set_current_word_style`。
+- [ ] `src/app.rs:1370-1380` 一带新增 setter：改配置、`save_config`、
+  状态栏「当前字词显示已切到「…」」，照 `set_hint_mode` 的写法。
+- [ ] `src/pages/settings.rs`：`:229-271` 的 `selections` 加这一项 (每帧从配置同步选中项与宽度)；
+  `:365-411` 的 `typing_section` 排成两行 —— 第一行 字号 / 文章字词 / 高亮字词 / 当前字词显示，
+  第二行 自动空格 / 录入区高度；`:366-370` 的说明文字补上这个设置。
+- [ ] `src/pages/typing.rs:549-608` 的 `article_text` / `style_of`：当前单元按配置分两路。
+  高亮这一路保持现状；下划线这一路：
+
+  ```rust
+  HighlightStyle {
+      color: Some(palette.article_dim),
+      underline: Some(UnderlineStyle {
+          thickness: px(2.),
+          color: Some(palette.article_dim),
+          wavy: false,
+      }),
+      ..Default::default()
+  }
+  ```
+
+  `UnderlineStyle` 由 `gpui_kit::*` 带出 (`gpui-pre` 的 `style.rs`)，文字装饰真的会画出来，
+  不必自绘。线宽 2px 是初值，抓图后按观感再调 (`font_size` 的 1/10 也能试)。
+- 验收：设置页切到「下划线」后，文章区当前字词没有底色、下面有一条与未打字同色的线；
+  切回「高亮」立即恢复反色；重启后设置保留；深浅色各抓一张图。
+
+## 3. 打字页用 Tab / Shift+Tab 切换文章
+
+目标：在「还没开打」或「已经打完」时，Tab 切到文章列表里的下一篇，Shift+Tab 切到上一篇，
+到头循环；打到一半按 Tab 不换文章 (仍像现在一样被丢掉，不会插进缩进)。
+
+- [ ] `src/typing/engine.rs:206-218` 加一个只读访问器：
+
+  ```rust
+  /// 这一轮是否已经开打：出现过一次输入或一下实按键。
+  pub fn has_started(&self) -> bool { self.started }
+  ```
+
+- [ ] `src/app.rs:813-823` 现有的 `cx.intercept_keystrokes` 里扩展 (Tab 的键绑定比元素
+  上的键监听先分发，只能拦在这一层)：
+  - `event.keystroke.key == "tab"` 且焦点在录入框时照旧 `cx.stop_propagation()`；
+  - 带 Ctrl / Alt / Win 时只拦住、不切换；
+  - 否则按 `modifiers.shift` 取方向，调 `AppView` 上新加的方法。
+    回调里同时有 `&mut Window` 与 `&mut App`，用 `weak.update(cx, |this, cx| this.xxx(dir, window, cx))`
+    把窗口一起传进去即可；若借用检查不让，退回 `cx.defer` + `window.window_handle().update(...)`
+    的写法 (`src/panels.rs:561-571` 已有同样的模式)。
+- [ ] `src/app.rs:1433` 的 `type_article` 附近新增：
+
+  ```rust
+  /// Tab / Shift+Tab：切到文章列表里的下一篇 / 上一篇，到头循环。
+  pub fn tab_switch_article(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>)
+  ```
+
+  规则：
+  - `page == Page::Typing`、`dialog.is_none()`、`!quick_settings_open` 才动手；
+  - 没有会话时不切换；会话已开始且还没打完 (`has_started() && !is_finished()`) 时不切换 ——
+    打到一半按 Tab 不换文章；
+  - 取 `self.base_article` 的 id，在 `repo.items()` 里找当前位置，`(index + direction).rem_euclid(len)`
+    取下一篇，直接复用 `open_article` (它会重置录入框、写 `last_article`、状态栏提示「已载入《…》」)；
+  - 顺序按文章库的默认顺序 (`src/article/mod.rs:281-288`，修改时间倒序) —— 与文章列表
+    的默认顺序一致；表格列排序只是表格内的临时显示顺序，不参与。
+- 验收：还没打字时按 Tab 切到下一篇、Shift+Tab 切回；打完一篇按 Tab 继续下一篇；
+  最后一篇按 Tab 回到第一篇；打到一半按 Tab 什么都没发生且录入框没有插进 Tab 字符。
+
+## 4. 自动空格下允许退格
+
+现状根因 (已用临时测试复现)：`Session::sync_from_text` 在「用户敲下的都对上」时会算出
+要补进录入框的空白 (`src/typing/engine.rs:426-438`)，界面把它插到光标处
+(`src/app.rs:1420-1431` 的 `sync_capture`)。用户退格删掉这个补的空格后，下一次同步
+算出的还是同一段空白，于是**删了又立刻补回来**，看起来就是「全对的时候不允许退格」；
+有错字时 `all_matched` 为假、不补空白，所以能退。
+
+做法 (已与用户确认)：拦截退格，把末尾程序补的空白**连同它前面那一个字**一起删掉。
+
+- [ ] `src/app.rs:100-116` 的 `TypingView` 加 `auto_filled: String` (最近一次真正插进
+  录入框的空白)，`:143-158` 初始化成空串，`:161-169` 的 `reset_measure` 里清空。
+- [ ] `src/app.rs:1420-1431` 的 `sync_capture`：进来先看录入框文本是否仍以 `auto_filled`
+  结尾，不是就清掉记录；`take_pending_auto_space` 拿到非空 `fill` 并 `insert` 成功后
+  把 `auto_filled` 记为这个 `fill`。
+  (补空格走的是静默路径，但 `insert` 仍会排一个 `InputEvent::Change`，随后那一次
+  重新同步拿到的文本仍以它结尾，所以记录不会被误清。)
+- [ ] `src/app.rs:813-823` 的拦截器加 `"backspace"` 分支：无 Ctrl / Alt / Win、录入框
+  有焦点、`auto_filled` 非空、录入框文本以它结尾、光标就在末尾且没有选区时，
+  用 `state.set_selected_range(range, cx)` + `state.replace("", window, cx)` 删掉
+  「补的空白 + 前一个字」 (纯函数见下一条)，然后 `cx.stop_propagation()`；
+  其余情况原样放行，普通退格不受影响。
+- [ ] 在 `src/app.rs` 里加一个可单测的纯函数：
+
+  ```rust
+  /// 自动空格下按退格要删掉的字节区间：末尾程序补的空白 + 它前面的一个字符。
+  fn auto_space_backspace_range(value: &str, filled: &str) -> Option<Range<usize>>
+  ```
+
+  单测覆盖：普通空格、全角空格 (U+3000，多字节)、文本只有补的空白 (没有前一个字)、
+  `filled` 不在末尾 (返回 `None`)。
+- [ ] 补一条引擎层的回归测试 (`src/typing/engine.rs` 的 `mod tests`)：分词乱序 + 自动空格
+  下打完几个字再退格，状态要能退回上一个字，不能出现「删掉又补回来」的循环。
+- 验收：分词乱序 + 自动空格，连续打对几个词后按一次退格 —— 文章高亮退回一个字、
+  录入框末尾的补空格一起消失，接着打能正常继续并重新补空格；打错字时退格仍然只删一个字符；
+  退格数照旧由键盘钩子记，不受影响。
+
+## 文档同步
+
+- [ ] `README.md:86`：当前字词「用主题色底高亮」补一句可切下划线；录入区 Tab 那句
+  「**Tab 键一律被丢掉**」改成「Tab / Shift+Tab 在未开打或打完后切换文章，其余情况下
+  一律丢掉」。
+- [ ] `README.md:100-104` 的按键表加一行 `Tab` / `Shift+Tab` (切下一篇 / 上一篇，首尾循环)。
+- [ ] `README.md:98` 快捷设置：五组 → 三组，删掉「字号」「录入区高度」两个名字。
+- [ ] `README.md:132` 设置页「打字」：五个下拉 → 六个；`:134-141` 的表格加
+  「当前字词显示 | 高亮、下划线 | 默认高亮；下划线时当前字词改用与未打字同色的下划线」；
+  `:142` 快捷设置那句改成「三组」并注明不含字号与录入区高度。
+- [ ] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
+- [ ] 版本号与「更新说明」等确认后再动 (见下一条待确认)。
+
+## 验证
+
+- [ ] `cargo test` (基线 213 通过 / 4 忽略) 与 `cargo check --all-targets` 零告警；
+  也可以直接跑 `utils/check.ps1`。
+- [ ] 抓图核对 (脚本没有 `--env`，先在 PowerShell 里设环境变量再起程序)：
+
+  ```powershell
+  $env:ITYPER2_PAGE='typing'; $env:ITYPER2_THEME='light'
+  python utils/window_capture.py --launch-exe target\debug\IntelligentTyper2.exe --kill --out target\todo-typing-light.png
+  ```
+
+  需要核对的画面：快捷设置三组 (light / dark)、下划线模式 (light / dark)、设置页六个下拉。
+- [ ] Tab / 退格这类必须真按键的行为，单测覆盖纯逻辑后，再自己启动程序按一遍。
+
+## 待确认 (不阻塞编码)
+
+- 文章列表顺序：目前按文章库默认顺序 (修改时间倒序)。如果你希望 Tab 跟随文章表格
+  当前列排序，需要把表格的排序状态读出来，改动会大一些。
+- 是否要 bump 版本号并在 README 写一条更新说明 (按 `git-commit-writing-style` 的流程
+  还要打 tag)，等你发话。
+
+## 提交计划 (每项一条，先小步后风险)
+
+1. `docs: 添加打字页调整的 TODO 清单` (本文件)
+2. `refactor: 快捷设置去掉字号与录入区高度`
+3. `feat: 添加当前字词显示方式设置`
+4. `feat: 打字页用 Tab 切换文章`
+5. `fix: 允许在自动空格下退格`
+6. `docs: 更新项目文档`
+
+每条提交前跑 `cargo test` 与 `cargo check --all-targets`；改动集中在 `app.rs` 时按文件
+拆不开的部分用快照重建，保证每条提交单独都是绿的。
