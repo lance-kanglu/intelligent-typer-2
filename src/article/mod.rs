@@ -258,8 +258,16 @@ impl ArticleRepo {
             };
             match serde_json::from_str::<Article>(&text) {
                 Ok(mut article) => {
+                    let stem = file_stem(&path);
                     if article.id.is_empty() {
-                        article.id = file_stem(&path);
+                        article.id = stem;
+                    } else if !valid_article_id(&article.id) {
+                        // 磁盘上的 id 直接决定 `<id>.json` 拼到哪儿：`..\..\x` 能让
+                        // 保存 / 删除落到文章目录之外。降级成文件名 (它本身一定安全)
+                        // 并记进 corrupt，界面启动后会提示。
+                        let bad = std::mem::replace(&mut article.id, stem);
+                        self.corrupt
+                            .push((path, format!("id {bad:?} 含路径成分，已降级为文件 stem")));
                     }
                     self.items.push(article);
                 }
@@ -306,11 +314,14 @@ impl ArticleRepo {
         let mut renamed = article;
         renamed.title = new_title.to_string();
         renamed.modified_at = now_secs();
-        let path = self.dir.join(format!("{}.json", renamed.id));
-        let written = serde_json::to_string_pretty(&renamed)
+        let written = article_path(&self.dir, &renamed.id)
             .map_err(|error| error.to_string())
-            .and_then(|text| {
-                crate::fsutil::write_atomic(&path, &text).map_err(|error| error.to_string())
+            .and_then(|path| {
+                serde_json::to_string_pretty(&renamed)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| {
+                        crate::fsutil::write_atomic(&path, &text).map_err(|error| error.to_string())
+                    })
             });
         if let Err(error) = written {
             let message = format!("迁移内置文章标题「{old_title}」失败：{error}");
@@ -335,7 +346,7 @@ impl ArticleRepo {
             article.created_at = now_secs();
         }
         article.modified_at = now_secs();
-        let path = self.dir.join(format!("{}.json", article.id));
+        let path = article_path(&self.dir, &article.id)?;
         let text = serde_json::to_string_pretty(&article)?;
         crate::fsutil::write_atomic(&path, &text)
             .with_context(|| format!("写入文章失败: {}", path.display()))?;
@@ -402,7 +413,7 @@ impl ArticleRepo {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<()> {
-        let path = self.dir.join(format!("{id}.json"));
+        let path = article_path(&self.dir, id)?;
         if path.exists() {
             fs::remove_file(&path).with_context(|| format!("删除文章失败: {}", path.display()))?;
         }
@@ -444,7 +455,7 @@ impl ArticleRepo {
         let mut article = article;
         article.best_cpm = Some(cpm);
         // 最佳记录不该把文章顶到列表最前面：保留原来的修改时间。
-        let path = self.dir.join(format!("{}.json", article.id));
+        let path = article_path(&self.dir, &article.id)?;
         let text = serde_json::to_string_pretty(&article)?;
         crate::fsutil::write_atomic(&path, &text)
             .with_context(|| format!("写入文章失败: {}", path.display()))?;
@@ -932,6 +943,24 @@ fn split_on_punctuation(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// 文章 id 是否可安全地当成文件名：单个文件名，不含分隔符，且通过共用的
+/// [`crate::fsutil::safe_name_component`] 校验 (`..`、`:`、控制字符、绝对路径)。
+fn valid_article_id(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['\\', '/']) && crate::fsutil::safe_name_component(id).is_ok()
+}
+
+/// 文章 id 拼成 `<dir>/<id>.json`。
+///
+/// `reload` 时会把磁盘 JSON 里的 id 消毒，但 `save` / `delete` / `update_best`
+/// 仍要各自校验一次：它们是公开入口，不能假设调用方一定来自 `reload`。
+fn article_path(dir: &Path, id: &str) -> Result<PathBuf> {
+    if !valid_article_id(id) {
+        bail!("文章 id {id:?} 不是合法的文件名");
+    }
+    crate::fsutil::checked_join(dir, &format!("{id}.json"))
+        .with_context(|| format!("文章 id {id:?} 不合法"))
+}
+
 fn file_stem(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
@@ -1166,6 +1195,59 @@ mod tests {
         fs::remove_file(repo.dir.join("broken.json")).unwrap();
         repo.reload();
         assert!(repo.corrupt().is_empty());
+    }
+
+    /// 磁盘 JSON 里的 id 带路径成分时：载入降级为文件 stem，并记进 corrupt。
+    #[test]
+    fn reload_sanitises_ids_with_path_components() {
+        let mut repo = temp_repo("unsafe-id");
+        let cases = [
+            ("backslash.json", "..\\..\\evil"),
+            ("slash.json", "a/b"),
+            ("colon.json", "a:b"),
+        ];
+        for (file, bad_id) in cases {
+            let mut article = Article::new(file, "内容", ArticleSource::Imported);
+            article.id = bad_id.into();
+            fs::write(
+                repo.dir.join(file),
+                serde_json::to_string(&article).unwrap(),
+            )
+            .unwrap();
+        }
+
+        repo.reload();
+        let ids: Vec<&str> = repo.items().iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids.len(), 3);
+        for (file, _) in cases {
+            let stem = file.trim_end_matches(".json");
+            assert!(ids.contains(&stem), "{file} 的 id 应降级为 {stem}：{ids:?}");
+        }
+        assert_eq!(repo.corrupt().len(), 3, "{:?}", repo.corrupt());
+        assert!(
+            repo.corrupt()
+                .iter()
+                .all(|(_, reason)| reason.contains("已降级")),
+            "{:?}",
+            repo.corrupt()
+        );
+    }
+
+    /// 保存 / 删除这些公开入口也要挡住非法 id，不能只靠 reload 消毒。
+    #[test]
+    fn public_entry_points_reject_unsafe_ids() {
+        let mut repo = temp_repo("unsafe-write");
+        let outside = repo.dir.parent().unwrap().join("victim.json");
+        fs::write(&outside, "保留").unwrap();
+
+        let mut bad = Article::new("越界", "内容", ArticleSource::Imported);
+        bad.id = "..\\victim".into();
+        assert!(repo.save(bad).is_err(), "保存不能落到目录外");
+        assert!(repo.delete("..\\victim").is_err(), "删除不能落到目录外");
+        assert!(!repo.update_best("..\\victim", 120.0).unwrap());
+
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "保留");
+        assert!(repo.items().is_empty());
     }
 
     /// 文章目录读不出来时不能静默当空库：要留下启动提示，且重复重载不重复堆积。

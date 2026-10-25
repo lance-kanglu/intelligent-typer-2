@@ -89,9 +89,9 @@
 (`reload` 只在为空时才用安全的 `file_stem`)。损坏或恶意的 JSON 写
 `"id": "..\\..\\x"` 即可让写入/删除落到文章目录之外；`make_id` 的过滤只保护新建文章。
 
-- [ ] 与第 2 条共用 `safe_name_component()`：`reload` 载入时消毒 id，
+- [x] 与第 2 条共用 `safe_name_component()`：`reload` 载入时消毒 id，
   不合法就降级为 `file_stem` 并把该文件记进 `corrupt`；`save`/`delete`/`update_best` 入参再校验一次。
-- [ ] 单测：id 含 `..\`、`/`、`:` 的 JSON 被降级或拒收，`delete` 不会删到目录外。
+- [x] 单测：id 含 `..\`、`/`、`:` 的 JSON 被降级或拒收，`delete` 不会删到目录外。
 
 ### 6. 打字页每帧重算全文统计
 
