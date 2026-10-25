@@ -114,8 +114,8 @@ fn info_row(label: &'static str, value: String, palette: Palette, wrap: bool) ->
 }
 
 /// 「成分」那一行：只剩三个百分数，按一级 / 二级 / 其他汉字分别用主题色、success、warning。
-fn composition_row(article: &crate::article::Article, palette: Palette) -> AnyElement {
-    let (level1, level2, other) = article.composition().percentages();
+fn composition_row(composition: crate::article::Composition, palette: Palette) -> AnyElement {
+    let (level1, level2, other) = composition.percentages();
     h_flex()
         .w_full()
         .items_start()
@@ -174,6 +174,10 @@ fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
             )
             .into_any_element();
     };
+    // 统计在会话重建时算好 (见 ArticleStats)：render 只读缓存，不再扫全篇。
+    let stats = app
+        .article_stats
+        .unwrap_or_else(|| crate::article::ArticleStats::compute(article));
     v_flex()
         .w_full()
         .flex_shrink_0()
@@ -184,23 +188,23 @@ fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
         .child(info_row("标题", article.title.clone(), palette, false))
         .child(info_row(
             "字符数 (换行除外)",
-            format!("{}", article.char_count_without_newlines()),
+            format!("{}", stats.chars),
             palette,
             false,
         ))
         .child(info_row(
             "字词数",
-            format!("{}", article.word_count()),
+            format!("{}", stats.words),
             palette,
             false,
         ))
         .child(info_row(
             "段数",
-            format!("{}", article.paragraph_count()),
+            format!("{}", stats.paragraphs),
             palette,
             false,
         ))
-        .child(composition_row(article, palette))
+        .child(composition_row(stats.composition, palette))
         .into_any_element()
 }
 
@@ -610,14 +614,31 @@ fn article_text(
         .text_size(px(size))
         .line_height(relative(layout::ARTICLE_LINE_HEIGHT))
         .child(StyledText::new(text.clone()).with_default_highlights(&base, ranges));
-    // 下划线模式的线是自绘的：位置按同一套 shaping 结果算，再比内置位置低 1 像素。
+    // 下划线模式的线是自绘的：位置从缓存的折行表算 (与自动滚动同一份 shaping
+    // 结果)，不再每帧对全文重新排版，再比内置下划线位置低 1 像素。
     if current_word == CurrentWordStyle::Underline && !finished && !unit.is_empty() {
         let first = session.byte_of[unit.start];
         let last = unit.end - 1;
         let end = session.byte_of[last] + session.target[last].len_utf8();
         let wrap_width =
             app.typing.article_scroll.bounds().size.width.as_f32() - layout::ARTICLE_PAD_X * 2.0;
-        for (x, y, width) in underline_segments(window, &text, size, wrap_width, first..end) {
+        // 折行表由 follow_article_scroll 按 (text, 字号, 宽度) 建好；对不上说明
+        // 这一帧还没有缓存 (首次渲染、刚切到打字页)，下面临时排一次。
+        let table_matches = app.typing.row_text == text
+            && (app.typing.row_font - size).abs() <= f32::EPSILON
+            && (app.typing.row_width - wrap_width).abs() <= 0.5;
+        let segments = if table_matches {
+            underline_segments(&app.typing.row_table, first..end)
+        } else if wrap_width > 0.0 {
+            // 第一次渲染或刚切到打字页时折行表还没建好：这一帧临时排一次，
+            // 下一帧 follow_article_scroll 就会把表建好，之后一律走缓存。
+            shape_row_table(window, &text, size, wrap_width)
+                .map(|table| underline_segments(&table, first..end))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        for (x, y, width) in segments {
             container = container.child(
                 div()
                     .absolute()
@@ -632,68 +653,42 @@ fn article_text(
     container.into_any_element()
 }
 
-/// 下划线模式下当前字词的线：按折行切成若干段，返回每段的 `(x, y, 宽)`。
+/// 下划线模式下当前字词的线：按缓存的折行表切成若干段，返回每段的 `(x, y, 宽)`。
 ///
-/// 位置与文章自动滚动共用一套 shaping 参数；y 取内置下划线的基线位置
-/// ([`underline_y_offset`]) 再向下 `CURRENT_WORD_UNDERLINE_OFFSET`。
-fn underline_segments(
-    window: &Window,
-    text: &str,
-    font_size: f32,
-    wrap_width: f32,
-    bytes: Range<usize>,
-) -> Vec<(f32, f32, f32)> {
-    if wrap_width <= 0.0 || bytes.start >= bytes.end {
+/// 这里不再调用 `shape_text`：折行与字形 x 都由 [`layout::RowTable`] 缓存，与自动
+/// 滚动共用同一份结果；y 取内置下划线的基线位置再向下 [`CURRENT_WORD_UNDERLINE_OFFSET`]。
+fn underline_segments(table: &layout::RowTable, bytes: Range<usize>) -> Vec<(f32, f32, f32)> {
+    if bytes.start >= bytes.end {
         return Vec::new();
     }
-    let style = TextStyle {
-        font_size: px(font_size).into(),
-        line_height: relative(layout::ARTICLE_LINE_HEIGHT),
-        ..Default::default()
-    };
-    let size = style.font_size.to_pixels(window.rem_size());
-    let line_h = line_height(window, font_size);
-    let runs = [style.to_run(text.len())];
-    let Ok(lines) =
-        window
-            .text_system()
-            .shape_text(text.into(), size, &runs, Some(px(wrap_width)), None)
-    else {
-        return Vec::new();
-    };
-
     let mut segments = Vec::new();
-    let mut line_start = 0usize;
-    let mut rows_before = 0usize;
-    for line in &lines {
-        let len = line.len();
-        let layout = &line.unwrapped_layout;
-        let mut row_starts: Vec<usize> = line
-            .wrap_boundaries()
-            .iter()
-            .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
-            .collect();
-        row_starts.insert(0, 0);
-        let underline_y = underline_y_offset(px(line_h), layout.ascent, layout.descent).as_f32()
-            + CURRENT_WORD_UNDERLINE_OFFSET;
-        for (row, &row_start) in row_starts.iter().enumerate() {
-            let row_end = row_starts.get(row + 1).copied().unwrap_or(len);
-            let seg_start = bytes.start.max(line_start + row_start);
-            let seg_end = bytes.end.min(line_start + row_end);
+    let mut row_index = 0usize;
+    'paragraphs: for paragraph in &table.paragraphs {
+        for row in &paragraph.rows {
+            let row_start = paragraph.start + row.start;
+            let row_end = paragraph.start + row.end;
+            if row_end <= bytes.start {
+                row_index += 1;
+                continue;
+            }
+            if row_start >= bytes.end {
+                break 'paragraphs;
+            }
+            let seg_start = bytes.start.max(row_start);
+            let seg_end = bytes.end.min(row_end);
             if seg_start < seg_end {
-                let x_of = |at: usize| layout.x_for_index(at - line_start).as_f32();
-                let x0 = x_of(seg_start) - layout.x_for_index(row_start).as_f32();
-                let x1 = x_of(seg_end) - layout.x_for_index(row_start).as_f32();
+                let x0 = row.x_at(seg_start - row_start);
+                let x1 = row.x_at(seg_end - row_start);
                 segments.push((
                     x0,
-                    (rows_before + row) as f32 * line_h + underline_y,
+                    row_index as f32 * table.line_height
+                        + row.underline_y
+                        + CURRENT_WORD_UNDERLINE_OFFSET,
                     x1 - x0,
                 ));
             }
+            row_index += 1;
         }
-        rows_before += row_starts.len();
-        // 段落之间隔着被 shape_text 丢掉的那个换行。
-        line_start += len + 1;
     }
     segments
 }
@@ -1125,16 +1120,101 @@ fn shape_row_table(
     let mut paragraphs = Vec::with_capacity(lines.len());
     for line in &lines {
         let len = line.len();
-        let row_starts: Vec<usize> = line
+        let unwrapped = &line.unwrapped_layout;
+        let mut row_starts: Vec<usize> = line
             .wrap_boundaries()
             .iter()
-            .map(|boundary| line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+            .map(|boundary| unwrapped.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
             .collect();
-        paragraphs.push((line_start, len, row_starts));
+        row_starts.insert(0, 0);
+        let underline_y =
+            underline_y_offset(px(line_h), unwrapped.ascent, unwrapped.descent).as_f32();
+        let mut rows = Vec::with_capacity(row_starts.len());
+        for (index, &start) in row_starts.iter().enumerate() {
+            let end = row_starts.get(index + 1).copied().unwrap_or(len);
+            // `x_for_index` 取「第一个 index >= 目标的字形位置」，越过行尾给行宽；
+            // 先记下每一行的字形位置，下划线就不用每帧再问 layout 一次。
+            let x_start = unwrapped.x_for_index(start);
+            let width = (unwrapped.x_for_index(end) - x_start).as_f32();
+            let mut columns: Vec<(usize, f32)> = Vec::new();
+            for run in &unwrapped.runs {
+                for glyph in &run.glyphs {
+                    if glyph.index >= start && glyph.index < end {
+                        columns.push((glyph.index - start, (glyph.position.x - x_start).as_f32()));
+                    }
+                }
+            }
+            rows.push(layout::RowMetrics {
+                start,
+                end,
+                columns,
+                width,
+                underline_y,
+            });
+        }
+        paragraphs.push(layout::ParagraphRows {
+            start: line_start,
+            len,
+            rows,
+        });
         line_start += len + 1;
     }
     Some(layout::RowTable {
         paragraphs,
         line_height: line_h,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    // 不用 `use super::*`：父模块 glob 进来的 `gpui_kit::*` 里也有个 `test` 宏，
+    // 会把 `#[test]` 抢过去，展开到递归上限。
+    use super::{CURRENT_WORD_UNDERLINE_OFFSET, underline_segments};
+    use crate::ui::layout;
+
+    fn row(start: usize, end: usize) -> layout::RowMetrics {
+        layout::RowMetrics {
+            start,
+            end,
+            // 每个行内字符宽 10：三个字排成 0 / 10 / 20。
+            columns: vec![(0, 0.0), (3, 10.0), (6, 20.0)],
+            width: 30.0,
+            underline_y: 5.0,
+        }
+    }
+
+    /// 当前字词跨了两行时，下划线切成两段，y 按「全局行号 × 行高 + 下划线基线」算。
+    #[test]
+    fn underline_segments_split_across_rows() {
+        let table = layout::RowTable {
+            paragraphs: vec![layout::ParagraphRows {
+                start: 0,
+                len: 18,
+                rows: vec![row(0, 9), row(9, 18)],
+            }],
+            line_height: 20.0,
+        };
+
+        // 第二个字 (3..6) 与下一行的第一个字 (9..12)，中间跨行。
+        let segments = underline_segments(&table, 3..12);
+        assert_eq!(segments.len(), 2, "{segments:?}");
+        assert_eq!(
+            segments[0],
+            (10.0, 5.0 + CURRENT_WORD_UNDERLINE_OFFSET, 20.0)
+        );
+        assert_eq!(
+            segments[1],
+            (0.0, 20.0 + 5.0 + CURRENT_WORD_UNDERLINE_OFFSET, 10.0)
+        );
+
+        // 完全落在同一行里：只有一段，宽度是两个字的位置差。
+        let segments = underline_segments(&table, 3..9);
+        assert_eq!(
+            segments,
+            vec![(10.0, 5.0 + CURRENT_WORD_UNDERLINE_OFFSET, 20.0)]
+        );
+
+        // 空区间不画线。
+        assert!(underline_segments(&table, 3..3).is_empty());
+    }
 }

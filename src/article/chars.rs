@@ -35,10 +35,21 @@ pub enum CharLevel {
     Other,
 }
 
+/// 排好序的字表：`level_of` 要给全篇每个汉字查一次，对 3500 / 3000 字的字符串
+/// 做线性 `contains`，2 万字文章每帧就是上千万次比较。排一次序之后改二分。
+static LEVEL1_SORTED: std::sync::LazyLock<Vec<char>> = std::sync::LazyLock::new(|| sorted(LEVEL1));
+static LEVEL2_SORTED: std::sync::LazyLock<Vec<char>> = std::sync::LazyLock::new(|| sorted(LEVEL2));
+
+fn sorted(table: &str) -> Vec<char> {
+    let mut chars: Vec<char> = table.chars().collect();
+    chars.sort_unstable();
+    chars
+}
+
 pub fn level_of(ch: char) -> CharLevel {
-    if LEVEL1.contains(ch) {
+    if LEVEL1_SORTED.binary_search(&ch).is_ok() {
         CharLevel::Level1
-    } else if LEVEL2.contains(ch) {
+    } else if LEVEL2_SORTED.binary_search(&ch).is_ok() {
         CharLevel::Level2
     } else {
         CharLevel::Other
@@ -98,6 +109,25 @@ mod tests {
     fn tables_have_the_expected_sizes() {
         assert_eq!(LEVEL1.chars().count(), 3500);
         assert_eq!(LEVEL2.chars().count(), 3000);
+    }
+
+    /// 二分查表与直接 `contains` 的口径完全一致 (两张表逐字过一遍)。
+    #[test]
+    fn level_lookup_matches_the_raw_tables() {
+        for ch in LEVEL1.chars() {
+            assert_eq!(level_of(ch), CharLevel::Level1, "{ch}");
+        }
+        for ch in LEVEL2.chars() {
+            let expected = if LEVEL1.contains(ch) {
+                CharLevel::Level1
+            } else {
+                CharLevel::Level2
+            };
+            assert_eq!(level_of(ch), expected, "{ch}");
+        }
+        for ch in ['㐀', 'あ', 'A', '，'] {
+            assert_eq!(level_of(ch), CharLevel::Other, "{ch}");
+        }
     }
 
     #[test]

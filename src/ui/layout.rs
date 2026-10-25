@@ -57,11 +57,6 @@ pub fn auto_collapse(typing_page: bool, width: f32) -> (bool, bool) {
 /// 自动滚动的判定容差。
 pub const FOLLOW_SCROLL_EPSILON: f32 = 0.5;
 
-/// 目标字符落在段落里的第几个视觉行上。
-pub fn visual_row_of_byte(row_starts: &[usize], byte: usize) -> usize {
-    row_starts.partition_point(|&start| start <= byte)
-}
-
 /// DataTable 的 Medium 行高 (表头也是这个高度)。
 pub const TABLE_ROW_HEIGHT: f32 = 32.;
 /// 表格上下边框各 1px。
@@ -83,11 +78,50 @@ pub fn table_height(rows: usize, empty_rows: usize, max_height: f32) -> f32 {
     content_table_height(rows).min(max_height)
 }
 
-/// 一篇文章的折行结果。
+/// 一篇文章的折行结果，按 `(text, font_size, wrap_width)` 缓存。
+///
+/// 自动滚动只要「某个字节落在第几行」，下划线模式还要「行内某个字节的 x」：
+/// 两者都从这一份 shaping 结果算，不再每帧对全文重新排版。
 #[derive(Default)]
 pub struct RowTable {
-    pub paragraphs: Vec<(usize, usize, Vec<usize>)>,
+    pub paragraphs: Vec<ParagraphRows>,
     pub line_height: f32,
+}
+
+/// 一段 (原文按换行切出来的一行) 的折行结果。
+#[derive(Default)]
+pub struct ParagraphRows {
+    /// 段首在全文里的字节偏移。
+    pub start: usize,
+    /// 段落长度 (字节，不含换行)。
+    pub len: usize,
+    pub rows: Vec<RowMetrics>,
+}
+
+/// 一个视觉行：行内各字符的 x 偏移与内置下划线的 y。
+#[derive(Default)]
+pub struct RowMetrics {
+    /// 行首 / 行尾在段落里的字节偏移。
+    pub start: usize,
+    pub end: usize,
+    /// `(行内字节偏移, 相对行首的 x)`，按字节升序，与 `LineLayout::x_for_index` 同序。
+    pub columns: Vec<(usize, f32)>,
+    /// 行宽 (相对行首)。
+    pub width: f32,
+    /// 内置下划线的 y，相对行顶。
+    pub underline_y: f32,
+}
+
+impl RowMetrics {
+    /// 行内字节偏移 `at` 对应的 x：与 `LineLayout::x_for_index` 同一套语义 ——
+    /// 取第一个 `index >= at` 的字形位置，越过行尾就是行宽。
+    pub fn x_at(&self, at: usize) -> f32 {
+        match self.columns.binary_search_by_key(&at, |(byte, _)| *byte) {
+            Ok(index) => self.columns[index].1,
+            Err(next) if next < self.columns.len() => self.columns[next].1,
+            Err(_) => self.width,
+        }
+    }
 }
 
 impl RowTable {
@@ -96,18 +130,24 @@ impl RowTable {
         let mut rows_before = 0usize;
         let mut row_first = None;
         let mut row_last = None;
-        for (line_start, len, row_starts) in &self.paragraphs {
-            let inside = |byte: usize| byte >= *line_start && byte < line_start + len;
+        for paragraph in &self.paragraphs {
+            let inside =
+                |byte: usize| byte >= paragraph.start && byte < paragraph.start + paragraph.len;
+            // 行尾是开区间：字节正好等于某一行的 end 时已经落到下一行 (与
+            // `visual_row_of_byte` 对着「换行边界起点」计数是同一个口径)。
+            let row_at = |byte: usize| {
+                paragraph
+                    .rows
+                    .partition_point(|row| row.end <= byte - paragraph.start)
+            };
             if row_first.is_none() && inside(byte_first) {
-                row_first =
-                    Some(rows_before + visual_row_of_byte(row_starts, byte_first - line_start));
+                row_first = Some(rows_before + row_at(byte_first));
             }
             if row_last.is_none() && inside(byte_last) {
-                row_last =
-                    Some(rows_before + visual_row_of_byte(row_starts, byte_last - line_start));
+                row_last = Some(rows_before + row_at(byte_last));
                 break;
             }
-            rows_before += 1 + row_starts.len();
+            rows_before += paragraph.rows.len();
         }
         Some((row_first?, row_last?))
     }
@@ -222,10 +262,45 @@ mod tests {
         }
     }
 
+    fn one_row(start: usize, end: usize) -> RowMetrics {
+        RowMetrics {
+            start,
+            end,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn row_of_byte_uses_wrap_boundaries() {
-        assert_eq!(visual_row_of_byte(&[0, 10, 20], 0), 1);
-        assert_eq!(visual_row_of_byte(&[0, 10, 20], 9), 1);
-        assert_eq!(visual_row_of_byte(&[0, 10, 20], 10), 2);
+        let table = RowTable {
+            paragraphs: vec![ParagraphRows {
+                start: 0,
+                len: 30,
+                rows: vec![one_row(0, 10), one_row(10, 20), one_row(20, 30)],
+            }],
+            line_height: 20.0,
+        };
+        assert_eq!(table.rows_of(0, 9), Some((0, 0)));
+        assert_eq!(table.rows_of(9, 10), Some((0, 1)));
+        assert_eq!(table.rows_of(10, 19), Some((1, 1)));
+        assert_eq!(table.rows_of(20, 29), Some((2, 2)));
+    }
+
+    /// 下划线的 x 查询与 `LineLayout::x_for_index` 同语义：取第一个
+    /// `index >= at` 的字形位置，越过行尾给行宽。
+    #[test]
+    fn row_metrics_look_up_x_like_the_line_layout() {
+        let row = RowMetrics {
+            start: 0,
+            end: 12,
+            // 「甲」占 3 字节、宽 10；「乙」紧接着宽 10。
+            columns: vec![(0, 0.0), (3, 10.0)],
+            width: 20.0,
+            underline_y: 5.0,
+        };
+        assert_eq!(row.x_at(0), 0.0);
+        assert_eq!(row.x_at(1), 10.0, "没有字形的字节取下一个字形的位置");
+        assert_eq!(row.x_at(3), 10.0);
+        assert_eq!(row.x_at(12), 20.0, "越界取行宽");
     }
 }

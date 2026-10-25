@@ -19,7 +19,7 @@ use gpui_kit::*;
 use gpui_kit_skeuomorph::{GradientButton, GradientSegmented, ThemeProgress};
 
 use crate::article::scramble::{Rng, scramble};
-use crate::article::{Article, ArticleRepo, OrderMode, PendingImport};
+use crate::article::{Article, ArticleRepo, ArticleStats, OrderMode, PendingImport};
 use crate::config::{
     AiProvider, AutoSpaceMode, Config, ConfigLoad, CurrentWordStyle, DictPathState, FontTier,
     InputHeightMode, Paths,
@@ -234,6 +234,8 @@ pub struct AppView {
     /// 文章库里那一份原文：练习文本按「文章字词」从它派生 (见 [`Self::start_practice`])。
     pub base_article: Option<Article>,
     pub article: Option<Article>,
+    /// 打字页左侧「文章信息」的数字：随会话重建算一次，render 不再扫全篇。
+    pub article_stats: Option<ArticleStats>,
     pub session: Option<Session>,
     pub typing: TypingView,
     pub online: OnlinePanel,
@@ -723,6 +725,7 @@ impl AppView {
             },
             base_article: None,
             article: None,
+            article_stats: None,
             session: None,
             typing,
             online: OnlinePanel::new(explain_cache),
@@ -1304,6 +1307,7 @@ impl AppView {
         }
         session.set_auto_space(self.config.ui.auto_space.enabled(order));
         self.session = Some(session);
+        self.article_stats = Some(ArticleStats::compute(&article));
         self.article = Some(article);
         self.typing
             .capture
@@ -2733,6 +2737,7 @@ impl AppView {
                 if deleting_current {
                     self.base_article = None;
                     self.article = None;
+                    self.article_stats = None;
                     self.session = None;
                     self.typing
                         .capture

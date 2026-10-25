@@ -155,6 +155,31 @@ impl Article {
     }
 }
 
+/// 打字页「文章信息」的快照：字符数、字词数、段数与成分一次算好。
+///
+/// 这几项都要扫全篇 (成分还要逐字查字表)，不能每帧重算：20 万次重绘 × 2 万字
+/// 就是肉眼可见的掉帧。载入、编辑、切乱序都会重建会话，在那几处调用
+/// [`ArticleStats::compute`] 即可，render 只读缓存。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArticleStats {
+    /// 可打字符数 (换行除外，空格照算)。
+    pub chars: usize,
+    pub words: usize,
+    pub paragraphs: usize,
+    pub composition: Composition,
+}
+
+impl ArticleStats {
+    pub fn compute(article: &Article) -> Self {
+        Self {
+            chars: article.char_count_without_newlines(),
+            words: article.word_count(),
+            paragraphs: article.paragraph_count(),
+            composition: article.composition(),
+        }
+    }
+}
+
 /// 文章仓库：内存里保存全部文章，落盘为一篇一个 JSON 文件。
 #[derive(Clone, Debug)]
 pub struct ArticleRepo {
@@ -1032,6 +1057,17 @@ mod tests {
     fn word_count_counts_han_chars_and_latin_words() {
         let article = Article::new("t", "你好 world it's 2026 年", ArticleSource::Imported);
         assert_eq!(article.word_count(), 6);
+    }
+
+    /// 打字页的快照与逐项调用的结果一致 (缓存只是把同一份计算提前)。
+    #[test]
+    fn article_stats_snapshot_matches_the_individual_counters() {
+        let article = Article::new("t", "春天\n来了 world\n\n第三段", ArticleSource::Imported);
+        let stats = ArticleStats::compute(&article);
+        assert_eq!(stats.chars, article.char_count_without_newlines());
+        assert_eq!(stats.words, article.word_count());
+        assert_eq!(stats.paragraphs, article.paragraph_count());
+        assert_eq!(stats.composition, article.composition());
     }
 
     #[test]
