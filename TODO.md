@@ -236,6 +236,8 @@
   「当前字词显示 | 高亮、下划线 | 默认高亮；下划线时当前字词改用与未打字同色的下划线」；
   `:142` 快捷设置那句改成「三组」并注明不含字号与录入区高度。
 - [x] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
+- [x] `README.md` 的按键表与文章列表段：Tab 的顺序注明「跟随文章列表当前的列排序」，
+  文章列表段补一句列头排序图标的用法 (降序 → 升序 → 默认)。
 - [ ] 版本号与「更新说明」等确认后再动 (见下一条待确认)。**未做**，等你发话。
 
 ## 验证
@@ -253,14 +255,15 @@
   **已完成**：`target/todo-quick-light.png`、`target/todo-quick-dark.png`、
   `target/todo-underline-light.png`、`target/todo-underline-dark.png`、
   `target/todo-settings-light.png`。
+- [x] 第二轮 (第 5、6 条) 的门禁同样全绿：格式、Clippy 与 `cargo test` 219 通过 / 4 忽略；
+  下划线与排序切换都抓图核对过 (见各条验收)。
 - [x] Tab / 退格这类必须真按键的行为：单测覆盖纯逻辑，另外用 `SetCursorPos` + `mouse_event` /
   `keybd_event` 注入真按键核对过 —— Tab 切换见 `target/todo-tab-*.png`，退格见
   `target/todo-bs-*.png`。
 
 ## 待确认 (不阻塞编码)
 
-- 文章列表顺序：目前按文章库默认顺序 (修改时间倒序)。如果你希望 Tab 跟随文章表格
-  当前列排序，需要把表格的排序状态读出来，改动会大一些。
+- ~~文章列表顺序~~：已按第 6 条改成跟随文章表格当前的临时列排序。
 - 是否要 bump 版本号并在 README 写一条更新说明 (按 `git-commit-writing-style` 的流程
   还要打 tag)，等你发话。
 
