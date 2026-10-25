@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Window, WindowAppearance, WindowBackgroundAppearance};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -75,7 +76,7 @@ fn hwnd_of(window: &Window) -> Option<*mut core::ffi::c_void> {
 pub struct RawKey {
     /// Windows 虚拟键码 (`VK_*`)。
     pub vk: u16,
-    /// 这一下按着 Ctrl 或 Win —— 那是快捷键，不输入文字。
+    /// 这一下按着 Ctrl / Win / Alt —— 那是快捷键，不输入文字。
     pub shortcut: bool,
 }
 
@@ -89,6 +90,15 @@ const VK_LCONTROL: u16 = 0xA2;
 const VK_RCONTROL: u16 = 0xA3;
 const VK_LWIN: u16 = 0x5B;
 const VK_RWIN: u16 = 0x5C;
+const VK_MENU: u16 = 0x12;
+const VK_LMENU: u16 = 0xA4;
+const VK_RMENU: u16 = 0xA5;
+
+/// 钩子静默这么久才怀疑它被系统摘掉：底层钩子回调超时后 Windows 会悄悄卸载，
+/// 但句柄还留着，击键统计会毫无征兆地归零。
+const HOOK_SILENT_BEFORE_CHECK: Duration = Duration::from_secs(60);
+/// 系统层面最近有过输入的窗口：用户真在按键时才值得重装，空闲时不折腾。
+const HOOK_RECENT_INPUT: Duration = Duration::from_secs(2);
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -107,6 +117,7 @@ unsafe extern "system" {
     ) -> isize;
     fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
     fn GetAsyncKeyState(vk: i32) -> i16;
+    fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
     fn MessageBoxW(
         owner: *mut core::ffi::c_void,
         text: *const u16,
@@ -134,6 +145,13 @@ pub fn show_error_dialog(title: &str, message: &str) {
 }
 
 /// `KBDLLHOOKSTRUCT`：钩子回调给的那一条按键 (24 字节)。
+/// `LASTINPUTINFO`：系统层面最后一次输入的时间 (tick 计数)。
+#[repr(C)]
+struct LastInputInfo {
+    cb_size: u32,
+    dw_time: u32,
+}
+
 #[repr(C)]
 struct KbdLlHookStruct {
     vk_code: u32,
@@ -150,6 +168,9 @@ struct KeyState {
     active: bool,
     ctrl: bool,
     win: bool,
+    alt: bool,
+    /// 最近一次钩子回调的时刻；用来判断钩子是不是被系统摘掉了。
+    last_event: Option<Instant>,
     pending: VecDeque<RawKey>,
 }
 
@@ -157,6 +178,8 @@ static KEYS: Mutex<KeyState> = Mutex::new(KeyState {
     active: false,
     ctrl: false,
     win: false,
+    alt: false,
+    last_event: None,
     pending: VecDeque::new(),
 });
 
@@ -233,25 +256,67 @@ impl KeyListener {
         let mut state = key_state();
         state.ctrl = pressed(VK_CONTROL) || pressed(VK_LCONTROL) || pressed(VK_RCONTROL);
         state.win = pressed(VK_LWIN) || pressed(VK_RWIN);
+        state.alt = pressed(VK_MENU) || pressed(VK_LMENU) || pressed(VK_RMENU);
+        state.last_event = Some(Instant::now());
         self.hook = Some(hook);
         crate::applog::write("键盘钩子已安装 (进入打字状态)");
     }
 
-    /// 卸下钩子：离开打字页、窗口失焦或退出程序都走这里。
+    /// 卸下钩子：离开打字页、窗口失焦、退出程序或重装前都走这里。
+    ///
+    /// 卸载失败也要把 `self.hook` 清掉：句柄已经没用了，留着只会让 `install`
+    /// 以为钩子还在、永远不再重装。
     fn uninstall(&mut self) {
         let Some(hook) = self.hook.take() else {
             return;
         };
-        unsafe { UnhookWindowsHookEx(hook) };
-        crate::applog::write("键盘钩子已卸载 (离开打字状态)");
+        let removed = unsafe { UnhookWindowsHookEx(hook) };
+        if removed == 0 {
+            crate::applog::write(&format!(
+                "键盘钩子卸载失败 (错误 {})，丢弃句柄",
+                unsafe { GetLastError() }
+            ));
+        } else {
+            crate::applog::write("键盘钩子已卸载 (离开打字状态)");
+        }
     }
 
     /// 取走这一拍收到的按键 (取一次就清空)。
-    pub fn take(&self) -> Vec<RawKey> {
+    ///
+    /// 顺手检查钩子还活着没有：Windows 会在回调超时后悄悄卸载底层钩子，句柄还在
+    /// 但再也没有回调。这里比较「钩子多久没回调」与「系统层面最近有没有输入」，
+    /// 两者同时成立就重装；空闲时不重装，不白折腾。
+    pub fn take(&mut self) -> Vec<RawKey> {
+        self.ensure_hook_alive();
         if self.hook.is_none() {
             return Vec::new();
         }
         key_state().pending.drain(..).collect()
+    }
+
+    fn ensure_hook_alive(&mut self) {
+        if self.hook.is_none() {
+            return;
+        }
+        let silent_for = {
+            let state = key_state();
+            if !state.active {
+                return;
+            }
+            state.last_event.map(|at| at.elapsed()).unwrap_or_default()
+        };
+        if silent_for < HOOK_SILENT_BEFORE_CHECK {
+            return;
+        }
+        let Some(input_age) = last_session_input_age() else {
+            return;
+        };
+        if input_age > HOOK_RECENT_INPUT {
+            return;
+        }
+        crate::applog::write("键盘钩子长时间没有回调，按系统输入判断已失效，重新安装");
+        self.uninstall();
+        self.install();
     }
 }
 
@@ -278,12 +343,14 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: usize, lparam: isize)
 /// 记一下这一下按键：修饰键只更新状态，其余按下的键进队列 (且只在「在打」时)。
 fn record_key(vk: u16, down: bool) {
     let mut state = key_state();
+    state.last_event = Some(Instant::now());
     match vk {
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => state.ctrl = down,
         VK_LWIN | VK_RWIN => state.win = down,
+        VK_MENU | VK_LMENU | VK_RMENU => state.alt = down,
         _ => {
             if down && state.active {
-                let shortcut = state.ctrl || state.win;
+                let shortcut = state.ctrl || state.win || state.alt;
                 if state.pending.len() >= KEY_PENDING_MAX {
                     state.pending.pop_front();
                 }
@@ -296,6 +363,20 @@ fn record_key(vk: u16, down: bool) {
 /// 这个键现在按着吗 (`GetAsyncKeyState` 的高位)。
 fn pressed(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+/// 系统层面最后一次输入距今多久；`GetLastInputInfo` 失败时返回 `None`。
+fn last_session_input_age() -> Option<Duration> {
+    let mut info = LastInputInfo {
+        cb_size: size_of::<LastInputInfo>() as u32,
+        dw_time: 0,
+    };
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return None;
+    }
+    let now = unsafe { GetTickCount() };
+    // tick 计数是 32 位、约 49 天回绕一次，用 wrapping_sub 算差值。
+    Some(Duration::from_millis(now.wrapping_sub(info.dw_time) as u64))
 }
 
 /// 窗口标题：程序名 + 一个英文空格 + 版本号 (2026-10 用户要求)。
@@ -662,6 +743,8 @@ fn to_wide(text: &str) -> Vec<u16> {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OutputDebugStringW(text: *const u16);
+    fn GetLastError() -> u32;
+    fn GetTickCount() -> u32;
 }
 
 /// 往调试输出写一行：release 没有控制台，stderr 没人看得到时至少还能用 DebugView 查。
@@ -738,6 +821,28 @@ mod tests {
         }
         let mut state = key_state();
         assert_eq!(state.pending.len(), KEY_PENDING_MAX);
+        state.pending.clear();
+        state.active = false;
+    }
+
+    /// Alt+字母与 Ctrl / Win 组合一样是快捷键，不算实按键。
+    #[test]
+    fn alt_combinations_are_shortcuts() {
+        {
+            let mut state = key_state();
+            state.active = true;
+            state.ctrl = false;
+            state.win = false;
+            state.alt = false;
+            state.pending.clear();
+        }
+        record_key(VK_LMENU, true);
+        record_key(0x41, true); // Alt+A
+        record_key(0x41, false);
+        record_key(VK_LMENU, false);
+        let mut state = key_state();
+        assert_eq!(state.pending.len(), 1);
+        assert!(state.pending[0].shortcut, "Alt+字母要标成快捷键");
         state.pending.clear();
         state.active = false;
     }

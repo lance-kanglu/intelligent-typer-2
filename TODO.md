@@ -239,9 +239,9 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 `UnhookWindowsHookEx` 返回值未检查。`src/platform.rs:279-283` 的 `KeyState` 只跟踪
 Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把会话判为「已开打」。
 
-- [ ] `take()`/`set_active` 链路检测「active 但长时间无回调」→ 卸载重装；卸载失败
+- [x] `take()`/`set_active` 链路检测「active 但长时间无回调」→ 卸载重装；卸载失败
   记日志并把 `self.hook` 置回 `None`。
-- [ ] `KeyState` 增加 `alt` (VK_MENU/VK_LMENU/VK_RMENU) 并纳入 `shortcut` 判定；
+- [x] `KeyState` 增加 `alt` (VK_MENU/VK_LMENU/VK_RMENU) 并纳入 `shortcut` 判定；
   单测钉住 Alt+字母不计击键。
 
 ### 20. `build.rs` 版本号与文件说明

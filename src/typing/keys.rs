@@ -7,7 +7,7 @@
 //! `VK_PROCESSKEY`，GPUI 查 `MapVirtualKeyW` 得到 0，事件连应用层都到不了 (实测)。
 //!
 //! 不在这份账里的按键：空格、回车、Tab、Esc、方向键、功能键、编辑键 (退格单列)、
-//! 修饰键本身，以及 Ctrl / Win 组合出来的快捷键。判定规则就在 [`classify`] 里：
+//! 修饰键本身，以及 Ctrl / Win / Alt 组合出来的快捷键。判定规则就在 [`classify`] 里：
 //! 它只看这一段文字会不会真的落到屏幕上。
 
 /// 一次按键在统计里的归属。
@@ -27,8 +27,8 @@ const VK_BACK: u16 = 0x08;
 
 /// 判一下这一下按键算哪一类。
 ///
-/// `vk` 是 Windows 的虚拟键码，`shortcut` 是这一下按着 Ctrl 或 Win —— 快捷键
-/// (Ctrl+C、Win+R) 不往屏幕上输入文字，一律不计。判定按**物理键**走，不猜输入法
+/// `vk` 是 Windows 的虚拟键码，`shortcut` 是这一下按着 Ctrl / Win / Alt —— 快捷键
+/// (Ctrl+C、Win+R、Alt+字母) 不往屏幕上输入文字，一律不计。判定按**物理键**走，不猜输入法
 /// 当时拿它做什么 (所以候选翻页键 `-` / `=` / `,` / `.` 照记)。
 pub fn classify(vk: u16, shortcut: bool) -> KeyKind {
     if vk == VK_BACK {
@@ -128,7 +128,7 @@ mod tests {
         }
     }
 
-    /// 按着 Ctrl 或 Win 的组合是快捷键 (Ctrl+C、Win+R)，不是输入文字。
+    /// 按着 Ctrl / Win / Alt 的组合是快捷键 (Ctrl+C、Win+R、Alt+字母)，不是输入文字。
     #[test]
     fn shortcuts_are_ignored_even_on_letter_keys() {
         assert_eq!(classify(0x41, true), KeyKind::Other);
