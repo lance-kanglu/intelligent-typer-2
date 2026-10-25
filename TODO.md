@@ -3,7 +3,8 @@
 > 基线：`0cb6cfb`，`cargo test` 213 通过 / 4 忽略，工作区干净。
 > 范围：`src/config.rs`、`src/panels.rs`、`src/pages/{typing,settings}.rs`、`src/app.rs`、
 > `src/typing/engine.rs`，加 `README.md` 同步。
-> 用法：完成一项勾一项；四项收尾后按旧例删掉本文件 (`f4ff3f6` 就是这么做的)。
+> 用法：完成一项勾一项；全部收尾后按旧例删掉本文件 (`f4ff3f6` 就是这么做的)。
+> 第二轮 (2026-10-25)：用户追加两条修改，基线 `a725d87`，见第 5、6 条。
 
 ## 已确认的决定
 
@@ -12,6 +13,9 @@
 - 第 3 条：文章列表首尾**循环**。最后一篇按 Tab 回到第一篇，第一篇按 Shift+Tab 到最后一篇。
 - 第 4 条：**一次退格 = 末尾程序补的空白 + 它前面的那一个字**，一起删掉；按一次就真的
   退回一个字。打错字时原本就能退格，行为不变。
+- 第 5 条 (第二轮)：下划线整体再向下偏移 **1 逻辑像素**；线宽、颜色不变。
+- 第 6 条 (第二轮)：Tab / Shift+Tab 的顺序改为**跟随文章表格当前的临时列排序**
+  (还没排过序时就是文章库默认顺序)。
 
 ## 1. 快捷设置去掉「字号」与「录入区高度」
 
@@ -78,6 +82,8 @@
 
   `UnderlineStyle` 由 `gpui_kit::*` 带出 (`gpui-pre` 的 `style.rs`)，文字装饰真的会画出来，
   不必自绘。线宽 2px 是初值，抓图后按观感再调 (`font_size` 的 1/10 也能试)。
+- 注：内置下划线的纵向位置由字体度量算出，`UnderlineStyle` 没有 offset 字段，所以位置
+  改不了；第 5 条把这条线改成自绘的一层，再向下 1 逻辑像素。
 - 验收：设置页切到「下划线」后，文章区当前字词没有底色、下面有一条与未打字同色的线；
   切回「高亮」立即恢复反色；重启后设置保留；深浅色各抓一张图。**已完成**：
   `target/todo-current-word-open.png` (下拉两项)、`target/todo-underline-light.png` 与
@@ -120,6 +126,7 @@
     取下一篇，直接复用 `open_article` (它会重置录入框、写 `last_article`、状态栏提示「已载入《…》」)；
   - 顺序按文章库的默认顺序 (`src/article/mod.rs:281-288`，修改时间倒序) —— 与文章列表
     的默认顺序一致；表格列排序只是表格内的临时显示顺序，不参与。
+    **第 6 条改掉了这个口径**：现在跟随表格当前的临时列排序。
 - 验收：还没打字时按 Tab 切到下一篇、Shift+Tab 切回；打完一篇按 Tab 继续下一篇；
   最后一篇按 Tab 回到第一篇；打到一半按 Tab 什么都没发生且录入框没有插进 Tab 字符。
   **已验证**：真实按键注入下 Tab 依次载入 `(01/03)` → `(02/03)`，Shift+Tab 回到
@@ -173,6 +180,44 @@
   打错一个字后 `target/todo-bs-3-wrong.png` → `target/todo-bs-4-wrong-backspace.png`
   只删掉那个错字，普通退格没被影响。
 
+## 5. 下划线再向下偏移 1 逻辑像素
+
+背景：`HighlightStyle.underline` 画在哪由字体度量决定 —— gpui-pre 的
+`underline_y_offset(line_height, ascent, descent)` (见 `text_system.rs:58`，`line.rs:550` 调它)，
+`UnderlineStyle` 只有 `thickness` / `color` / `wavy`，**没有 offset 字段**，所以内置下划线
+挪不动。要低 1 逻辑像素只能自己画这一层。
+
+- [ ] `src/pages/typing.rs` 的 `article_text`：下划线模式不再给当前单元设
+  `HighlightStyle.underline`，文字色仍取 `palette.article_dim`；外层容器加 `.relative()`，
+  把线画成绝对定位的 2px div。
+- [ ] 位置计算沿用文章滚动那一套：`TextStyle` + 字号 + `line_height()` + 同一个
+  `wrap_width` (`article_scroll.bounds().width - 2 * ARTICLE_PAD_X`) 调一次 `shape_text`；
+  当前单元的字节区间取 `session.byte_of[pos]` 到最后一个字 `+ len_utf8`。
+- [ ] 线的 x 用 `WrappedLine` 的 `unwrapped_layout.x_for_index()` 算 (与
+  `position_for_index` 同一口径，按折行起点减去本行偏移)；y =
+  `(前面已排的行数 + 段内行号) * line_h + underline_y_offset(line_h, ascent, descent) + 1.0`；
+  跨折行的词按行切段，每段都画。
+- [ ] 首帧 `article_scroll.bounds()` 还是 0 时不画 (与自动滚动同一道门槛)，下一帧补上；
+  已经打完 (`is_finished`) 时照旧不画。
+- 验收：线的位置比原来低 1 逻辑像素 (200% 缩放下是 2 物理像素)，线宽 2px、颜色与未打到的
+  字一致；多字词跨行时每段都有线；放大抓图与改前对比。
+
+## 6. 文章切换跟随文章表格的临时列排序
+
+背景：第 3 条用的是文章库默认顺序，表格的列排序只存在 delegate 里。
+
+- [ ] `src/pages/articles.rs` 的 `ArticlesTable` 加 `pub fn ordered_ids(&self) -> Vec<String>`，
+  按 `self.rows` 当前顺序 (排序过的就是排好的) 取 id。
+- [ ] 同文件的 `sync_article_table` 改成 `pub(crate)`：还没进过文章页时 delegate 里的
+  rows 是空的，按 Tab 前必须先同步一次快照。
+- [ ] `src/app.rs` 的 `tab_switch_article`：先 `sync_article_table(self, cx)`，再用
+  `self.article_table.read(cx).delegate()` 的 `ordered_ids()` 找当前位置，循环取下一篇，
+  再 `repo.get(id)` 载入；表格没排过序时 rows 就是文章库默认顺序，行为与现状一致。
+- [ ] 单测：`ArticlesTable::ordered_ids` 按 rows 顺序返回 id (直接摆几行
+  `ArticleRow` 进去，不需要窗口)。
+- 验收：文章页点「文章名称」升序后回打字页，Tab 按标题顺序切换；换「修改时间」排序后
+  Tab 跟随新顺序；`config.last_article`、左栏标题与状态栏提示三者对得上。
+
 ## 文档同步
 
 - [x] `README.md:86`：当前字词「用主题色底高亮」补一句可切下划线；录入区 Tab 那句
@@ -220,6 +265,9 @@
 4. `feat: 打字页用 Tab 切换文章`
 5. `fix: 允许在自动空格下退格`
 6. `docs: 更新项目文档`
+7. `fix: 下划线再向下偏移 1 逻辑像素`
+8. `feat: 文章切换跟随表格排序`
+9. `docs: 更新项目文档`
 
 每条提交前跑 `cargo test` 与 `cargo check --all-targets`；改动集中在 `app.rs` 时按文件
 拆不开的部分用快照重建，保证每条提交单独都是绿的。
