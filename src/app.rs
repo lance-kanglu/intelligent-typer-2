@@ -29,7 +29,7 @@ use crate::pages::{Page, SectionScroll};
 use crate::platform::{self, KeyListener, TitlebarAppearance};
 use crate::rime::{DictStatus, RimeDict};
 use crate::theme::{self, Palette};
-use crate::typing::{HintMode, Session, classify};
+use crate::typing::{HintMode, KeyKind, Session, classify};
 use crate::ui::layout;
 use crate::ui::widgets::TextField;
 
@@ -115,6 +115,8 @@ pub struct TypingView {
     pub typed_any: bool,
     /// 最近一次真正插进录入框的空白 (自动空格补的)；退格要靠它认出「这是程序补的」。
     pub auto_filled: String,
+    /// 上一次 Esc 是「重来」，之后还没有再打字：这时再按 Esc 会把乱序重新打乱一次。
+    pub esc_restarted: bool,
     pub noted_errors: HashSet<String>,
     pub pending_unfamiliar: Vec<String>,
 }
@@ -158,6 +160,7 @@ impl TypingView {
             last_unit: String::new(),
             typed_any: false,
             auto_filled: String::new(),
+            esc_restarted: false,
             noted_errors: HashSet::new(),
             pending_unfamiliar: Vec::new(),
         }
@@ -1306,6 +1309,7 @@ impl AppView {
             .capture
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.typing.reset_measure();
+        self.typing.esc_restarted = false;
         let unit = self.current_unit();
         self.typing.last_unit = unit;
         self.refresh_activity(window, cx);
@@ -1569,6 +1573,24 @@ impl AppView {
     }
 
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 已经按过一次 Esc「重来」、之后还没打字：再按一次就把乱序重新打乱一遍，
+        // 换一个词序重练同一篇 (正常顺序没有可打乱的东西，照旧只重置)。
+        if reshuffles_on_escape(self.typing.esc_restarted, self.config.ui.order_mode)
+            && let Some(base) = self.base_article.clone()
+        {
+            self.start_practice(&base, window, cx);
+            // start_practice 会清掉标记，重新打乱之后仍然算「刚重来」。
+            self.typing.esc_restarted = true;
+            self.set_status(
+                format!(
+                    "已按「{}」重新打乱：成绩清零，回到文章开头",
+                    self.config.ui.order_mode.label()
+                ),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         if let Some(session) = self.session.as_mut() {
             session.reset();
         }
@@ -1576,6 +1598,7 @@ impl AppView {
             .capture
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.typing.reset_measure();
+        self.typing.esc_restarted = true;
         let unit = self.current_unit();
         self.typing.last_unit = unit;
         self.refresh_activity(window, cx);
@@ -1591,9 +1614,13 @@ impl AppView {
     ) {
         let text = state.read(cx).value().to_string();
         let now = Instant::now();
-        if !text.is_empty() && !self.typing.typed_any {
-            self.typing.typed_any = true;
-            self.typing.pos_since = now;
+        if !text.is_empty() {
+            // 重来之后只要上屏了一个字，下一次 Esc 就该重新「重来」而不是再打乱。
+            self.typing.esc_restarted = false;
+            if !self.typing.typed_any {
+                self.typing.typed_any = true;
+                self.typing.pos_since = now;
+            }
         }
         let hint_mode = self.hint_mode();
         let previous_pos = self
@@ -1713,8 +1740,15 @@ impl AppView {
             return;
         };
         let now = Instant::now();
+        let mut typed = false;
         for press in presses {
-            session.note_key(classify(press.vk, press.shortcut), now);
+            let kind = classify(press.vk, press.shortcut);
+            typed |= kind == KeyKind::Char;
+            session.note_key(kind, now);
+        }
+        if typed {
+            // 输入法预编辑期间文本还没上屏，只按录入框里的文字判断会漏掉「已经开打」。
+            self.typing.esc_restarted = false;
         }
         cx.notify();
     }
@@ -2964,6 +2998,13 @@ fn auto_space_backspace_range(value: &str, filled: &str) -> Option<Range<usize>>
     })
 }
 
+/// 这一次 Esc 该不该「重新乱序」：上一次 Esc 已经重来过、之后还没打字，且当前是乱序模式。
+///
+/// 正常顺序没有可打乱的东西，连按 Esc 始终只有「重来」。
+fn reshuffles_on_escape(esc_restarted: bool, order: OrderMode) -> bool {
+    esc_restarted && order != OrderMode::Normal
+}
+
 /// Tab / Shift+Tab 在文章列表里要走到的下标：走一步、到头循环。
 ///
 /// 列表里只有一篇或一篇都没有时返回 `None` —— 只有一篇时按 Tab 不该把这一篇重新
@@ -3102,7 +3143,23 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
 
 #[cfg(test)]
 mod tests {
-    use super::{adjacent_article_index, auto_space_backspace_range, startup_warning};
+    use super::{
+        adjacent_article_index, auto_space_backspace_range, reshuffles_on_escape, startup_warning,
+    };
+    use crate::article::OrderMode;
+
+    /// Esc 连按：只有「刚重来」且为乱序模式时才重新打乱，正常顺序永远只是重来。
+    #[test]
+    fn escape_reshuffles_only_after_a_restart_in_a_shuffled_mode() {
+        assert!(reshuffles_on_escape(true, OrderMode::Chars));
+        assert!(reshuffles_on_escape(true, OrderMode::Words));
+        assert!(
+            !reshuffles_on_escape(true, OrderMode::Normal),
+            "正常顺序没有可打乱的"
+        );
+        assert!(!reshuffles_on_escape(false, OrderMode::Words), "还没重来过");
+        assert!(!reshuffles_on_escape(false, OrderMode::Chars));
+    }
     use std::path::PathBuf;
 
     /// 自动空格退格要删的区间：补的空白 + 前一个字；多字节空白与没有前一个字都照顾到。

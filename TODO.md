@@ -232,20 +232,25 @@
 再按一次 Esc、且「文章字词」是简单乱序或分词乱序时，重新打乱一次 —— 换一个词序重练
 同一篇，连按可以一直换。
 
-- [ ] `src/app.rs` 的 `TypingView` 加 `esc_restarted: bool` (上一次 Esc 是重来、之后还没
+- [x] `src/app.rs` 的 `TypingView` 加 `esc_restarted: bool` (上一次 Esc 是重来、之后还没
   打字)，初始化为 false，`start_practice` 重新派生练习文本时清掉。
-- [ ] `restart`：标记为真、当前模式是乱序、且有 `base_article` 时，用 `start_practice`
+- [x] `restart`：标记为真、当前模式是乱序、且有 `base_article` 时，用 `start_practice`
   按新的随机数重新派生练习文本，状态栏提示「已按「简单乱序 / 分词乱序」重新打乱：
   成绩清零，回到文章开头」；否则走原来的重置路径。两条路径结束时都把标记置真，
   于是连按 Esc 会一直重新打乱。
-- [ ] 清标记的时机：录入框出现非空文本 (`on_capture_changed`)，以及底层键盘钩子记到
+- [x] 清标记的时机：录入框出现非空文本 (`on_capture_changed`)，以及底层键盘钩子记到
   实按键 (`drain_key_presses` 里分类为 [`KeyKind::Char`]) —— 输入法预编辑期间文本还没
   上屏，只看文本会漏掉「已经开打」。
-- [ ] 抽一个纯函数 `reshuffles_on_escape(esc_restarted, order)` 并单测：正常顺序永远
+- [x] 抽一个纯函数 `reshuffles_on_escape(esc_restarted, order)` 并单测：正常顺序永远
   false，两个乱序档只有「已重来」时才 true。
 - 验收：分词乱序下按 Esc → 状态栏「已重来」、文章顺序不变；再按 Esc → 文章换序、
   状态栏「已按「分词乱序」重新打乱」、进度归零；打一个字后再按 Esc 回到「已重来」；
-  正常顺序下连按两次 Esc 都只有「已重来」。
+  正常顺序下连按两次 Esc 都只有「已重来」。**已验证** (真按键注入)：
+  `target/todo-esc-words-1-restart.png` 第一次 Esc 文章不动、状态栏「已重来」；
+  `target/todo-esc-words-2-second.png` 第二次 Esc 整篇换序、状态栏
+  「已按「分词乱序」重新打乱：成绩清零，回到文章开头」；
+  `target/todo-esc-words-3-after-typing.png` 打一个字再按 Esc 回到「已重来」且顺序不再变；
+  `target/todo-esc-normal-2-second.png` 正常顺序连按两次都只是「已重来」。
 
 ## 文档同步
 
@@ -260,6 +265,7 @@
 - [x] `README.md:146` 自动空格段补上退格行为：退格会连同补的空格一起退回上一个字。
 - [x] `README.md` 的按键表与文章列表段：Tab 的顺序注明「跟随文章列表当前的列排序」，
   文章列表段补一句列头排序图标的用法 (降序 → 升序 → 默认)。
+- [ ] `README.md` 三处补 Esc 连按：打字页那段、按键表的 Esc 行、文章字词的「重来」说明。
 - [ ] 版本号与「更新说明」等确认后再动 (见下一条待确认)。**未做**，等你发话。
 
 ## 验证
@@ -279,6 +285,8 @@
   `target/todo-settings-light.png`。
 - [x] 第二轮 (第 5、6 条) 的门禁同样全绿：格式、Clippy 与 `cargo test` 219 通过 / 4 忽略；
   下划线与排序切换都抓图核对过 (见各条验收)。
+- [x] 第三轮 (第 7 条) 同上：格式、Clippy 与 `cargo test` 220 通过 / 4 忽略；Esc 连按用
+  真按键注入核对过 (见该条验收)。
 - [x] Tab / 退格这类必须真按键的行为：单测覆盖纯逻辑，另外用 `SetCursorPos` + `mouse_event` /
   `keybd_event` 注入真按键核对过 —— Tab 切换见 `target/todo-tab-*.png`，退格见
   `target/todo-bs-*.png`。
