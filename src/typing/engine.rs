@@ -14,6 +14,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::rime::RimeDict;
 
 use super::KeyKind;
@@ -78,21 +80,55 @@ pub enum CharState {
 /// 目标下标空间的**唯一**出口：`Session::from_lines` 与文章区逐字着色都从这里取。
 /// 两处各推一遍的话，只要过滤规则差一个字符，高亮就会整体错位。
 pub struct TargetStream {
-    /// 待打字符，剔除 `\r` / `\n` / `\t`。
+    /// 待打字符：已剔除控制字符与隐形格式字符，并做过 NFC 归一。
     pub target: Vec<char>,
-    /// 展示文本：行间以 `\n` 相连、行内剔除 `\r` / `\t`。
+    /// 展示文本：行间以 `\n` 相连、行内与 `target` 同源 (同一套清洗)。
     pub text: String,
     /// 每个目标字符在 `text` 里的字节偏移，与 `target` 等长。
     pub byte_of: Vec<usize>,
 }
 
-/// 目标字符流里保留的字符：滤掉全部控制字符 (与 `sync_from_text` 的录入侧同一口径)。
+/// 目标字符流里保留的字符：滤掉控制字符与不可见的格式字符 (与 `sync_from_text`
+/// 的录入侧同一口径)。
 ///
 /// **这是分流规则的唯一一份**：[`target_stream`] 逐字符用它，文章的字数
 /// ([`crate::article::Article::char_count`]) 也用它 —— 两边各写一遍的话，
 /// 文章卡片里那个「N 字」与打字页信息栏就会对不上。
 pub fn is_target_char(ch: char) -> bool {
-    !ch.is_control()
+    !ch.is_control() && !is_invisible(ch)
+}
+
+/// 肉眼看不见、也打不出来的格式字符 (Unicode `Cf` 与几个历史遗留空白)。
+///
+/// ZWSP、软连字符、中段 BOM、方向标记这类字符如果进了目标流，进度会永远卡在
+/// 那个位置：用户看不见它，输入法也不会替它上屏。`char::is_control` 只覆盖
+/// `Cc`，管不到 `Cf`，所以这里单独列一张表。
+fn is_invisible(ch: char) -> bool {
+    matches!(ch as u32,
+        0x00AD              // 软连字符
+        | 0x061C            // 阿拉伯字母标记
+        | 0x180E            // 蒙古文元音分隔符
+        | 0x200B..=0x200F   // ZWSP / ZWNJ / ZWJ / LRM / RLM
+        | 0x202A..=0x202E   // 方向嵌入与覆盖
+        | 0x2060..=0x2064   // word joiner 等
+        | 0x2066..=0x206F   // 方向隔离与废弃格式字符
+        | 0xFEFF            // BOM / 零宽不换行空格
+        | 0x1D173..=0x1D17A // 乐谱格式控制符
+        | 0xE0001 | 0xE0020..=0xE007F // 语言标签
+    )
+}
+
+/// 目标流与录入侧共用的文本清洗：先剔控制字符与隐形格式字符，再做 NFC 归一。
+///
+/// 顺序很重要：先删掉夹在中间的 ZWSP / 软连字符，`e` + U+0301 这类组合序列才
+/// 不会被隔开，NFC 才能把它们合成 `é`。两处共用这一个函数，输入法给出组合
+/// 形式时逐字比对才不会从那里起全部错位。
+fn normalized_text(text: &str) -> String {
+    text.chars()
+        .filter(|ch| is_target_char(*ch))
+        .collect::<String>()
+        .nfc()
+        .collect()
 }
 
 /// 从文章行拆出目标字符流。过滤规则只此一处。
@@ -104,10 +140,7 @@ pub fn target_stream(lines: &[String]) -> TargetStream {
         if li > 0 {
             text.push('\n');
         }
-        for ch in line.chars() {
-            if !is_target_char(ch) {
-                continue;
-            }
+        for ch in normalized_text(line).chars() {
             byte_of.push(text.len());
             text.push(ch);
             target.push(ch);
@@ -361,7 +394,7 @@ impl Session {
     /// 打错一个空白位置仍照常算错误位置，所以这个口径与开关无关 —— 中途切开关不会跳数。
     pub fn sync_from_text(&mut self, text: &str) {
         let now = Instant::now();
-        let typed: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        let typed: Vec<char> = normalized_text(text).chars().collect();
         let n = typed.len();
         if n > 0 {
             self.started = true;
@@ -629,6 +662,52 @@ mod tests {
         assert_eq!(s.target, stream.target);
         assert_eq!(s.text, stream.text);
         assert_eq!(s.byte_of, stream.byte_of);
+    }
+
+    /// ZWSP / 软连字符 / 中段 BOM 这类隐形字符不进目标流，否则进度会卡在一个
+    /// 打不出来的位置上。
+    #[test]
+    fn invisible_format_characters_are_not_targets() {
+        let lines = vec!["甲\u{200B}乙\u{00AD}丙\u{FEFF}丁".to_string()];
+        let stream = target_stream(&lines);
+        assert_eq!(stream.target, vec!['甲', '乙', '丙', '丁']);
+        assert_eq!(stream.text, "甲乙丙丁");
+
+        let mut s = Session::from_lines(&lines);
+        s.sync_from_text("甲");
+        assert_eq!(s.pos, 1);
+        s.sync_from_text("甲乙丙丁");
+        assert_eq!(s.pos, 4);
+        assert!(s.is_finished());
+    }
+
+    /// 文章与输入法给出不同的组合形式时按 NFC 比：`e` + U+0301 与 `é` 是同一个字。
+    #[test]
+    fn combining_forms_are_normalized_on_both_sides() {
+        // 文章是分解形式，用户输入预组合形式。
+        let mut s = Session::from_lines(&["e\u{0301}".to_string()]);
+        s.sync_from_text("\u{00E9}");
+        assert_eq!(s.states[0], CharState::Correct);
+        assert_eq!(s.pos, 1);
+        assert!(s.is_finished());
+
+        // 反过来也一样：文章预组合，输入法给分解形式。
+        let mut s = Session::from_lines(&["\u{00E9}".to_string()]);
+        s.sync_from_text("e\u{0301}");
+        assert_eq!(s.states[0], CharState::Correct);
+        assert_eq!(s.pos, 1);
+    }
+
+    #[test]
+    fn is_target_char_rejects_control_and_invisible_only() {
+        assert!(is_target_char('工'));
+        assert!(is_target_char(' '));
+        assert!(is_target_char('\u{00E9}'));
+        for ch in [
+            '\n', '\r', '\t', '\u{200B}', '\u{00AD}', '\u{FEFF}', '\u{200D}',
+        ] {
+            assert!(!is_target_char(ch), "{ch:?}");
+        }
     }
 
     fn dict_with(yaml: &str) -> Arc<RimeDict> {

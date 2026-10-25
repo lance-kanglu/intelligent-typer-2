@@ -35,6 +35,9 @@ markup5ever_rcdom = "0.3"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# NFC 归一：输入法可能给出组合形式 (`e` + U+0301)，文章里却是预组合的 `é`；
+# 逐字比对前统一成 NFC，否则从那个字起整段错位。手写 Unicode 组合表不现实。
+unicode-normalization = "0.1"
 # TLS 根证书走系统证书库 (Windows 的「受信任的根证书颁发机构」)，而不是内置的
 # webpki-roots：企业 MITM 代理或自签的内网 AI 服务把根证书装进系统就能用。
 # charset：响应头声明非 UTF-8 时按声明的字符集解码，而不是直接按 UTF-8 读。
