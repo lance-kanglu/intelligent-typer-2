@@ -212,7 +212,7 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 倒序串几乎匹配不到多字词，反向结果退化为单字、`score` 永远不优于正向 ——
 每个中文块白跑一遍 DAG+DP；个别「赢」的情形还可能切出原文没有的词片段。
 
-- [ ] 二选一：删掉 disambiguation 省掉双倍开销 (与上游 rust-cn-seg 的差异写进注释)，
+- [x] 二选一：删掉 disambiguation 省掉双倍开销 (与上游 rust-cn-seg 的差异写进注释)，
   或改按 `dict.is_word(&reversed(word))` 修正反向匹配，并补一条「反向能赢」的测试。
 
 ### 17. `drop.ps1` 递归删除的路径围栏可绕过

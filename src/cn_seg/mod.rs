@@ -2,10 +2,15 @@
 //!
 //! 本模块是 [davideuler/rust-cn-seg](https://github.com/davideuler/rust-cn-seg)
 //! 的移植 (那个项目是 MIT 许可)。词典索引、DAG 构图与最大概率路径、
-//! 未登录词的 HMM/Viterbi、数字 / 日期 / 英文等特殊模式的切分，以及正反向
-//! 双向验证的歧义消解，全部出自该项目；词典 `data/dict.txt` 与 HMM 参数
-//! `data/prob_emit.json` 也一并取自那里，数据本身源自
-//! [jieba](https://github.com/fxsjy/jieba) (MIT)。**谨向原作者致谢。**
+//! 未登录词的 HMM/Viterbi、数字 / 日期 / 英文等特殊模式的切分，全部出自该项目；
+//! 词典 `data/dict.txt` 与 HMM 参数 `data/prob_emit.json` 也一并取自那里，数据
+//! 本身源自 [jieba](https://github.com/fxsjy/jieba) (MIT)。**谨向原作者致谢。**
+//!
+//! 与上游有一处**有意的差异**：上游会把字符倒过来再跑一次 DAG + DP，按「词数越少
+//! 越好、单字越少越好」打分取更优的一侧。但倒序串在正序词典里几乎匹配不到多字词，
+//! 反向结果必然退化成单字，打分永远不优于正向 —— 每个中文块白跑一遍 DAG + DP，
+//! 个别情况下还会切出原文没有的词片段。这里只保留正向最大概率路径。以后若要做
+//! 真正的反向匹配，需要为倒序文本建独立词典，而不是复用正序词典。
 //!
 //! 上游是一个「分词 + 敏感词检测」的 HTTP 服务，本程序只用得上分词，所以只搬了
 //! `src/segmenter/` 这一部分，并做了几处改写：
@@ -30,7 +35,6 @@
 
 mod dag;
 mod dict;
-mod disambiguation;
 mod hmm;
 mod pattern;
 
@@ -115,15 +119,14 @@ fn segment_chinese(text: &str, dict: &Dictionary) -> Vec<String> {
     result
 }
 
-/// 切一段纯汉字：先 DAG + 动态规划求最大概率路径，再用双向验证消歧；
-/// 切出来但词典里查不到的多字片段是未登录词，交给 HMM 再切一次。
+/// 切一段纯汉字：先 DAG + 动态规划求最大概率路径；切出来但词典里查不到的
+/// 多字片段是未登录词，交给 HMM 再切一次。不做反向消歧，原因见模块说明。
 fn segment_cjk_block(chars: &[char], dict: &Dictionary) -> Vec<String> {
     if chars.is_empty() {
         return Vec::new();
     }
 
-    let forward = dag::dag_segment(chars, dict);
-    let segments = disambiguation::disambiguate(chars, forward, dict);
+    let segments = dag::dag_segment(chars, dict);
 
     let mut result = Vec::new();
     for (start, end) in segments {
