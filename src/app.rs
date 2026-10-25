@@ -2371,6 +2371,7 @@ impl AppView {
     fn pending_ai_row(
         window: &mut Window,
         cx: &mut Context<Self>,
+        session: u64,
         name: String,
         base_url: String,
         api_key: String,
@@ -2419,6 +2420,7 @@ impl AppView {
             })
         };
         PendingAi {
+            session,
             name,
             base_url,
             api_key,
@@ -2430,12 +2432,19 @@ impl AppView {
 
     pub fn begin_add_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.pending_ai.is_some() {
-            self.set_status("先把正在填写的那条配置处理完", cx);
+            // 正在测试的这一行还没结束：此时点「新增」只是重复点击，不是新开一行。
+            if self.settings.testing_ai.is_some() {
+                self.set_status("接口测试中，请稍候", cx);
+            } else {
+                self.set_status("先把正在填写的那条配置处理完", cx);
+            }
             return;
         }
+        let session = self.settings.next_ai_session();
         self.settings.pending_ai = Some(Self::pending_ai_row(
             window,
             cx,
+            session,
             String::new(),
             String::new(),
             String::new(),
@@ -2459,9 +2468,11 @@ impl AppView {
             index += 1;
             copy_name = format!("{} {index}", provider.name);
         }
+        let session = self.settings.next_ai_session();
         self.settings.pending_ai = Some(Self::pending_ai_row(
             window,
             cx,
+            session,
             copy_name,
             provider.base_url,
             provider.api_key,
@@ -2478,7 +2489,17 @@ impl AppView {
     }
 
     pub fn cancel_add_ai(&mut self, cx: &mut Context<Self>) {
+        // 取消的这一行如果正在测试，把测试状态一并清掉：迟到的结果会因会话号对不上
+        // 被丢弃，用户马上就能新开一行并重新测试。
+        let session = self
+            .settings
+            .pending_ai
+            .as_ref()
+            .map(|pending| pending.session);
         self.settings.pending_ai = None;
+        if session.is_some() && self.settings.testing_ai == session {
+            self.settings.testing_ai = None;
+        }
         self.settings.pending_ai_error = None;
         self.set_status("已取消新增配置", cx);
         cx.notify();
@@ -2531,7 +2552,8 @@ impl AppView {
     /// 兼容不支持 `/models` 的 OpenAI 兼容服务：测试按钮还在，失败只显示在
     /// AI 配置区里，不会挡住保存。
     pub fn save_pending_ai(&mut self, cx: &mut Context<Self>) {
-        if self.settings.testing_ai {
+        if self.settings.testing_ai.is_some() {
+            self.set_status("接口测试中，测试结束后再保存", cx);
             return;
         }
         let provider = match self.pending_ai_provider(cx) {
@@ -2549,7 +2571,8 @@ impl AppView {
     }
 
     pub fn test_and_add_ai(&mut self, cx: &mut Context<Self>) {
-        if self.settings.testing_ai {
+        if self.settings.testing_ai.is_some() {
+            self.set_status("接口测试中，请稍候", cx);
             return;
         }
         let provider = match self.pending_ai_provider(cx) {
@@ -2560,7 +2583,15 @@ impl AppView {
                 return;
             }
         };
-        self.settings.testing_ai = true;
+        let Some(session) = self
+            .settings
+            .pending_ai
+            .as_ref()
+            .map(|pending| pending.session)
+        else {
+            return;
+        };
+        self.settings.testing_ai = Some(session);
         self.settings.pending_ai_error = None;
         self.set_status("正在测试接口…", cx);
         let test = provider.clone();
@@ -2568,14 +2599,48 @@ impl AppView {
             cx,
             move || crate::ai::fetch_models(&test),
             move |this, result, _window, cx| {
-                this.settings.testing_ai = false;
+                // 只有「发起测试的那一行 + 发起测试的那一次」才收结果。测试在途时
+                // 取消再新开一行、或者又点了一次测试，旧请求回来时会话号就对不上。
+                let current = this.settings.pending_ai.as_ref().map(|pending| {
+                    (
+                        pending.session,
+                        AiProvider {
+                            name: pending.name.text(cx).trim().to_string(),
+                            base_url: pending.base_url.text(cx).trim().to_string(),
+                            api_key: pending.api_key.text(cx).trim().to_string(),
+                        },
+                    )
+                });
+                let applies = ai_test_result_applies(
+                    session,
+                    this.settings.testing_ai,
+                    current.as_ref().map(|(row, fields)| (*row, fields)),
+                    &provider,
+                );
+                // 有更晚的一次测试在跑：这次的结果连状态都不该碰。
+                if this
+                    .settings
+                    .testing_ai
+                    .is_some_and(|active| active != session)
+                {
+                    return;
+                }
+                if this.settings.testing_ai == Some(session) {
+                    this.settings.testing_ai = None;
+                }
+                if !applies {
+                    this.settings.pending_ai_error = None;
+                    let message = match &current {
+                        None => "测试结果已过期：这一行已被取消",
+                        Some((row, _)) if *row != session => "测试结果已过期：已经换了新的一行",
+                        Some(_) => "测试结果已过期：测试期间配置被修改，请重新测试",
+                    };
+                    this.set_status(message, cx);
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(models) => {
-                        // 测试期间用户点了「取消」：结果丢掉，不偷偷加配置。
-                        if this.settings.pending_ai.is_none() {
-                            cx.notify();
-                            return;
-                        }
                         let count = models.len();
                         let name = provider.name.clone();
                         this.commit_pending_ai(provider, Some(models), cx);
@@ -2983,6 +3048,20 @@ impl Render for AppView {
     }
 }
 
+/// 一次接口测试的结果能不能落到当前这一行：会话号相同，且三个字段在测试期间没改过。
+///
+/// 只看 `pending_ai.is_none()` 不够：测试在途时取消再新增，旧结果回来时会看到新的
+/// 一行并把点击时的旧字段提交进去；测试期间编辑字段同样会被旧值回滚。
+fn ai_test_result_applies(
+    session: u64,
+    testing: Option<u64>,
+    pending: Option<(u64, &AiProvider)>,
+    tested: &AiProvider,
+) -> bool {
+    testing == Some(session)
+        && pending.is_some_and(|(row, fields)| row == session && fields == tested)
+}
+
 /// 自动空格下按一次退格要删掉的字节区间：末尾程序补的空白 + 它前面的那一个字符。
 ///
 /// `filled` 是最近一次真正插进录入框的空白；它已经不在 `value` 末尾 (用户又打了字，
@@ -3144,9 +3223,11 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
 #[cfg(test)]
 mod tests {
     use super::{
-        adjacent_article_index, auto_space_backspace_range, reshuffles_on_escape, startup_warning,
+        adjacent_article_index, ai_test_result_applies, auto_space_backspace_range,
+        reshuffles_on_escape, startup_warning,
     };
     use crate::article::OrderMode;
+    use crate::config::AiProvider;
 
     /// Esc 连按：只有「刚重来」且为乱序模式时才重新打乱，正常顺序永远只是重来。
     #[test]
@@ -3275,5 +3356,52 @@ mod tests {
         assert!(text.contains("f2.json"), "{text}");
         assert!(!text.contains("f3.json"), "只点名前三个：{text}");
         assert!(text.ends_with('等'), "还有更多时要带「等」：{text}");
+    }
+
+    fn ai_provider() -> AiProvider {
+        AiProvider {
+            name: "本地".into(),
+            base_url: "https://api.example.com".into(),
+            api_key: "key".into(),
+        }
+    }
+
+    /// 接口测试的结果只落到「发起测试的那一行」：取消、新开一行、测试期间改字段，
+    /// 旧结果都必须丢弃，否则新行会被旧值吞掉或回滚。
+    #[test]
+    fn ai_test_results_only_apply_to_the_same_unchanged_row() {
+        let tested = ai_provider();
+        // 同一行、字段没改、测试仍是这一次：收下。
+        assert!(ai_test_result_applies(
+            1,
+            Some(1),
+            Some((1, &tested)),
+            &tested
+        ));
+
+        // 测试在途时取消：行没了，结果是过期的。
+        assert!(!ai_test_result_applies(1, None, None, &tested));
+
+        // 取消后又新开一行 (字段可以完全一样)：会话号不同，不能落进新行。
+        let new_row = ai_provider();
+        assert!(!ai_test_result_applies(
+            1,
+            Some(2),
+            Some((2, &new_row)),
+            &tested
+        ));
+
+        // 同一行在测试期间改了字段：提交旧值就是回滚，结果作废。
+        let edited = AiProvider {
+            name: "本地".into(),
+            api_key: "new-key".into(),
+            ..tested.clone()
+        };
+        assert!(!ai_test_result_applies(
+            1,
+            Some(1),
+            Some((1, &edited)),
+            &tested
+        ));
     }
 }

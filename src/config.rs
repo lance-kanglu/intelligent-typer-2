@@ -103,7 +103,7 @@ impl FontTier {
 }
 
 /// OpenAI 兼容接口的一份配置 (设置页「AI 配置」里的一条)。
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiProvider {
     pub name: String,
     pub base_url: String,

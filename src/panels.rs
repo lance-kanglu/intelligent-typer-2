@@ -634,7 +634,10 @@ pub struct SettingsPanel {
     pub pending_ai: Option<PendingAi>,
     /// 「新增配置」那一行的校验 / 测试失败信息：只显示在 AI 配置区，不写全局状态栏。
     pub pending_ai_error: Option<SharedString>,
-    pub testing_ai: bool,
+    /// 正在做接口测试的那一行会话号；`None` 表示空闲。
+    pub testing_ai: Option<u64>,
+    /// 「新增配置」的会话号发号器：测试结果只落到发起测试的那一行。
+    ai_session_seq: u64,
     pub open_config: Entity<GradientButton>,
     pub copy_config: Entity<GradientButton>,
     pub open_articles: Entity<GradientButton>,
@@ -648,6 +651,12 @@ pub struct SettingsPanel {
 }
 
 impl SettingsPanel {
+    /// 新开一行待添加配置时发一个会话号：测试回调只认这个号。
+    pub fn next_ai_session(&mut self) -> u64 {
+        self.ai_session_seq += 1;
+        self.ai_session_seq
+    }
+
     pub(crate) fn new(
         window: &mut Window,
         cx: &mut Context<AppView>,
@@ -808,7 +817,8 @@ impl SettingsPanel {
             prompt,
             pending_ai: None,
             pending_ai_error: None,
-            testing_ai: false,
+            testing_ai: None,
+            ai_session_seq: 0,
             open_config,
             copy_config,
             open_articles,

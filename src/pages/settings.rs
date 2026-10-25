@@ -31,6 +31,8 @@ const AI_TABLE_EMPTY_ROWS: usize = 1;
 
 /// 「新增配置」正在填写的那一行。
 pub struct PendingAi {
+    /// 这一行的会话号：测试回调只认发起测试的那一行，期间取消或新开一行都会让它过期。
+    pub session: u64,
     pub name: crate::ui::widgets::TextField,
     pub base_url: crate::ui::widgets::TextField,
     pub api_key: crate::ui::widgets::TextField,
