@@ -274,7 +274,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
   O(n²)：改记首/尾非空下标后 `drain`/`truncate`。
 - [x] `src/article/mod.rs:694-699` 的 `is_ordered_list_item("2.5 版本")` 会把正文当列表剥掉：
   要求序号后紧跟空白才命中，且最多剥一层。
-- [ ] `src/rime/dict.rs:345-352` 的 `decode_text` 补 UTF-16 BOM 识别；GBK 兜底
+- [x] `src/rime/dict.rs:345-352` 的 `decode_text` 补 UTF-16 BOM 识别；GBK 兜底
   `had_errors` 时给「疑似编码不对」的加载警告。
 - [ ] `src/rime/dict.rs:578-590` 的 `parse_plain_table` 按空格切列会截断含空格词组：
   优先按首个 Tab/逗号切两列，无 Tab 才退回按空格。

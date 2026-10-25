@@ -350,14 +350,44 @@ fn is_cjk_or_common(ch: char) -> bool {
     matches!(ch as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F)
 }
 
-/// 读取文本并处理编码：优先 UTF-8，失败则退回 GBK，同时去掉 BOM。
+/// 读取文本并处理编码：UTF-8 / UTF-16 BOM 优先，失败则退回 GBK。
+///
+/// GBK 兜底解码出现替换字符时写一条警告：码表既不是 UTF-8 也不像合法 GBK，
+/// 多半是别的编码或文件已经损坏，继续按 GBK 读下去只会得到乱码。
 pub fn decode_text(raw: &[u8]) -> String {
     let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    if let Some(rest) = raw.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(rest, true);
+    }
+    if let Some(rest) = raw.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(rest, false);
+    }
     if let Ok(text) = std::str::from_utf8(raw) {
         return text.to_string();
     }
-    let (text, _, _) = encoding_rs::GBK.decode(raw);
+    let (text, _, had_errors) = encoding_rs::GBK.decode(raw);
+    if had_errors {
+        crate::applog::write(
+            "[警告] 码表文本既不是 UTF-8 也不像合法的 GBK，按 GBK 解码时出现替换字符，疑似编码不对",
+        );
+    }
     text.into_owned()
+}
+
+/// UTF-16 字节串 → String (已去掉 BOM)。末尾落单的字节补一个替换字符。
+fn decode_utf16(raw: &[u8], little_endian: bool) -> String {
+    let mut units = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.chunks_exact(2) {
+        units.push(if little_endian {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        });
+    }
+    if raw.len() % 2 != 0 {
+        units.push(0xFFFD);
+    }
+    String::from_utf16_lossy(&units)
 }
 
 /// 解析 `*.dict.yaml` 文本：文档头提供列位声明，正文按列位解析。
@@ -606,6 +636,32 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "---\nname: demo\ncolumns:\n  - code\n  - text\n...\n\na\t工\naa\t式\naaa\t工\naaaa\t工\naaad\t工期\nadwe\t期\n";
+
+    /// 三种 BOM：UTF-8 直读，UTF-16 LE / BE 按 16 位单元组装。
+    #[test]
+    fn decode_text_handles_utf8_and_utf16_boms() {
+        assert_eq!(decode_text(&[0xEF, 0xBB, 0xBF, 0xE5, 0xB7, 0xA5]), "工");
+
+        let mut le = vec![0xFF, 0xFE];
+        for unit in "工期".encode_utf16() {
+            le.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(decode_text(&le), "工期");
+
+        let mut be = vec![0xFE, 0xFF];
+        for unit in "工期".encode_utf16() {
+            be.extend_from_slice(&unit.to_be_bytes());
+        }
+        assert_eq!(decode_text(&be), "工期");
+    }
+
+    /// 没有 BOM 的 GBK 码表照旧能读 (UTF-8 解析失败后退回 GBK)。
+    #[test]
+    fn decode_text_falls_back_to_gbk() {
+        let (gbk, _, had_errors) = encoding_rs::GBK.encode("工期");
+        assert!(!had_errors);
+        assert_eq!(decode_text(&gbk), "工期");
+    }
 
     #[test]
     fn parses_rime_dict_yaml_header_and_body() {
