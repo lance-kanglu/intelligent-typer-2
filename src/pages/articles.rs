@@ -587,10 +587,16 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
         .when(app.ai.manual_model, |this| {
             this.child(app.ai.model_input.field.clone())
         });
-    let generate = if has_provider {
+    // 生成期间「生成」不可用，右侧的「中止」换成启用版；结束后两者都回默认。
+    let generate = if has_provider && !app.ai.generating {
         app.generate_button.clone()
     } else {
         app.generate_button_disabled.clone()
+    };
+    let abort = if app.ai.generating {
+        app.abort_button.clone()
+    } else {
+        app.abort_button_disabled.clone()
     };
     let manual_check = if has_provider {
         app.ai.manual_check.clone()
@@ -685,29 +691,15 @@ fn ai_section(app: &AppView, palette: Palette, quarter: Pixels, has_provider: bo
                 .child(app.ai.prompt.field.clone()),
         )
         .child(
+            // 「生成」贴左缘、「中止」贴右缘，中间留白由 justify_between 撑开。
             h_flex()
                 .w_full()
                 .items_center()
+                .justify_between()
                 .gap(px(12.))
                 .mt(px(BLOCK_GAP))
                 .child(generate)
-                .when(app.ai.generating, |this| {
-                    this.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().text_xs().text_color(palette.muted).child(
-                                if app.ai.cancel_requested {
-                                    "正在取消…"
-                                } else {
-                                    "正在生成…"
-                                },
-                            ))
-                            .when(!app.ai.cancel_requested, |this| {
-                                this.child(app.cancel_generate_button.clone())
-                            }),
-                    )
-                }),
+                .child(abort),
         )
         .into_any_element()
 }

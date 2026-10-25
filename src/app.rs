@@ -294,8 +294,10 @@ pub struct AppView {
     pub dialog_confirm: Entity<GradientButton>,
     pub dialog_confirm_disabled: Entity<GradientButton>,
     pub dialog_cancel: Entity<GradientButton>,
-    /// AI 生成期间出现的「取消」：用户点它就置位取消标记。
-    pub cancel_generate_button: Entity<GradientButton>,
+    /// 「中止」：生成期间启用，点它置位取消标记；生成结束后换回禁用版。
+    pub abort_button: Entity<GradientButton>,
+    /// 「中止」的禁用版：平时顶上，只显示、不接操作。
+    pub abort_button_disabled: Entity<GradientButton>,
     /// 与在途的 AI 请求共享的取消标记。
     pub(crate) ai_cancel: Arc<AtomicBool>,
     pub(crate) dialog_sub: Option<Subscription>,
@@ -320,7 +322,8 @@ struct ActionButtons {
     dialog_confirm: Entity<GradientButton>,
     dialog_confirm_disabled: Entity<GradientButton>,
     dialog_cancel: Entity<GradientButton>,
-    cancel_generate: Entity<GradientButton>,
+    abort_generate: Entity<GradientButton>,
+    abort_generate_disabled: Entity<GradientButton>,
 }
 
 /// `AppView::new` 里按页面拆出的面板状态。
@@ -556,17 +559,19 @@ fn build_buttons(weak: WeakEntity<AppView>, cx: &mut Context<AppView>) -> Action
     let dialog_cancel = sk_button(cx, weak.clone(), "取消", |this, window, cx| {
         this.close_dialog(window, cx)
     });
-    let cancel_generate = {
+    // 「中止」只在生成期间可用：渲染时按 `ai.generating` 在启用 / 禁用两枚之间切换。
+    let abort_generate = {
         let weak = weak.clone();
         cx.new(|_| {
             GradientButton::new()
-                .label("取消生成")
+                .label("中止")
                 .on_click(move |_, _, cx| {
                     weak.update(cx, |this, cx| this.cancel_ai_generation(cx))
                         .ok();
                 })
         })
     };
+    let abort_generate_disabled = cx.new(|_| GradientButton::new().label("中止").disabled(true));
     let dialog_confirm_disabled =
         cx.new(|_| GradientButton::new().primary().label("确定").disabled(true));
     let dialog_confirm = {
@@ -601,7 +606,8 @@ fn build_buttons(weak: WeakEntity<AppView>, cx: &mut Context<AppView>) -> Action
         dialog_confirm,
         dialog_confirm_disabled,
         dialog_cancel,
-        cancel_generate,
+        abort_generate,
+        abort_generate_disabled,
     }
 }
 
@@ -682,7 +688,8 @@ impl AppView {
             dialog_confirm,
             dialog_confirm_disabled,
             dialog_cancel,
-            cancel_generate: cancel_generate_button,
+            abort_generate,
+            abort_generate_disabled,
         } = build_buttons(weak.clone(), cx);
         let PanelViews {
             typing,
@@ -776,7 +783,8 @@ impl AppView {
             dialog_confirm,
             dialog_confirm_disabled,
             dialog_cancel,
-            cancel_generate_button,
+            abort_button: abort_generate,
+            abort_button_disabled: abort_generate_disabled,
             ai_cancel: Arc::new(AtomicBool::new(false)),
             dialog_sub: None,
             _tasks: Vec::new(),
@@ -2211,7 +2219,7 @@ impl AppView {
         }
     }
 
-    /// 用户点「取消生成」：置位共享标记，界面显示「正在取消…」。
+    /// 用户点「中止」：置位共享标记，进度提示全部交给状态栏。
     ///
     /// 在途的 HTTP 请求本身打不断，但后台线程会在下一次检查标记时退出，
     /// 界面不必等到请求超时 (最多 180s) 才恢复。
