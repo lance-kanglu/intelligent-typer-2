@@ -603,24 +603,29 @@ fn file_stem_name(path: &Path) -> String {
         .unwrap_or_else(|| "code_table".to_string())
 }
 
-/// 解析形如 `code<TAB>text[<TAB>weight]` 的正文，Tab / 空格 / 逗号均可作分隔符。
+/// 解析形如 `code<TAB>text[<TAB>weight]` 的正文。
+///
+/// 分隔符优先级：先按首个 Tab / 逗号切成两列 (文字里允许有空格)，两者都没有时
+/// 才退回按空白切一次，余下整段仍算文字 —— 否则「aaad<TAB>工 期」这种含空格的
+/// 词组会被空格切碎，只剩第一个字。
 pub fn parse_plain_table(text: &str) -> Vec<CodeEntry> {
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = line.trim_end_matches(['\r', '\n']);
+        let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if line.starts_with("---") || line.starts_with("...") {
             continue;
         }
-        let mut parts = line.split(['\t', ' ', ',']).filter(|p| !p.is_empty());
-        let Some(code) = parts.next() else { continue };
-        let Some(word) = parts.next() else { continue };
-        if code.is_empty() || word.is_empty() {
-            continue;
-        }
-        if code.chars().any(|c| c.is_whitespace()) {
+        let (code, word) = match line.split_once(['\t', ',']) {
+            Some((code, word)) => (code.trim(), word.trim()),
+            None => match line.split_once(char::is_whitespace) {
+                Some((code, rest)) => (code.trim(), rest.trim()),
+                None => continue,
+            },
+        };
+        if code.is_empty() || word.is_empty() || code.chars().any(char::is_whitespace) {
             continue;
         }
         out.push(CodeEntry {
@@ -699,6 +704,17 @@ mod tests {
         // `# b\tB` 在标记之后按正文解析。
         assert_eq!(entries[1].code.as_ref(), "# b");
         assert_eq!(entries[1].text.as_ref(), "B");
+    }
+
+    /// 散表的文字列可以带空格：优先 Tab / 逗号切两列，不能按空格切碎词组。
+    #[test]
+    fn plain_table_keeps_spaces_inside_the_text_column() {
+        let entries = parse_plain_table("aaad 工 期\nbbbb\t春 风\ncccc,恭 喜\n  # 注释\n");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].code.as_ref(), "aaad");
+        assert_eq!(entries[0].text.as_ref(), "工 期");
+        assert_eq!(entries[1].text.as_ref(), "春 风");
+        assert_eq!(entries[2].text.as_ref(), "恭 喜");
     }
 
     /// 散表按逗号分隔也要能解析，不只是 Tab 与空格。

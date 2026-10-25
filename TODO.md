@@ -276,7 +276,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
   要求序号后紧跟空白才命中，且最多剥一层。
 - [x] `src/rime/dict.rs:345-352` 的 `decode_text` 补 UTF-16 BOM 识别；GBK 兜底
   `had_errors` 时给「疑似编码不对」的加载警告。
-- [ ] `src/rime/dict.rs:578-590` 的 `parse_plain_table` 按空格切列会截断含空格词组：
+- [x] `src/rime/dict.rs:578-590` 的 `parse_plain_table` 按空格切列会截断含空格词组：
   优先按首个 Tab/逗号切两列，无 Tab 才退回按空格。
 - [ ] `src/main.rs:42-44` 与 `src/app.rs:615-626` 各自 resolve 数据目录、失败静默回退
   `"."`：resolve 只做一次往下传，失败弹窗/写 stderr 而不是默默换目录。
