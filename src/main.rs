@@ -6,6 +6,8 @@
 //! - [`article`]：练习文章的导入、统计、持久化与「不熟字词」
 //! - [`cn_seg`]：中文分词，供「分词」按钮使用
 //! - [`ai`]：调用 OpenAI 兼容接口生成练习文章
+//! - [`ai_config`]：AI 配置的增删改与 `/models` 缓存
+//! - [`import`]：多文件导入的批次状态机
 //! - [`online`]：调用本地词典服务查询当前字词的解释
 //! - [`config`]：配置、数据目录与 AI 配置
 //! - [`app`] / [`pages`] / [`theme`]：GPUI 界面
@@ -19,6 +21,7 @@
 compile_error!("智能跟打器只支持 Windows target：src/platform.rs 直接调用 Win32 API。");
 
 mod ai;
+mod ai_config;
 mod app;
 mod applog;
 mod article;
@@ -26,6 +29,7 @@ mod cn_seg;
 mod config;
 mod fsutil;
 mod icon_toggle;
+mod import;
 mod online;
 mod pages;
 mod panels;
