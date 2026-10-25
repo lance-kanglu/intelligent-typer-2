@@ -178,9 +178,9 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 「与打字目标流的口径一致」，但 `target_stream` 剔的是全部控制字符 (含行内 `\t`) ——
 含制表符的文章，打字页「字符数 (换行除外)」大于实际可打字符数，进度与字数对不上。
 
-- [ ] `char_count_without_newlines` 复用 `is_target_char` 过滤 (或统计 `target_stream` 长度)，
+- [x] `char_count_without_newlines` 复用 `is_target_char` 过滤 (或统计 `target_stream` 长度)，
   修正文档注释。
-- [ ] 单测：含 `\t` 与控制字符的文章，字数与目标流长度一致。
+- [x] 单测：含 `\t` 与控制字符的文章，字数与目标流长度一致。
 
 ### 14. AI 请求：永久性错误也重试，取消不终止
 

@@ -92,12 +92,15 @@ impl Article {
         self.content.chars().count()
     }
 
-    /// 可打字符数：换行除外，空格照算 —— 与打字目标流的口径一致。
+    /// 可打字符数：直接数打字目标流的长度，空格照算。
+    ///
+    /// 目标流会剔除全部控制字符 (含行内 `\t`)、隐形格式字符并做 NFC 归一，
+    /// 所以这里不能再简单剔 `\n` / `\r` —— 否则含制表符或组合字符的文章，
+    /// 「字符数」会大于真正要打的字数，进度与字数对不上。
     pub fn char_count_without_newlines(&self) -> usize {
-        self.content
-            .chars()
-            .filter(|ch| !matches!(ch, '\n' | '\r'))
-            .count()
+        crate::typing::engine::target_stream(&self.lines())
+            .target
+            .len()
     }
 
     /// 字词数：中文记字 (汉字 / 假名 / 谚文各算一个)，西文记词 (连续的字母数字
@@ -162,7 +165,7 @@ impl Article {
 /// [`ArticleStats::compute`] 即可，render 只读缓存。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ArticleStats {
-    /// 可打字符数 (换行除外，空格照算)。
+    /// 可打字符数 (与目标流等长，空格照算)。
     pub chars: usize,
     pub words: usize,
     pub paragraphs: usize,
@@ -1050,6 +1053,27 @@ mod tests {
             article.char_count_without_newlines(),
             5,
             "只去掉换行，空格照算"
+        );
+    }
+
+    /// 字数口径必须与目标流一致：制表符、隐形字符与组合形式都按「真正要打的字」算。
+    #[test]
+    fn char_count_without_newlines_matches_the_target_stream() {
+        let article = Article::new(
+            "t",
+            "甲\t乙\u{200B}丙\n丁 e\u{0301}",
+            ArticleSource::Imported,
+        );
+        let stream = crate::typing::engine::target_stream(&article.lines());
+        assert_eq!(article.char_count_without_newlines(), stream.target.len());
+        assert_eq!(
+            article.char_count_without_newlines(),
+            6,
+            "甲 乙 丙 丁 空格 é；制表符与 ZWSP 不算，组合序列归一成一个字"
+        );
+        assert!(
+            article.char_count() > article.char_count_without_newlines(),
+            "带换行的总字符数仍然更多"
         );
     }
 

@@ -187,7 +187,7 @@ fn article_info_section(app: &AppView, palette: Palette) -> AnyElement {
         .child(panel_title("文章信息", palette))
         .child(info_row("标题", article.title.clone(), palette, false))
         .child(info_row(
-            "字符数 (换行除外)",
+            "字符数 (可打)",
             format!("{}", stats.chars),
             palette,
             false,
