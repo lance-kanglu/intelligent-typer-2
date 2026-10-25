@@ -251,8 +251,8 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
 (`build.ps1:125` 的自检正是在兜这个)；`build.rs:21` 的 `FileDescription` 硬编码
 「智能跟打器 v2」，升 3.x 时会与 ProductVersion 脱节。
 
-- [ ] 改运行时 `std::env::var("CARGO_PKG_VERSION")`；`FileDescription` 由主版本号拼出。
-- [ ] `build.rs:93-108` 的 `GetModuleHandleW` 挪到 `kernel32` extern 块 (现在写在
+- [x] 改运行时 `std::env::var("CARGO_PKG_VERSION")`；`FileDescription` 由主版本号拼出。
+- [x] `build.rs:93-108` 的 `GetModuleHandleW` 挪到 `kernel32` extern 块 (现在写在
   `user32` 块里纯属侥幸能链)。
 
 ### 21. 死条件、重复校验与注释漂移

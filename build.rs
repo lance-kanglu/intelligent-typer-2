@@ -13,25 +13,31 @@ fn main() {
         println!("cargo:rerun-if-changed=icon.ico");
         // 版本号变了要重新生成资源，否则 exe 里还是上一版的版本信息。
         println!("cargo:rerun-if-changed=Cargo.toml");
-        let version = env!("CARGO_PKG_VERSION");
+        // 用运行时环境变量而不是 `env!`：Cargo.toml 版本变了，Cargo 只会重跑
+        // 构建脚本、未必重编译它；`env!` 会把上一次编译时的旧版本烧进 build.exe。
+        let version =
+            std::env::var("CARGO_PKG_VERSION").expect("Cargo 会为构建脚本注入 CARGO_PKG_VERSION");
+        // 文件说明跟着主版本走 (智能跟打器 v2)，升到 3.x 时不用再回来改常量。
+        let major = version.split('.').next().unwrap_or("0");
+        let description = format!("智能跟打器 v{major}");
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon("icon.ico")
             .set("ProductName", "智能跟打器")
-            .set("FileDescription", "智能跟打器 v2")
+            .set("FileDescription", &description)
             .set("CompanyName", "Lance Kànglù")
             .set("LegalCopyright", "Copyright (c) 2026 Lance Kànglù")
-            .set("FileVersion", version)
-            .set("ProductVersion", version)
+            .set("FileVersion", &version)
+            .set("ProductVersion", &version)
             .set("OriginalFilename", "IntelligentTyper2.exe")
             .set("InternalName", "IntelligentTyper2")
             .set_version_info(
                 winresource::VersionInfo::FILEVERSION,
-                version_words(version),
+                version_words(&version),
             )
             .set_version_info(
                 winresource::VersionInfo::PRODUCTVERSION,
-                version_words(version),
+                version_words(&version),
             );
         if let Err(err) = resource.compile() {
             // 资源编译失败必须让构建失败：静默产出没有图标与版本信息的 exe，

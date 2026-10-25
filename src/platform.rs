@@ -115,7 +115,6 @@ unsafe extern "system" {
         wparam: usize,
         lparam: isize,
     ) -> isize;
-    fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
     fn GetAsyncKeyState(vk: i32) -> i16;
     fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
     fn MessageBoxW(
@@ -745,6 +744,8 @@ unsafe extern "system" {
     fn OutputDebugStringW(text: *const u16);
     fn GetLastError() -> u32;
     fn GetTickCount() -> u32;
+    /// 模块句柄属于 kernel32；原先写在 user32 块里只是侥幸能链上。
+    fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
 }
 
 /// 往调试输出写一行：release 没有控制台，stderr 没人看得到时至少还能用 DebugView 查。
