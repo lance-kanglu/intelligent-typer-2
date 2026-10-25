@@ -3,6 +3,7 @@
 //! 这里只放「持有哪些控件、怎么从配置同步」的状态与构造；触发动作的方法仍挂在
 //! [`AppView`] 上，从 app.rs 拆出来是为了让那个文件只留跨域的核心。
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -551,6 +552,9 @@ pub struct QuickSettings {
     pub order: Entity<ChoiceRadioGroup>,
     pub hint: Entity<ChoiceRadioGroup>,
     pub auto_space: Entity<ChoiceRadioGroup>,
+    /// 上一次同步过的三项配置：面板开着时每帧都会调 `sync`，配置没变就不再
+    /// 逐个 `update` 控件。
+    synced: Cell<Option<(OrderMode, HintMode, AutoSpaceMode)>>,
 }
 
 impl QuickSettings {
@@ -628,10 +632,20 @@ impl QuickSettings {
             order,
             hint,
             auto_space,
+            synced: Cell::new(Some((
+                config.ui.order_mode,
+                config.ui.hint_mode,
+                config.ui.auto_space,
+            ))),
         }
     }
 
     pub(crate) fn sync(&self, ui: &UiConfig, cx: &mut App) {
+        let current = (ui.order_mode, ui.hint_mode, ui.auto_space);
+        if self.synced.get() == Some(current) {
+            return;
+        }
+        self.synced.set(Some(current));
         let order = option_index(&OrderMode::all(), &ui.order_mode, 0);
         let hint = option_index(&HintMode::all(), &ui.hint_mode, 0);
         let auto_space = option_index(&AutoSpaceMode::all(), &ui.auto_space, 0);

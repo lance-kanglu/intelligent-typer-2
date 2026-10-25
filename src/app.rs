@@ -116,6 +116,8 @@ pub struct TypingView {
     pub overscroll_rows: usize,
     pub pos_since: Instant,
     pub last_unit: String,
+    /// 上一次推给进度条的百分比；没变就不再调 `set_value`。
+    pub(crate) last_progress: f32,
     /// 这一轮是否已经有过输入：第一个字的时间从真正开始打字算，而不是从载入文章算。
     pub typed_any: bool,
     /// 最近一次真正插进录入框的空白 (自动空格补的)；退格要靠它认出「这是程序补的」。
@@ -163,6 +165,7 @@ impl TypingView {
             overscroll_rows: 1,
             pos_since: Instant::now(),
             last_unit: String::new(),
+            last_progress: -1.0,
             typed_any: false,
             auto_filled: String::new(),
             esc_restarted: false,
@@ -175,6 +178,7 @@ impl TypingView {
         self.scroll_key = None;
         self.pos_since = Instant::now();
         self.last_unit.clear();
+        self.last_progress = -1.0;
         self.typed_any = false;
         self.auto_filled.clear();
         self.noted_errors.clear();

@@ -285,7 +285,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
 - [x] `src/app.rs:1704-1732` 打字页失焦就抢焦点：鼠标划选文章会被打断，
   改为只在「上次交互是键盘」或面板全关时 refocus。
 - [x] `src/pages/typing.rs:253-264` 每帧 `split_whitespace` 收集不熟词：载入时缓存快照。
-- [ ] `src/online.rs`/`src/panels.rs` 释义与渲染处若干 `set_*` 每帧无条件同步：
+- [x] `src/online.rs`/`src/panels.rs` 释义与渲染处若干 `set_*` 每帧无条件同步：
   先比较旧值、变了才 `update`。
 
 ### 23. 结构与测试盲区

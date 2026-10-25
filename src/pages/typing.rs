@@ -782,8 +782,12 @@ fn right_column(app: &mut AppView, cx: &mut Context<AppView>) -> AnyElement {
     }
     // 进度不走文字行，交给库里的 6px 进度条；没开始打字时停在 0%。
     let percent = metrics.map(|m| m.progress * 100.0).unwrap_or(0.0);
-    app.progress
-        .update(cx, |bar, cx| bar.set_value(percent, cx));
+    // 进度条每帧都可能被调一次：数值没变 (精度到 0.05%) 就不进实体更新。
+    if (app.typing.last_progress - percent).abs() > 0.05 {
+        app.typing.last_progress = percent;
+        app.progress
+            .update(cx, |bar, cx| bar.set_value(percent, cx));
+    }
     v_flex()
         .id("typing-right")
         .w(px(layout::RIGHT_PANEL_WIDTH))
