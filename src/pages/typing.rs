@@ -14,7 +14,7 @@ use gpui_kit::*;
 use gpui_kit_skeuomorph::ChoiceRadioGroup;
 
 use crate::app::{AppView, ScrollKey};
-use crate::config::InputHeightMode;
+use crate::config::{CurrentWordStyle, InputHeightMode};
 use crate::pages::Page;
 use crate::panels::OnlineStatus;
 use crate::theme::Palette;
@@ -546,13 +546,26 @@ fn article_text(
     let text = session.text.clone();
     let byte_of = &session.byte_of;
     let finished = session.is_finished();
+    let current_word = app.config.ui.current_word;
     let unit = session.pos..(session.pos + unit_len).min(session.target.len());
     let style_of = |index: usize| -> HighlightStyle {
         if !finished && unit.contains(&index) {
-            return HighlightStyle {
-                color: Some(palette.cursor_fg),
-                background_color: Some(palette.cursor_bg),
-                ..Default::default()
+            return match current_word {
+                CurrentWordStyle::Highlight => HighlightStyle {
+                    color: Some(palette.cursor_fg),
+                    background_color: Some(palette.cursor_bg),
+                    ..Default::default()
+                },
+                // 下划线：字色与未打到的字一致，只在下方补一条同色的线。
+                CurrentWordStyle::Underline => HighlightStyle {
+                    color: Some(palette.article_dim),
+                    underline: Some(UnderlineStyle {
+                        thickness: px(2.),
+                        color: Some(palette.article_dim),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                },
             };
         }
         // 打过且打对的用 success，打过但打错的用 danger，还没打到的用调色板的 article_dim。

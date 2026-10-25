@@ -311,6 +311,30 @@ impl InputHeightMode {
     }
 }
 
+/// 「当前字词显示」：反色高亮，或只给当前字词加一条下划线。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CurrentWordStyle {
+    /// 高亮 (默认)：主题色底 + 反色的字，与刚载入时一致。
+    #[default]
+    Highlight,
+    /// 下划线：文字与未打到的字同色，下方加一条同色的线。
+    Underline,
+}
+
+impl CurrentWordStyle {
+    pub fn all() -> [CurrentWordStyle; 2] {
+        [CurrentWordStyle::Highlight, CurrentWordStyle::Underline]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CurrentWordStyle::Highlight => "高亮",
+            CurrentWordStyle::Underline => "下划线",
+        }
+    }
+}
+
 /// 默认提示词：可在「设置 → 提示词」里修改，文章页的提示词框只是临时覆盖。
 pub const DEFAULT_PROMPT: &str = "请围绕「{{主题}}」写一篇用于中文打字练习的短文。\n必须用上这些目标字词：{{目标字词}}\n覆盖要求：{{覆盖要求}}\n要求句子通顺、有实际意义，不要堆砌字词。只输出正文，不要标题或解释。";
 
@@ -324,6 +348,8 @@ pub struct UiConfig {
     pub order_mode: OrderMode,
     /// 高亮字词的粒度：最短匹配 (单字) 或最长匹配 (按码表取词)。
     pub hint_mode: HintMode,
+    /// 当前字词的显示方式：反色高亮或下划线。
+    pub current_word: CurrentWordStyle,
     /// 自动空格：目标里的空白要不要由程序完成。
     pub auto_space: AutoSpaceMode,
     /// 录入区高度：默认随窗口，或自定义拖动。
@@ -350,6 +376,7 @@ impl Default for UiConfig {
             font_tier: FontTier::default(),
             order_mode: OrderMode::default(),
             hint_mode: HintMode::default(),
+            current_word: CurrentWordStyle::default(),
             auto_space: AutoSpaceMode::default(),
             input_height_mode: InputHeightMode::default(),
             input_height: 0.0,
@@ -658,6 +685,29 @@ mod tests {
         assert!(!AutoSpaceMode::Off.enabled(OrderMode::Words));
         assert!(AutoSpaceMode::Always.enabled(OrderMode::Normal));
         assert!(AutoSpaceMode::Always.enabled(OrderMode::Words));
+    }
+
+    /// 「当前字词显示」：默认高亮、两个选项的标签与落盘字面量，旧配置缺字段回落默认。
+    #[test]
+    fn current_word_style_defaults_to_highlight_and_roundtrips() {
+        assert_eq!(
+            UiConfig::default().current_word,
+            CurrentWordStyle::Highlight
+        );
+        assert_eq!(
+            CurrentWordStyle::all().map(|style| style.label()),
+            ["高亮", "下划线"]
+        );
+        assert_eq!(
+            serde_json::to_string(&CurrentWordStyle::Underline).unwrap(),
+            "\"underline\""
+        );
+        let old: UiConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            old.current_word,
+            CurrentWordStyle::Highlight,
+            "旧配置缺字段时补默认值"
+        );
     }
 
     #[test]

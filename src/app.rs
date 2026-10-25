@@ -20,7 +20,8 @@ use gpui_kit_skeuomorph::{GradientButton, GradientSegmented, ThemeProgress};
 use crate::article::scramble::{Rng, scramble};
 use crate::article::{Article, ArticleRepo, OrderMode, PendingImport};
 use crate::config::{
-    AiProvider, AutoSpaceMode, Config, ConfigLoad, DictPathState, FontTier, InputHeightMode, Paths,
+    AiProvider, AutoSpaceMode, Config, ConfigLoad, CurrentWordStyle, DictPathState, FontTier,
+    InputHeightMode, Paths,
 };
 use crate::icon_toggle::IconToggle;
 use crate::pages::{Page, SectionScroll};
@@ -1377,6 +1378,16 @@ impl AppView {
         let unit = self.current_unit();
         self.typing.last_unit = unit;
         self.set_status(format!("高亮字词已切到「{}」", mode.label()), cx);
+    }
+
+    /// 设置页「当前字词显示」：只换文章区当前字词的画法，不重排文章、不动进度。
+    pub fn set_current_word_style(&mut self, style: CurrentWordStyle, cx: &mut Context<Self>) {
+        if self.config.ui.current_word == style {
+            return;
+        }
+        self.config.ui.current_word = style;
+        self.save_config(cx);
+        self.set_status(format!("当前字词显示已切到「{}」", style.label()), cx);
     }
 
     /// 设置页「自动空格」：开关一变就按新规则重新同步一次录入框。

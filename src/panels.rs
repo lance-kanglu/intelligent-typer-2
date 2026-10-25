@@ -13,7 +13,7 @@ use gpui_kit_skeuomorph::{ChoiceCheckbox, ChoiceRadioGroup, GradientButton, Grad
 use crate::app::AppView;
 use crate::article::{Article, ArticleSource, OrderMode};
 use crate::config::{
-    AiCacheKey, AutoSpaceMode, Config, FontTier, InputHeightMode, Paths, UiConfig,
+    AiCacheKey, AutoSpaceMode, Config, CurrentWordStyle, FontTier, InputHeightMode, Paths, UiConfig,
 };
 use crate::online::{self, Entry};
 use crate::pages::articles::AnalysisRow;
@@ -623,6 +623,8 @@ pub struct SettingsPanel {
     pub order_select: Entity<GradientSelect>,
     /// 「高亮字词」：最短匹配 / 最长匹配。
     pub hint_select: Entity<GradientSelect>,
+    /// 「当前字词显示」：高亮 / 下划线。
+    pub current_word_select: Entity<GradientSelect>,
     /// 「自动空格」：关闭 / 总是开启 / 仅分词乱序时开启。
     pub auto_space_select: Entity<GradientSelect>,
     /// 「录入区高度」：默认 / 自定义。
@@ -749,6 +751,18 @@ impl SettingsPanel {
             option_index(&HintMode::all(), &config.ui.hint_mode, 0),
             |this, mode, _window, cx| this.set_hint_mode(mode, cx),
         );
+        let current_word_select = enum_select(
+            cx,
+            weak.clone(),
+            SETTINGS_SELECT_WIDTH,
+            CurrentWordStyle::all().to_vec(),
+            CurrentWordStyle::all()
+                .iter()
+                .map(|style| style.label())
+                .collect(),
+            option_index(&CurrentWordStyle::all(), &config.ui.current_word, 0),
+            |this, style, _window, cx| this.set_current_word_style(style, cx),
+        );
         let auto_space_select = enum_select(
             cx,
             weak.clone(),
@@ -788,6 +802,7 @@ impl SettingsPanel {
             font_select,
             order_select,
             hint_select,
+            current_word_select,
             auto_space_select,
             input_height_select,
             prompt,

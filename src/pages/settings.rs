@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::app::AppView;
 use crate::article::OrderMode;
-use crate::config::{AutoSpaceMode, FontTier, InputHeightMode, native_path};
+use crate::config::{AutoSpaceMode, CurrentWordStyle, FontTier, InputHeightMode, native_path};
 use crate::pages::{
     BLOCK_GAP, BLOCK_GAP_FIRST, Nav, equal_column_width, field_column, page_body, page_nav, section,
 };
@@ -222,7 +222,7 @@ pub fn settings_page(
     sync_ai_table(app, cx);
     let palette = app.palette;
     let show_nav = app.left_visible(window);
-    // 打字那四组下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
+    // 打字那几个下拉与 AI 生成页的四等分控件同宽：占一行可用宽度的四分之一。
     let quarter = equal_column_width(window, show_nav, 4, 16.);
     // 选中项每帧从配置同步一次：打字页的「快捷设置」也能改这几个值，两处不能各存一份。
     let ui = &app.config.ui;
@@ -247,6 +247,13 @@ pub fn settings_page(
                 .position(|mode| *mode == ui.hint_mode)
                 .unwrap_or(0),
             &app.settings.hint_select,
+        ),
+        (
+            CurrentWordStyle::all()
+                .iter()
+                .position(|style| *style == ui.current_word)
+                .unwrap_or(0),
+            &app.settings.current_word_select,
         ),
         (
             AutoSpaceMode::all()
@@ -365,7 +372,7 @@ fn path_row(
 fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElement {
     section(
         "打字",
-        "字号是文章区与录入区共用的，文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，自动空格决定目标里的空白要不要自己打，录入区高度决定分隔条能不能拖动",
+        "字号是文章区与录入区共用的，文章字词决定练习文本的顺序，高亮字词决定提示按单字还是按词，当前字词显示决定它用反色底还是下划线，自动空格决定目标里的空白要不要自己打，录入区高度决定分隔条能不能拖动",
         palette,
     )
     .child(
@@ -390,9 +397,9 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
                 app.settings.hint_select.clone(),
             )))
             .child(div().w(quarter).child(field_column(
-                "自动空格",
+                "当前字词显示",
                 palette,
-                app.settings.auto_space_select.clone(),
+                app.settings.current_word_select.clone(),
             ))),
     )
     .child(
@@ -401,6 +408,11 @@ fn typing_section(app: &AppView, palette: Palette, quarter: Pixels) -> AnyElemen
             .items_start()
             .gap(px(16.))
             .mt(px(BLOCK_GAP))
+            .child(div().w(quarter).child(field_column(
+                "自动空格",
+                palette,
+                app.settings.auto_space_select.clone(),
+            )))
             .child(div().w(quarter).child(field_column(
                 "录入区高度",
                 palette,

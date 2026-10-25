@@ -36,7 +36,7 @@
 目标：设置页「打字」多一个下拉，两个选项「高亮」「下划线」，默认高亮；
 选下划线后，打字页文章区当前字词从「主题色底反色」变成「下方一条线与未打字的字同色」。
 
-- [ ] `src/config.rs:290-312` 之后新增枚举，照 `AutoSpaceMode` / `InputHeightMode` 的形状写：
+- [x] `src/config.rs:290-312` 之后新增枚举，照 `AutoSpaceMode` / `InputHeightMode` 的形状写：
 
   ```rust
   /// 「当前字词显示」：反色高亮，或只加一条下划线。
@@ -48,20 +48,20 @@
   ```
 
   带 `#[serde(rename_all = "snake_case")]`、`all()`、`label()` (高亮 / 下划线)。
-- [ ] `src/config.rs:317-366`：`UiConfig` 加 `pub current_word: CurrentWordStyle`，
+- [x] `src/config.rs:317-366`：`UiConfig` 加 `pub current_word: CurrentWordStyle`，
   `Default` 里给 `Highlight`。落盘字段名是 `current_word`，旧配置缺字段时由
   `#[serde(default)]` 补默认值。
-- [ ] `src/config.rs:607-623` 一带补测试：默认是「高亮」、`all()` 的标签顺序、
+- [x] `src/config.rs:607-623` 一带补测试：默认是「高亮」、`all()` 的标签顺序、
   `serde_json::to_string` 的字面量 (`"highlight"` / `"underline"`)、旧配置缺字段回落默认。
-- [ ] `src/panels.rs:656-687` 的 `SettingsPanel` 加 `current_word_select: Entity<GradientSelect>`；
+- [x] `src/panels.rs:656-687` 的 `SettingsPanel` 加 `current_word_select: Entity<GradientSelect>`；
   在 `:812-823` 附近用同一个 `enum_select` 构造 (宽度 `SETTINGS_SELECT_WIDTH`)，动作接
   `AppView::set_current_word_style`。
-- [ ] `src/app.rs:1370-1380` 一带新增 setter：改配置、`save_config`、
+- [x] `src/app.rs:1370-1380` 一带新增 setter：改配置、`save_config`、
   状态栏「当前字词显示已切到「…」」，照 `set_hint_mode` 的写法。
-- [ ] `src/pages/settings.rs`：`:229-271` 的 `selections` 加这一项 (每帧从配置同步选中项与宽度)；
+- [x] `src/pages/settings.rs`：`:229-271` 的 `selections` 加这一项 (每帧从配置同步选中项与宽度)；
   `:365-411` 的 `typing_section` 排成两行 —— 第一行 字号 / 文章字词 / 高亮字词 / 当前字词显示，
   第二行 自动空格 / 录入区高度；`:366-370` 的说明文字补上这个设置。
-- [ ] `src/pages/typing.rs:549-608` 的 `article_text` / `style_of`：当前单元按配置分两路。
+- [x] `src/pages/typing.rs:549-608` 的 `article_text` / `style_of`：当前单元按配置分两路。
   高亮这一路保持现状；下划线这一路：
 
   ```rust
@@ -79,7 +79,11 @@
   `UnderlineStyle` 由 `gpui_kit::*` 带出 (`gpui-pre` 的 `style.rs`)，文字装饰真的会画出来，
   不必自绘。线宽 2px 是初值，抓图后按观感再调 (`font_size` 的 1/10 也能试)。
 - 验收：设置页切到「下划线」后，文章区当前字词没有底色、下面有一条与未打字同色的线；
-  切回「高亮」立即恢复反色；重启后设置保留；深浅色各抓一张图。
+  切回「高亮」立即恢复反色；重启后设置保留；深浅色各抓一张图。**已完成**：
+  `target/todo-current-word-open.png` (下拉两项)、`target/todo-underline-light.png` 与
+  `target/todo-underline-dark.png` (下划线，放大看线与未打字同色)、
+  `target/todo-nav-click.png` (默认高亮仍是反色底)；点选「下划线」后状态栏提示出现，
+  结束运行后已把真实 `config.json` 还原。
 
 ## 3. 打字页用 Tab / Shift+Tab 切换文章
 
