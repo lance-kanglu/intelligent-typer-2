@@ -282,7 +282,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
   `"."`：resolve 只做一次往下传，失败弹窗/写 stderr 而不是默默换目录。
 - [x] `src/applog.rs:26-30` 日志轮转只在 init 查一次：`write` 前查大小滚动到
   `app.log.1`。
-- [ ] `src/app.rs:1704-1732` 打字页失焦就抢焦点：鼠标划选文章会被打断，
+- [x] `src/app.rs:1704-1732` 打字页失焦就抢焦点：鼠标划选文章会被打断，
   改为只在「上次交互是键盘」或面板全关时 refocus。
 - [ ] `src/pages/typing.rs:253-264` 每帧 `split_whitespace` 收集不熟词：载入时缓存快照。
 - [ ] `src/online.rs`/`src/panels.rs` 释义与渲染处若干 `set_*` 每帧无条件同步：
