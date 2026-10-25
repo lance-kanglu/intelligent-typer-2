@@ -7,9 +7,68 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+
+/// 校验「要拼进路径的名字」：只接受相对路径里的普通段。
+///
+/// 拒绝空名字、控制字符、冒号 (盘符与备用流)，以及 `Path::components` 里除
+/// `Normal` 之外的一切 —— 也就是 `..` 段、`.` 段、根目录与前导分隔符
+/// (`\evil`、`/evil`)、盘符 (`C:x`) 与 UNC 前缀 (`\\srv\share\x`)。
+///
+/// 相对子目录是合法的：rime 的 `dictionary` / `import_tables` 会写
+/// `cn_dicts/8105` 这种带子目录的名字。带分隔符不等于越界，拼完再由
+/// [`checked_join`] 断言结果仍在目录里。
+pub fn safe_name_component(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("路径名不能为空");
+    }
+    if name.chars().any(char::is_control) {
+        bail!("路径名 {name:?} 含控制字符");
+    }
+    if name.contains(':') {
+        bail!("路径名 {name:?} 含冒号");
+    }
+    for component in Path::new(name).components() {
+        match component {
+            Component::Normal(part) if !part.is_empty() => {}
+            _ => bail!("路径名 {name:?} 不能是绝对路径，也不能含 `.` / `..` 段"),
+        }
+    }
+    Ok(())
+}
+
+/// 校验名字再拼到 `dir` 下，并确认拼出来的路径仍在 `dir` 里。
+///
+/// 越界或名字非法时写一条 `applog` 再返回错误：这类名字来自磁盘上的码表与方案
+/// (第三方方案包), 静默跳过会让人以为「码表就是加载不了」。
+pub fn checked_join(dir: &Path, name: &str) -> Result<PathBuf> {
+    let path = match safe_name_component(name) {
+        Ok(()) => dir.join(name),
+        Err(error) => {
+            report_unsafe_name(dir, name, &error);
+            return Err(error);
+        }
+    };
+    if !path.starts_with(dir) {
+        let message = anyhow::anyhow!(
+            "路径名 {name:?} 拼出了目录 {} 之外：{}",
+            dir.display(),
+            path.display()
+        );
+        crate::applog::write(&format!("[错误] {message}"));
+        return Err(message);
+    }
+    Ok(path)
+}
+
+fn report_unsafe_name(dir: &Path, name: &str, error: &anyhow::Error) {
+    crate::applog::write(&format!(
+        "[错误] 拒绝可疑路径名 {name:?} (目录 {}): {error}",
+        dir.display()
+    ));
+}
 
 /// 覆盖写 `path`：内容先落到同目录的 `.名字.tmp`，`sync_all` 之后再换名。
 ///
@@ -93,5 +152,40 @@ mod tests {
             "{\"title\":\"旧版\"}",
             "写一半失败时原文件必须还是完整的上一版"
         );
+    }
+
+    /// 会拼出目录之外的名字全部拒绝；rime 那种带子目录的相对名字照常通过。
+    #[test]
+    fn unsafe_names_are_rejected() {
+        for name in [
+            "",
+            "\\evil",
+            "/evil",
+            "\\\\srv\\share\\x",
+            "..\\x",
+            "../x",
+            "a:b",
+            "C:\\x",
+            "a/../../b",
+            ".",
+            "a\u{0}b",
+        ] {
+            assert!(safe_name_component(name).is_err(), "{name:?} 应当被拒绝");
+        }
+        for name in ["cn_dicts/8105", "sub\\extra_b", "wubi", "extra_a.dict.yaml"] {
+            assert!(safe_name_component(name).is_ok(), "{name:?} 是合法相对路径");
+        }
+    }
+
+    /// 拼接之后再断言一次：合法名字拼出来仍在目录里；非法名字直接拒绝。
+    #[test]
+    fn checked_join_keeps_the_result_inside_the_directory() {
+        let dir = temp_dir("checked-join");
+        let joined = checked_join(&dir, "cn_dicts/8105.dict.yaml").unwrap();
+        assert!(joined.starts_with(&dir));
+        assert_eq!(joined, dir.join("cn_dicts/8105.dict.yaml"));
+
+        assert!(checked_join(&dir, "..\\outside.json").is_err());
+        assert!(checked_join(&dir, "\\absolute").is_err());
     }
 }

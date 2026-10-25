@@ -44,12 +44,12 @@
 把 NTLM 哈希交给远端。恶意码表/方案包 (含解压出来的 schema) 可借此读盘上任意
 `*.dict.yaml` 或外联内网共享。
 
-- [ ] 新增 `fn safe_name_component(name: &str) -> Result<()>`：拒绝 `..`、`:`、
+- [x] 新增 `fn safe_name_component(name: &str) -> Result<()>`：拒绝 `..`、`:`、
   控制字符，以及 `Path::components()` 含 RootDir/Prefix 的名字 (即前导 `\`、`/`)；
   `import_tables` 与 `dict_path_for_schema` 共用它。
-- [ ] join 之后再断言 `import_path.starts_with(dir)` (必要时 `canonicalize` 后比)，
+- [x] join 之后再断言 `import_path.starts_with(dir)` (必要时 `canonicalize` 后比)，
   越界即 `bail!` 并写 `applog`。
-- [ ] 单测：`\evil`、`/evil`、`\\srv\share\x`、`..\x`、`a:b` 全部被拒，
+- [x] 单测：`\evil`、`/evil`、`\\srv\share\x`、`..\x`、`a:b` 全部被拒，
   `cn_dicts/8105` 这类合法子目录照常通过。
 
 ### 3. AI「测试」回调会吞掉用户正在填写的新配置行

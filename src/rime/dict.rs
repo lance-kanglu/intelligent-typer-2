@@ -74,15 +74,24 @@ impl RimeDict {
             if *table == self_name {
                 continue;
             }
-            // 引用名不能带 `..` 或盘符，否则 `dir.join` 会拼出目录之外的路径。
-            if table.contains("..") || table.contains(':') {
+            // 引用名只允许相对路径。`dir.join` 遇到 `\evil` / `C:x` 会整体替换目录部分，
+            // `..\x` 会往上跳，拼出来可能是任意位置的 `*.dict.yaml`；`cn_dicts/8105`
+            // 这种带子目录的名字照常通过 (详见 safe_name_component)。
+            if let Err(error) = crate::fsutil::safe_name_component(table) {
                 bail!(
-                    "码表 {} 的 import_tables 引用名 {} 含非法路径字符",
+                    "码表 {} 的 import_tables 引用名 {:?} 非法：{error}",
                     path.display(),
                     table
                 );
             }
-            let import_path = dir.join(format!("{table}.dict.yaml"));
+            let import_path = crate::fsutil::checked_join(dir, &format!("{table}.dict.yaml"))
+                .with_context(|| {
+                    format!(
+                        "码表 {} 的 import_tables 引用名 {:?} 非法",
+                        path.display(),
+                        table
+                    )
+                })?;
             if !import_path.is_file() {
                 bail!(
                     "码表 {} 引用的 {} 不存在: {}",
@@ -822,6 +831,29 @@ mod tests {
             err.to_string().contains("gone"),
             "报错里要点名缺失的码表：{err}"
         );
+    }
+
+    /// 恶意引用名不能拼出码表目录之外：绝对路径、盘符、`..` 与 UNC 前缀一律拒绝。
+    #[test]
+    fn imports_outside_the_dict_directory_are_rejected() {
+        let dir = make_dict_dir("imports_escape");
+        for table in ["\\evil", "/evil", "\\\\srv\\share\\x", "..\\x", "a:b"] {
+            let main = write_file(
+                &dir,
+                "main.dict.yaml",
+                &format!(
+                    "---\nname: main\ncolumns:\n  - code\n  - text\nimport_tables:\n  - {table}\n...\n\nm1\t主一\n"
+                ),
+            );
+            let err = match RimeDict::load(&main) {
+                Err(err) => err,
+                Ok(_) => panic!("{table:?} 应当被拒绝"),
+            };
+            assert!(
+                err.to_string().contains("非法"),
+                "{table:?} 的报错要点明非法：{err}"
+            );
+        }
     }
 
     #[test]

@@ -86,7 +86,9 @@ pub fn dictionary_name(text: &str) -> Option<String> {
 /// 一份方案文件指向的码表：`<方案同目录>/<dictionary>.dict.yaml`，文件真在才返回。
 ///
 /// librime 按方案文件所在目录找码表，`dictionary` 写的是名字 (也可能带子目录，
-/// 例如 rime_frost 一系的 `cn_dicts/8105`)，所以一律交给 `join` 去拼。
+/// 例如 rime_frost 一系的 `cn_dicts/8105`)，所以一律交给 `join` 去拼。名字来自
+/// 第三方方案包，必须先过 [`crate::fsutil::checked_join`]：绝对路径、`..` 与
+/// UNC 前缀都会把路径拼到方案目录之外，探测 `is_file()` 甚至会出网。
 pub fn dict_path_for_schema(schema_path: &Path) -> Option<PathBuf> {
     let text = read_text(schema_path)?;
     let name = dictionary_name(&text)?;
@@ -95,7 +97,17 @@ pub fn dict_path_for_schema(schema_path: &Path) -> Option<PathBuf> {
         None => name,
     };
     let dir = schema_path.parent().unwrap_or(Path::new("."));
-    let path = dir.join(format!("{name}.dict.yaml"));
+    let path = match crate::fsutil::checked_join(dir, &format!("{name}.dict.yaml")) {
+        Ok(path) => path,
+        Err(error) => {
+            crate::applog::write(&format!(
+                "[错误] 方案 {} 的 translator.dictionary {:?} 非法：{error}",
+                schema_path.display(),
+                name
+            ));
+            return None;
+        }
+    };
     path.is_file().then_some(path)
 }
 
@@ -406,6 +418,22 @@ mod tests {
         );
     }
 
+    /// 方案里的 `dictionary` 来自第三方包：绝对路径、`..` 与 UNC 前缀不能拼到目录外。
+    #[test]
+    fn schema_rejects_dictionary_names_outside_its_directory() {
+        let dir = scratch_dir("escape-schema");
+        for name in ["\\evil", "/evil", "\\\\srv\\share\\x", "..\\x", "a:b"] {
+            let schema = dir.join("evil.schema.yaml");
+            fs::write(&schema, format!("translator:\n  dictionary: {name}\n")).expect("写方案");
+            assert_eq!(
+                dict_path_for_schema(&schema),
+                None,
+                "{name:?} 不能被拼成码表路径"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// 方案文件按自己的目录找码表，带子目录的名字也照拼；码表不在就不算找到。
     #[test]
     fn schema_points_at_the_dict_next_to_it() {
@@ -440,6 +468,20 @@ mod tests {
         assert_eq!(
             dict_path_for_schema(&dir.join("full.schema.yaml")),
             Some(dir.join("wubi_test.dict.yaml"))
+        );
+
+        // 子目录里的码表照常认 (rime_frost 的 `cn_dicts/8105` 就是这种写法)。
+        fs::create_dir_all(dir.join("cn_dicts")).expect("建码表子目录");
+        fs::write(dir.join("cn_dicts/sub.dict.yaml"), "---\nname: sub\n...\n")
+            .expect("写子目录码表");
+        fs::write(
+            dir.join("sub.schema.yaml"),
+            "translator:\n  dictionary: cn_dicts/sub\n",
+        )
+        .expect("写方案");
+        assert_eq!(
+            dict_path_for_schema(&dir.join("sub.schema.yaml")),
+            Some(dir.join("cn_dicts/sub.dict.yaml"))
         );
 
         let _ = fs::remove_dir_all(&dir);
