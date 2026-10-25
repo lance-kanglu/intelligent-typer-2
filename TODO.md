@@ -137,14 +137,14 @@
 
 做法 (已与用户确认)：拦截退格，把末尾程序补的空白**连同它前面那一个字**一起删掉。
 
-- [ ] `src/app.rs:100-116` 的 `TypingView` 加 `auto_filled: String` (最近一次真正插进
+- [x] `src/app.rs:100-116` 的 `TypingView` 加 `auto_filled: String` (最近一次真正插进
   录入框的空白)，`:143-158` 初始化成空串，`:161-169` 的 `reset_measure` 里清空。
-- [ ] `src/app.rs:1420-1431` 的 `sync_capture`：进来先看录入框文本是否仍以 `auto_filled`
+- [x] `src/app.rs:1420-1431` 的 `sync_capture`：进来先看录入框文本是否仍以 `auto_filled`
   结尾，不是就清掉记录；`take_pending_auto_space` 拿到非空 `fill` 并 `insert` 成功后
   把 `auto_filled` 记为这个 `fill`。
   (补空格走的是静默路径，但 `insert` 仍会排一个 `InputEvent::Change`，随后那一次
   重新同步拿到的文本仍以它结尾，所以记录不会被误清。)
-- [ ] `src/app.rs:813-823` 的拦截器加 `"backspace"` 分支：无 Ctrl / Alt / Win、录入框
+- [x] `src/app.rs:813-823` 的拦截器加 `"backspace"` 分支：无 Ctrl / Alt / Win、录入框
   有焦点、`auto_filled` 非空、录入框文本以它结尾、光标就在末尾且没有选区时，
   用 `state.set_selected_range(range, cx)` + `state.replace("", window, cx)` 删掉
   「补的空白 + 前一个字」 (纯函数见下一条)，然后 `cx.stop_propagation()`；
@@ -158,11 +158,20 @@
 
   单测覆盖：普通空格、全角空格 (U+3000，多字节)、文本只有补的空白 (没有前一个字)、
   `filled` 不在末尾 (返回 `None`)。
-- [ ] 补一条引擎层的回归测试 (`src/typing/engine.rs` 的 `mod tests`)：分词乱序 + 自动空格
-  下打完几个字再退格，状态要能退回上一个字，不能出现「删掉又补回来」的循环。
+- [x] 回归测试：修复落在按键拦截层，单测放在 `src/app.rs` 的 `mod tests` ——
+  `auto_space_backspace_range_takes_the_fill_and_one_char` 钉住要删的区间 (含全角空格
+  与「没有前一个字」)，`backspace_over_auto_space_steps_back_without_refilling` 用
+  `Session` 模拟「打对两个字 → 插入补的空白 → 按算出的区间删除 → 再同步」，
+  断言位次退回「期」且 `take_pending_auto_space` 为空。
 - 验收：分词乱序 + 自动空格，连续打对几个词后按一次退格 —— 文章高亮退回一个字、
   录入框末尾的补空格一起消失，接着打能正常继续并重新补空格；打错字时退格仍然只删一个字符；
-  退格数照旧由键盘钩子记，不受影响。
+  退格数照旧由键盘钩子记，不受影响。**已验证** (自动空格 = 总是开启、原文顺序、
+  粘贴前两个词 `光 苛` 制造「全对 + 补了空格」的状态)：
+  `target/todo-bs-1-pasted.png` 录入框 `光 苛 `、高亮在下一个字 `陛`；
+  `target/todo-bs-2-backspace.png` 按一次退格后录入框回到 `光 `、高亮退回 `苛`、
+  进度 2.8% → 1.4%，退格计 1；
+  打错一个字后 `target/todo-bs-3-wrong.png` → `target/todo-bs-4-wrong-backspace.png`
+  只删掉那个错字，普通退格没被影响。
 
 ## 文档同步
 

@@ -4,6 +4,7 @@
 //! 码表、当前会话、面板开关、主题与背景任务管道。
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,6 +113,8 @@ pub struct TypingView {
     pub last_unit: String,
     /// 这一轮是否已经有过输入：第一个字的时间从真正开始打字算，而不是从载入文章算。
     pub typed_any: bool,
+    /// 最近一次真正插进录入框的空白 (自动空格补的)；退格要靠它认出「这是程序补的」。
+    pub auto_filled: String,
     pub noted_errors: HashSet<String>,
     pub pending_unfamiliar: Vec<String>,
 }
@@ -154,6 +157,7 @@ impl TypingView {
             pos_since: Instant::now(),
             last_unit: String::new(),
             typed_any: false,
+            auto_filled: String::new(),
             noted_errors: HashSet::new(),
             pending_unfamiliar: Vec::new(),
         }
@@ -164,6 +168,7 @@ impl TypingView {
         self.pos_since = Instant::now();
         self.last_unit.clear();
         self.typed_any = false;
+        self.auto_filled.clear();
         self.noted_errors.clear();
         self.pending_unfamiliar.clear();
         self.article_scroll.set_offset(point(px(0.), px(0.)));
@@ -821,20 +826,36 @@ impl AppView {
         let capture_focus = this.typing.capture_focus.clone();
         let tab_weak = weak.clone();
         let tab_sub = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key != "tab" || !capture_focus.is_focused(window) {
+            if !capture_focus.is_focused(window) {
                 return;
             }
-            cx.stop_propagation();
             let modifiers = event.keystroke.modifiers;
             if modifiers.control || modifiers.alt || modifiers.platform {
                 return;
             }
-            let direction = if modifiers.shift { -1 } else { 1 };
-            tab_weak
-                .update(cx, |this, cx| {
-                    this.tab_switch_article(direction, window, cx)
-                })
-                .ok();
+            match event.keystroke.key.as_str() {
+                "tab" => {
+                    // 拦下来的 Tab 只做切换，绝不让编辑器把它插成缩进。
+                    cx.stop_propagation();
+                    let direction = if modifiers.shift { -1 } else { 1 };
+                    tab_weak
+                        .update(cx, |this, cx| {
+                            this.tab_switch_article(direction, window, cx)
+                        })
+                        .ok();
+                }
+                // 自动空格下，末尾那一格是程序补的：一次退格要连前一个字一起删掉，
+                // 否则删掉的空白会被下一次同步立刻补回来 (看起来就像「不允许退格」)。
+                "backspace" => {
+                    let handled = tab_weak
+                        .update(cx, |this, cx| this.backspace_over_auto_space(window, cx))
+                        .unwrap_or(false);
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                }
+                _ => {}
+            }
         });
         this._subs.push(tab_sub);
 
@@ -1446,14 +1467,50 @@ impl AppView {
     fn sync_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let capture = self.typing.capture.clone();
         let text = capture.read(cx).value().to_string();
+        // 记录只在录入框仍以它结尾时才算数：用户接着打了新字之后，这段空白就不在
+        // 末尾了，退格不该再把它当成程序补的。
+        if !self.typing.auto_filled.is_empty() && !text.ends_with(&self.typing.auto_filled) {
+            self.typing.auto_filled.clear();
+        }
         let Some(session) = self.session.as_mut() else {
             return;
         };
         session.sync_from_text(&text);
         let fill = session.take_pending_auto_space();
         if !fill.is_empty() {
-            capture.update(cx, |state, cx| state.insert(fill, window, cx));
+            capture.update(cx, |state, cx| state.insert(fill.clone(), window, cx));
+            self.typing.auto_filled = fill;
         }
+    }
+
+    /// 自动空格下的一次退格：把末尾程序补的空白连同它前面的那一个字一起删掉。
+    ///
+    /// 返回是否已经处理。没开自动空格、末尾不是程序补的空白、光标不在末尾或有选区时
+    /// 返回 `false`，交回编辑器按平常的退格处理 —— 打错字时的退格走的正是这条路。
+    fn backspace_over_auto_space(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::Typing
+            || !self.config.ui.auto_space.enabled(self.config.ui.order_mode)
+            || self.typing.auto_filled.is_empty()
+        {
+            return false;
+        }
+        let capture = self.typing.capture.clone();
+        let (value, selection) = {
+            let state = capture.read(cx);
+            (state.value().to_string(), state.selected_range())
+        };
+        // 光标必须在末尾且没有选区，否则「删末尾两个字」跟用户看到的就不是一回事。
+        if selection.start != selection.end || selection.end != value.len() {
+            return false;
+        }
+        let Some(range) = auto_space_backspace_range(&value, &self.typing.auto_filled) else {
+            return false;
+        };
+        capture.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.replace("", window, cx);
+        });
+        true
     }
 
     /// Tab / Shift+Tab：在文章列表里切到下一篇 / 上一篇，到头循环。
@@ -2889,6 +2946,21 @@ impl Render for AppView {
     }
 }
 
+/// 自动空格下按一次退格要删掉的字节区间：末尾程序补的空白 + 它前面的那一个字符。
+///
+/// `filled` 是最近一次真正插进录入框的空白；它已经不在 `value` 末尾 (用户又打了字，
+/// 或这段空白已经删过) 时返回 `None`。补的空白占满整段时只删它自己 —— 没有前一个字可退。
+fn auto_space_backspace_range(value: &str, filled: &str) -> Option<Range<usize>> {
+    if filled.is_empty() || !value.ends_with(filled) {
+        return None;
+    }
+    let start = value.len() - filled.len();
+    Some(match value[..start].chars().next_back() {
+        Some(before) => start - before.len_utf8()..value.len(),
+        None => start..value.len(),
+    })
+}
+
 /// Tab / Shift+Tab 在文章列表里要走到的下标：走一步、到头循环。
 ///
 /// 列表里只有一篇或一篇都没有时返回 `None` —— 只有一篇时按 Tab 不该把这一篇重新
@@ -3027,8 +3099,63 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
 
 #[cfg(test)]
 mod tests {
-    use super::{adjacent_article_index, startup_warning};
+    use super::{adjacent_article_index, auto_space_backspace_range, startup_warning};
     use std::path::PathBuf;
+
+    /// 自动空格退格要删的区间：补的空白 + 前一个字；多字节空白与没有前一个字都照顾到。
+    #[test]
+    fn auto_space_backspace_range_takes_the_fill_and_one_char() {
+        assert_eq!(auto_space_backspace_range("工 期 ", " "), Some(4..8));
+        assert_eq!(
+            auto_space_backspace_range("工\u{3000}", "\u{3000}"),
+            Some(0..6),
+            "全角空格占三个字节"
+        );
+        assert_eq!(
+            auto_space_backspace_range(" ", " "),
+            Some(0..1),
+            "没有前一个字时只删空白"
+        );
+        assert_eq!(
+            auto_space_backspace_range("工期", " "),
+            None,
+            "末尾不是补的空白"
+        );
+        assert_eq!(
+            auto_space_backspace_range("工 期", ""),
+            None,
+            "没有记录时不动"
+        );
+    }
+
+    /// 自动空格下退格：删掉「补的空白 + 前一个字」之后再同步，位次退回上一个字，
+    /// 而且删掉的空白不会被补回来 —— 这正是「全对时也不许退格」的根因。
+    #[test]
+    fn backspace_over_auto_space_steps_back_without_refilling() {
+        use crate::typing::Session;
+        let mut session = Session::from_lines(&["工 期 式".to_string()]);
+        session.set_auto_space(true);
+        let mut value = String::new();
+        for typed in ["工", "工 期"] {
+            session.sync_from_text(typed);
+            value = format!("{typed}{}", session.take_pending_auto_space());
+            // 界面把补的空白插进录入框之后，会再按新的文本同步一次。
+            session.sync_from_text(&value);
+        }
+        assert_eq!(value, "工 期 ", "两次打对后末尾各补了一个空格");
+        assert_eq!(session.pos, 4);
+
+        let range = auto_space_backspace_range(&value, " ").expect("末尾是补的空格");
+        value.replace_range(range, "");
+        session.sync_from_text(&value);
+
+        assert_eq!(session.pos, 2, "退回「期」");
+        assert_eq!(
+            session.take_pending_auto_space(),
+            "",
+            "删掉的空白不得补回来"
+        );
+    }
 
     /// Tab / Shift+Tab 的环形步进：中间走一步、首尾互跳、单篇与空库不切换。
     #[test]
