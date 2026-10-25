@@ -69,11 +69,6 @@ impl Page {
         }
     }
 
-    /// 这一页有没有左侧导航。
-    pub fn has_nav(self) -> bool {
-        matches!(self, Page::Articles | Page::Settings)
-    }
-
     /// 这一页有没有右侧信息栏。
     pub fn has_right_panel(self) -> bool {
         matches!(self, Page::Typing)

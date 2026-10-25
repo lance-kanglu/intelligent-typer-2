@@ -445,8 +445,27 @@ fn center_column(app: &mut AppView, window: &mut Window, cx: &mut Context<AppVie
     // 自定义上限跟着窗口走：扣掉顶栏与状态栏后，给文章区留出至少 120px，最高 600px。
     // 窗口再矮也不能让上限低于录入区自己的 120px 下限，否则 clamp 会把文章区吃光。
     let center_h = (viewport_h - layout::TOP_BAR_HEIGHT - layout::STATUS_BAR_HEIGHT).max(0.0);
+    let min_center_h = INPUT_MIN_HEIGHT + layout::ARTICLE_MIN_HEIGHT;
+    if center_h < min_center_h {
+        // 窗口矮到连两块的最小高度都放不下：整块按最小高度排版，外层自己裁切；
+        // 不再用 clamp 算出一个小于下限的「可用高度」把文章区压没。
+        return v_flex()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .min_h(px(min_center_h))
+            .child(article_panel(app, window, cx))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(INPUT_MIN_HEIGHT))
+                    .flex_shrink_0()
+                    .child(input_panel(app, palette, cx, INPUT_MIN_HEIGHT, window)),
+            )
+            .into_any_element();
+    }
     let max_input_h =
-        (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(layout::ARTICLE_MIN_HEIGHT, INPUT_MAX_HEIGHT);
+        (center_h - layout::ARTICLE_MIN_HEIGHT).clamp(INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT);
     let saved = if app.config.ui.input_height > 0.0 {
         app.config
             .ui

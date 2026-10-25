@@ -257,16 +257,16 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
 
 ### 21. 死条件、重复校验与注释漂移
 
-- [ ] `src/app.rs:418` 与 `1029-1031` 的 `set_disabled(!page.has_nav() && page != Page::Typing)`
+- [x] `src/app.rs:418` 与 `1029-1031` 的 `set_disabled(!page.has_nav() && page != Page::Typing)`
   恒为 `false`：删掉或写成显式白名单。
-- [ ] 重名校验写了两遍 (`app.rs:2163-2184` 与 `2843-2869`)：提取 `rename_validity()` 共用。
-- [ ] `app.rs:1522-1524` 注释称按键拦截器在 `Self::new`，实际在 `wire` (831-862)：改引。
-- [ ] `src/pages/articles.rs:853-855` 的 `clamp(1, 200)` 与 `MAX_GENERATED_ARTICLES` 统一。
-- [ ] `src/pages/typing.rs:441-451` 录入区高度下限误用 `ARTICLE_MIN_HEIGHT`，改
+- [x] 重名校验写了两遍 (`app.rs:2163-2184` 与 `2843-2869`)：提取 `rename_validity()` 共用。
+- [x] `app.rs:1522-1524` 注释称按键拦截器在 `Self::new`，实际在 `wire` (831-862)：改引。
+- [x] `src/pages/articles.rs:853-855` 的 `clamp(1, 200)` 与 `MAX_GENERATED_ARTICLES` 统一。
+- [x] `src/pages/typing.rs:441-451` 录入区高度下限误用 `ARTICLE_MIN_HEIGHT`，改
   `INPUT_MIN_HEIGHT`，窗口过矮时给整块最小高度短路。
-- [ ] `src/article/scramble.rs:67-73` 的 `from_clock` 注释称连续两次不会同种子 ——
+- [x] `src/article/scramble.rs:67-73` 的 `from_clock` 注释称连续两次不会同种子 ——
   加进程内自增计数器混入；`below` 的取模偏差顺手改拒绝采样。
-- [ ] `src/article/seed.rs:6-9` tags 元组第三列全项目无人读取：删除或真正启用。
+- [x] `src/article/seed.rs:6-9` tags 元组第三列全项目无人读取：删除或真正启用。
 
 ### 22. 杂项：导入、Markdown、日志、路径回退
 

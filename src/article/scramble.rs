@@ -28,6 +28,7 @@
 //! 引入新的依赖。**同一个种子给出同一个结果**，测试据此钉住行为。
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -67,14 +68,19 @@ impl OrderMode {
 /// 打乱用的小号伪随机数发生器 (splitmix64)。
 pub struct Rng(u64);
 
+/// 进程内的取种子序号：系统时钟的粒度可能粗到毫秒，连续两次调用会拿到同一个
+/// 纳秒，只靠时间不能保证「每次都换一个种子」。
+static CLOCK_SEQ: AtomicU64 = AtomicU64::new(0);
+
 impl Rng {
-    /// 按当前时间取种子：同一个进程里连续两次调用不会撞上同一个纳秒。
+    /// 按当前时间取种子，并混入进程内自增序号：同一进程里连续两次调用不会同种子。
     pub fn from_clock() -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        Self::new(nanos)
+        let seq = CLOCK_SEQ.fetch_add(1, Ordering::Relaxed);
+        Self::new(nanos ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
     /// 指定种子 (测试用)。splitmix64 对任意种子都成立 —— 0 也行，
@@ -91,12 +97,22 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// `0..bound` 里的一个随机下标 (`bound` 为 0 时给 0)。
+    /// `0..bound` 里的一个随机下标 (`bound <= 1` 时给 0)。
+    ///
+    /// 拒绝采样：`u64` 空间里不能整除 `bound` 的那一小段直接丢掉，剩下的部分取模
+    /// 才是等概率的。`% bound` 直接取会让小的余数略占便宜 (洗牌里表现为某些位置
+    /// 更容易被选中)。
     fn below(&mut self, bound: usize) -> usize {
-        if bound == 0 {
-            0
-        } else {
-            (self.next_u64() % bound as u64) as usize
+        if bound <= 1 {
+            return 0;
+        }
+        let bound = bound as u64;
+        let zone = u64::MAX - (u64::MAX % bound);
+        loop {
+            let value = self.next_u64();
+            if value < zone {
+                return (value % bound) as usize;
+            }
         }
     }
 
@@ -223,6 +239,27 @@ mod tests {
             rng.next_u64()
         };
         assert_ne!(first(42), first(43));
+    }
+
+    /// 连续两次 `from_clock` 不能撞种子：时钟粒度再粗也有进程内序号兜底。
+    #[test]
+    fn clock_seeds_differ_even_with_a_coarse_clock() {
+        let first = Rng::from_clock().next_u64();
+        let second = Rng::from_clock().next_u64();
+        assert_ne!(first, second, "连续两次取种子应当得到不同的序列");
+    }
+
+    /// 拒绝采样之后 `below` 仍然只会给出范围内的小标。
+    #[test]
+    fn below_stays_in_range() {
+        let mut rng = Rng::new(123);
+        for bound in [2, 3, 10, 1000] {
+            for _ in 0..200 {
+                assert!(rng.below(bound) < bound);
+            }
+        }
+        assert_eq!(rng.below(0), 0);
+        assert_eq!(rng.below(1), 0);
     }
 
     /// 同一个种子给出同一串数 (测试依赖这条才能钉住行为)。

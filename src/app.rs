@@ -435,8 +435,8 @@ fn build_top_bar(
     let left_toggle = {
         let weak = weak.clone();
         let hidden = !config.ui.show_left_panel;
-        cx.new(|cx| {
-            let mut toggle = IconToggle::left(hidden, move |hidden, window, cx| {
+        cx.new(|_cx| {
+            IconToggle::left(hidden, move |hidden, window, cx| {
                 weak.update(cx, |this, cx| {
                     this.config.ui.show_left_panel = !hidden;
                     // 窄窗口里手动拉开：本档位内不再自动收起这一栏。
@@ -454,9 +454,7 @@ fn build_top_bar(
                 })
                 .ok();
                 true
-            });
-            toggle.set_disabled(!page.has_nav() && page != Page::Typing, cx);
-            toggle
+            })
         })
     };
     let right_toggle = {
@@ -1114,9 +1112,8 @@ impl AppView {
         self.page = page;
         // 「快捷设置」只在打字页出现，离开时把面板一起收起来。
         self.quick_settings_open = false;
-        let left_disabled = !page.has_nav() && page != Page::Typing;
-        self.left_toggle
-            .update(cx, |toggle, cx| toggle.set_disabled(left_disabled, cx));
+        // 左栏在每一页都有 (打字页是信息栏，文章 / 设置页是导航)，开关永远可用，
+        // 不再算一个恒为 false 的禁用条件；右栏只有打字页有。
         self.right_toggle.update(cx, |toggle, cx| {
             toggle.set_disabled(!page.has_right_panel(), cx)
         });
@@ -1619,7 +1616,7 @@ impl AppView {
     /// Tab / Shift+Tab：在文章列表里切到下一篇 / 上一篇，到头循环。
     ///
     /// 只在「还没开打」或「已经打完」时生效：打到一半按 Tab 不该换文章，那一下仍然
-    /// 只被拦掉 (见 [`Self::new`] 里的按键拦截器)。顺序按文章库的默认顺序
+    /// 只被拦掉 (见 [`Self::wire`] 里的按键拦截器)。顺序按文章库的默认顺序
     /// (修改时间倒序，见 [`crate::article::ArticleRepo`])，与文章列表的默认顺序一致。
     pub fn tab_switch_article(
         &mut self,
@@ -2273,6 +2270,20 @@ impl AppView {
 
     pub fn confirm_enabled(&self, cx: &App) -> bool {
         match &self.dialog {
+            Some(DialogState::RenameArticle { .. } | DialogState::RenameProvider { .. }) => {
+                self.rename_validity(cx)
+            }
+            Some(DialogState::Confirm { .. }) => true,
+            None => false,
+        }
+    }
+
+    /// 重命名对话框的输入能否提交：非空、确实改了、且不与已有的名字重复。
+    ///
+    /// 两处调用 (`confirm_enabled` 控制按钮状态，`dialog_overlay` 决定渲染) 共用
+    /// 这一份口径，避免改了一处忘了另一处。
+    fn rename_validity(&self, cx: &App) -> bool {
+        match &self.dialog {
             Some(DialogState::RenameArticle { id, input }) => {
                 let title = input.text(cx);
                 let title = title.trim();
@@ -2289,8 +2300,7 @@ impl AppView {
                 !name.is_empty()
                     && (name == old_name || !self.config.ai.iter().any(|p| p.name == name))
             }
-            Some(DialogState::Confirm { .. }) => true,
-            None => false,
+            _ => false,
         }
     }
 
@@ -3018,29 +3028,18 @@ impl AppView {
         };
         let palette = self.palette;
         let (title, body, input, enabled) = match dialog {
-            DialogState::RenameArticle { id, input } => {
-                let valid = {
-                    let value = input.text(cx);
-                    let value = value.trim().to_string();
-                    let current = self
-                        .repo
-                        .get(id)
-                        .map(|article| article.title.clone())
-                        .unwrap_or_default();
-                    !value.is_empty()
-                        && value != current
-                        && !self.repo.title_exists(&value, Some(id))
-                };
-                ("重命名文章", None, Some(input.clone()), valid)
-            }
-            DialogState::RenameProvider { old_name, input } => {
-                let value = input.text(cx);
-                let value = value.trim().to_string();
-                let valid = !value.is_empty()
-                    && (value == *old_name
-                        || !self.config.ai.iter().any(|provider| provider.name == value));
-                ("重命名 AI 配置", None, Some(input.clone()), valid)
-            }
+            DialogState::RenameArticle { input, .. } => (
+                "重命名文章",
+                None,
+                Some(input.clone()),
+                self.rename_validity(cx),
+            ),
+            DialogState::RenameProvider { input, .. } => (
+                "重命名 AI 配置",
+                None,
+                Some(input.clone()),
+                self.rename_validity(cx),
+            ),
             DialogState::Confirm { title, message, .. } => {
                 (title.as_ref(), Some(message.clone()), None, true)
             }

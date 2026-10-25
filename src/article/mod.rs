@@ -513,7 +513,7 @@ impl ArticleRepo {
     pub fn install_seeds(&mut self) -> usize {
         let now = now_secs();
         let mut failed = 0usize;
-        for (index, (title, _tags, content)) in SEED_ARTICLES.iter().enumerate() {
+        for (index, (title, content)) in SEED_ARTICLES.iter().enumerate() {
             let mut article = Article::new(*title, *content, ArticleSource::Builtin);
             article.created_at = now.saturating_sub(index as u64);
             if let Err(error) = self.save(article) {
@@ -530,7 +530,7 @@ impl ArticleRepo {
     pub fn restore_seeds(&mut self) -> usize {
         let now = now_secs();
         let mut added = 0usize;
-        for (title, _tags, content) in SEED_ARTICLES.iter() {
+        for (title, content) in SEED_ARTICLES.iter() {
             let exists = self
                 .items
                 .iter()

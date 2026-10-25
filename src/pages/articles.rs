@@ -849,9 +849,9 @@ pub struct AnalysisRow {
     _subs: Vec<Subscription>,
 }
 
-/// 按每篇字符数算自动拟定篇数：向上取整，至少 1 篇，最多 200 篇。
+/// 按每篇字符数算自动拟定篇数：向上取整，至少 1 篇，最多 [`MAX_GENERATED_ARTICLES`] 篇。
 fn auto_article_count(chars: usize, per: usize) -> Option<usize> {
-    (per > 0).then(|| chars.div_ceil(per).clamp(1, 200))
+    (per > 0).then(|| chars.div_ceil(per).clamp(1, MAX_GENERATED_ARTICLES))
 }
 
 /// 用户填的拟定篇数：0、解析失败或超过自动篇数时都视同自动篇数。
