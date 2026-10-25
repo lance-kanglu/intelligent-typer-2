@@ -893,33 +893,39 @@ fn is_practice_word(token: &str) -> bool {
         })
 }
 
+/// 分词乱序把哪些字符当分隔符：空白与中英文标点，分隔符本身不进入乱序结果。
+///
+/// 这张表是**唯一口径**：表里的字符按设计丢弃，表外的字符 (包括 `——`、`……`、
+/// `《》` 这类标点) 必须原样保留。`scramble` 的字符守恒测试也用它。
+fn is_separator(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '，' | '。'
+                | '、'
+                | '；'
+                | '：'
+                | '？'
+                | '！'
+                | '“'
+                | '”'
+                | '（'
+                | '）'
+                | ','
+                | '.'
+                | ';'
+                | ':'
+                | '?'
+                | '!'
+                | '"'
+                | '('
+                | ')'
+        )
+}
+
 fn split_on_punctuation(content: &str) -> Vec<String> {
     content
-        .split(|ch: char| {
-            ch.is_whitespace()
-                || matches!(
-                    ch,
-                    '，' | '。'
-                        | '、'
-                        | '；'
-                        | '：'
-                        | '？'
-                        | '！'
-                        | '“'
-                        | '”'
-                        | '（'
-                        | '）'
-                        | ','
-                        | '.'
-                        | ';'
-                        | ':'
-                        | '?'
-                        | '!'
-                        | '"'
-                        | '('
-                        | ')'
-                )
-        })
+        .split(is_separator)
         .map(str::trim)
         .filter(|token| !token.is_empty())
         .map(str::to_string)

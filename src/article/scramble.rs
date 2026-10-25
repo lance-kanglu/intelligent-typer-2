@@ -11,6 +11,11 @@
 //!   乱序 (短组切出来多半是孤零零的「的」「了」，打散之后读不出原来的搭配)。
 //!   最后用单个空格把词与组连成一段。
 //!
+//! 分词只决定**怎么切**，不决定**留哪些**：切成词之后一律原样收下，不再按
+//! [`is_practice_word`] 过滤 —— 否则 `——`、`……`、`《》` 这些不在分隔符表里的
+//! 标点会连同所在 token 一起被丢掉，练出来的文本静默变短 (字符多重集不守恒)。
+//! 需要「只取可打词」的是 [`unique_words`]，它在最后一步自己过滤。
+//!
 //! 这套「按空白与标点分组 → 中文长组分词 → 空格连接」的口径也被
 //! 「AI 生成 → 分词」复用 ([`unique_words`])：那边不打乱，保持原文顺序，
 //! 最后去重并按「分词上限」截断。
@@ -138,6 +143,10 @@ const SHORT_GROUP_CHARS: usize = 4;
 ///
 /// 返回「组 → 词」两层结构，顺序与原文一致：中文短组 (不超过
 /// [`SHORT_GROUP_CHARS`] 个字) 与非中文组整组保留，其它中文组走 [`cn_seg`] 分词。
+///
+/// 切出来的 token **全部保留**，包括 `——`、`《` 这类不能打的标点：它们不在
+/// [`split_on_punctuation`] 的分隔符表里，本来就该算正文。以前这里用
+/// [`is_practice_word`] 过滤，会把它们永久吃掉 (见本模块的说明)。
 fn word_groups(content: &str) -> Vec<Vec<String>> {
     split_on_punctuation(content)
         .into_iter()
@@ -148,9 +157,6 @@ fn word_groups(content: &str) -> Vec<Vec<String>> {
                 vec![group]
             } else {
                 cn_seg::segment(&group)
-                    .into_iter()
-                    .filter(|word| is_practice_word(word))
-                    .collect()
             }
         })
         .filter(|words| !words.is_empty())
@@ -166,6 +172,8 @@ pub fn unique_words(content: &str, limit: usize) -> Vec<String> {
     word_groups(content)
         .into_iter()
         .flatten()
+        // 乱序要守恒，取词表则只要「能打」的词：标点与坏 token 在这里才丢掉。
+        .filter(|word| is_practice_word(word))
         .filter(|word| {
             word.chars()
                 .any(|ch| is_han_kana_hangul(ch) || ch.is_alphanumeric())
@@ -199,6 +207,7 @@ fn has_han(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::article::is_separator;
 
     /// 任意种子都能给出数：0 也可以，相邻种子序列不相干。
     #[test]
@@ -339,9 +348,10 @@ mod tests {
         assert_eq!(got, vec!["five", "four", "one", "six", "three", "two"]);
     }
 
-    /// 分词乱序：整组是标点时不会在结果里留下多余空格。
+    /// 分词乱序：分隔符表之外的标点会原样留在结果里，不会在组与组之间制造
+    /// 多余空格 —— 它们是正文，只是不再是「词」。
     #[test]
-    fn word_mode_drops_separator_only_groups() {
+    fn word_mode_keeps_non_separator_punctuation() {
         let text = "春天，……！燕子";
         let mut rng = Rng::new(17);
         let out = scramble(text, OrderMode::Words, &mut rng);
@@ -349,6 +359,52 @@ mod tests {
         assert!(
             !out.starts_with(' ') && !out.ends_with(' '),
             "首尾不该有空格：{out}"
+        );
+        assert!(out.contains("……"), "省略号不是分隔符，必须留下：{out}");
+        assert!(!out.contains('，') && !out.contains('！'), "分隔符不进结果");
+    }
+
+    /// 分词乱序的字符守恒：`——`、`……`、`《》`、「」、`·`、`–`、`—` 这些不在
+    /// 分隔符表里的标点，曾经会被 `is_practice_word` 连同所在的 token 一起滤掉。
+    #[test]
+    fn word_mode_conserves_every_character_outside_the_separator_table() {
+        // 样本刻意不带空白与分隔符表里的标点：这样「非空白字符数」可以直接与原文比。
+        let text = "春天——来了《红楼梦》很好看……「引号」·间隔–破折—长";
+        let mut rng = Rng::new(2026);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+
+        let mut got: Vec<char> = out.chars().filter(|ch| !ch.is_whitespace()).collect();
+        let mut want: Vec<char> = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want, "只允许换序与空格分隔：{out}");
+        assert_eq!(
+            out.chars().filter(|ch| !ch.is_whitespace()).count(),
+            text.chars().filter(|ch| !ch.is_whitespace()).count(),
+            "非空白字符计数与原文一致：{out}"
+        );
+    }
+
+    /// 带分隔符的样本：去掉分隔符之后，字符多重集一个不少、一个不多。
+    #[test]
+    fn word_mode_conserves_characters_apart_from_separators() {
+        let text = "盼望着，东风——来了。\n《春》很好看！hello world";
+        let mut rng = Rng::new(31);
+        let out = scramble(text, OrderMode::Words, &mut rng);
+
+        let mut got: Vec<char> = out.chars().filter(|ch| !ch.is_whitespace()).collect();
+        let mut want: Vec<char> = text.chars().filter(|ch| !is_separator(*ch)).collect();
+        got.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(got, want, "分隔符按设计可以丢，其余字符必须守恒：{out}");
+        assert!(
+            out.contains('《') && out.contains('》'),
+            "书名号保留：{out}"
+        );
+        assert_eq!(
+            out.chars().filter(|ch| *ch == '—').count(),
+            2,
+            "破折号的两个字都保留 (可以被打散成两个 token)：{out}"
         );
     }
 
