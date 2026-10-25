@@ -5,6 +5,7 @@
 //! `choices[0].message.content`)，不对服务商做任何特判；请求体里那几个「可以不发」
 //! 的字段被 400/422 顶回来时会自动摘掉重发一次。
 
+use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, LazyLock};
@@ -17,6 +18,10 @@ use crate::config::{AiProvider, CoverageMode, ReasoningEffort};
 
 /// 重试退避基数：第 n 次重试等 800ms × 2^(n-1)，通过 `attempt.min(2)` 封顶到 3.2 秒。
 const RETRY_BACKOFF_MS: u64 = 800;
+
+/// 流式响应与普通响应的总字节上限：生成一篇文章远用不到这么多，
+/// 超过就当上游异常，别让它无限往内存里灌。
+const MAX_REPLY_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 所有 AI 请求共用的 HTTP agent。
 ///
@@ -115,7 +120,7 @@ fn generate_body(model: &str, req: &Request) -> Value {
             {"role": "user", "content": build_prompt(req)},
         ],
         "temperature": 1.0,
-        "stream": false,
+        "stream": true,
         "response_format": {"type": "json_object"},
     });
     if req.effort.thinking_off() {
@@ -144,20 +149,20 @@ pub fn generate(
         bail!("目标字词不能为空");
     }
     let body = generate_body(model, req);
-    let text = post_chat(
+    let content = post_chat(
         provider,
         &body,
         &["response_format", "reasoning_effort", "thinking"],
         cancel,
     )?;
-    let content_raw = extract_content(&text)?;
-    parse_generated(&content_raw)
+    parse_generated(&content)
 }
 
 /// 在独立线程里生成文章；`cancel` 置位后最多 100ms 就返回 [`Cancelled`]。
 ///
-/// HTTP 请求本身没法打断：被放弃的线程会继续跑到请求超时 (最多 180s) 后自行结束，
-/// 期间它在下一次重试前看到取消标记就会提前退出。这样界面不会被一次挂起的连接拖住。
+/// 生成请求默认开启流式输出：worker 每读到一行 SSE 都会检查取消标记，取消后
+/// 丢弃响应读取器就断开了连接，服务端通常会随之停止生成。接不上流式的服务会
+/// 退到非流式回退，那种请求没法从外面打断，只能等它自己结束。
 pub fn generate_cancellable(
     provider: AiProvider,
     model: String,
@@ -240,7 +245,11 @@ pub fn parse_models(text: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// 发送 chat/completions 请求，对限流与临时故障做有限重试。
+/// 发送 chat/completions 请求，返回模型产出的正文内容。
+///
+/// 默认走流式：每个数据块到达时都检查取消标记，取消就丢弃连接。服务端不接受
+/// 某个可选字段 (400/422) 时逐级退让：先摘掉可选字段，仍然失败再关掉流式，
+/// 所以支持流式的服务不会被一个 `response_format` 顶回非流式。
 fn post_chat(
     provider: &AiProvider,
     body: &Value,
@@ -249,7 +258,7 @@ fn post_chat(
 ) -> Result<String> {
     let url = provider.chat_endpoint();
     let mut last_error: Option<anyhow::Error> = None;
-    let mut fallback_body: Option<String> = None;
+    let mut stage = 0u8;
     for attempt in 0..4u32 {
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
@@ -260,10 +269,7 @@ fn post_chat(
                 Duration::from_millis(RETRY_BACKOFF_MS * (1 << attempt.min(2))),
             )?;
         }
-        let payload = match &fallback_body {
-            Some(text) => text.clone(),
-            None => serde_json::to_string(body)?,
-        };
+        let payload = chat_payload(body, droppable, stage)?;
         let mut resp = match http()
             .post(&url)
             .header(
@@ -280,25 +286,50 @@ fn post_chat(
         {
             Ok(resp) => resp,
             Err(err) => {
-                last_error = Some(anyhow!("请求 {url} 失败: {err}"));
+                let message = anyhow!("请求 {url} 失败: {err}");
+                if !is_retryable_transport(&err) {
+                    return Err(message);
+                }
+                last_error = Some(message);
                 continue;
             }
         };
         let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            let is_stream = resp
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.to_ascii_lowercase().contains("text/event-stream"));
+            if is_stream {
+                let reader = resp
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_REPLY_BYTES)
+                    .reader();
+                return collect_stream(BufReader::new(reader), cancel);
+            }
+            let text = resp
+                .body_mut()
+                .with_config()
+                .limit(MAX_REPLY_BYTES)
+                .read_to_string()
+                .context("读取接口响应失败")?;
+            return extract_content(&text);
+        }
         let text = resp
             .body_mut()
+            .with_config()
+            .limit(MAX_REPLY_BYTES)
             .read_to_string()
-            .context("读取接口响应失败")?;
-        if (200..300).contains(&status) {
-            return Ok(text);
-        }
+            .unwrap_or_default();
         let detail = extract_error_message(&text).unwrap_or_else(|| truncate(&text, 300));
-        if fallback_body.is_none() && !droppable.is_empty() && matches!(status, 400 | 422) {
-            fallback_body = Some(serde_json::to_string(&without_fields(body, droppable))?);
-            last_error = Some(anyhow!("{}", describe_status(status, &detail)));
+        let err = anyhow!("{}", describe_status(status, &detail));
+        if matches!(status, 400 | 422) && stage < 2 {
+            stage += 1;
+            last_error = Some(err);
             continue;
         }
-        let err = anyhow!("{}", describe_status(status, &detail));
         if status == 429 || status >= 500 {
             last_error = Some(err);
             continue;
@@ -306,6 +337,86 @@ fn post_chat(
         return Err(err);
     }
     Err(last_error.unwrap_or_else(|| anyhow!("请求接口失败")))
+}
+
+/// 按退让级别拼请求体：0 原样；1 摘掉可选字段 (保留流式)；2 再关掉流式。
+fn chat_payload(body: &Value, droppable: &[&str], stage: u8) -> Result<String> {
+    match stage {
+        0 => Ok(serde_json::to_string(body)?),
+        1 => Ok(serde_json::to_string(&without_fields(body, droppable))?),
+        _ => {
+            let mut fields: Vec<&str> = droppable.to_vec();
+            fields.push("stream");
+            Ok(serde_json::to_string(&without_fields(body, &fields))?)
+        }
+    }
+}
+
+/// 这个传输错误值不值得重试：只有超时、连接中断与协议截断可以重试。
+///
+/// DNS 失败、TLS 握手失败、连接被拒、地址非法这些不会自愈，首错即报 —— 否则
+/// 一次拼错地址要白白重试四次、拖到几分钟才给用户提示。
+fn is_retryable_transport(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::Timeout(_) | ureq::Error::Protocol(_) | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::WouldBlock
+                | std::io::ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
+}
+
+/// 读流式响应，把各数据块的 `delta.content` 拼成完整内容。
+///
+/// 每读一行先看取消标记：置位就返回 [`Cancelled`]，读取器随栈帧一起 drop，
+/// 连接随之断开。只认 OpenAI 的 `data: {...}` / `data: [DONE]` 形态，
+/// 注释行 (`: keep-alive`) 与别的事件字段直接跳过。
+fn collect_stream(mut reader: impl BufRead, cancel: &AtomicBool) -> Result<String> {
+    let mut content = String::new();
+    let mut line = String::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        line.clear();
+        let read = reader.read_line(&mut line).context("读取流式响应失败")?;
+        if read == 0 {
+            break;
+        }
+        let Some(data) = line.trim_end().strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() {
+            continue;
+        }
+        if data == "[DONE]" {
+            break;
+        }
+        let value: Value = serde_json::from_str(data)
+            .with_context(|| format!("流式响应不是合法 JSON: {}", truncate(data, 200)))?;
+        if let Some(error) = value.get("error") {
+            let detail = error
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| truncate(data, 300));
+            bail!("接口流式返回错误：{detail}");
+        }
+        if let Some(delta) = value
+            .pointer("/choices/0/delta/content")
+            .and_then(Value::as_str)
+        {
+            content.push_str(delta);
+        }
+    }
+    Ok(content)
 }
 
 /// 可被取消的 sleep：每 50ms 看一次标记。
@@ -540,6 +651,91 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let error = sleep_cancellable(&cancel, Duration::from_secs(30)).unwrap_err();
         assert!(error.downcast_ref::<Cancelled>().is_some());
+    }
+
+    /// 流式响应的 `delta.content` 逐个拼起来，`[DONE]` 结束；拼出来的 JSON
+    /// 仍然是完整可解析的一篇。
+    #[test]
+    fn stream_accumulates_delta_content_until_done() {
+        let body = r#"data: {"choices":[{"delta":{"content":"{\"title\""}}]}
+data: {"choices":[{"delta":{"content":":\"春日\",\"content\":\"正文\"}"}}]}
+data: [DONE]
+"#;
+        let cancel = AtomicBool::new(false);
+        let content = collect_stream(BufReader::new(body.as_bytes()), &cancel).unwrap();
+        assert_eq!(content, r#"{"title":"春日","content":"正文"}"#);
+        let article = parse_generated(&content).unwrap();
+        assert_eq!(article.title, "春日");
+        assert_eq!(article.content, "正文");
+    }
+
+    /// 取消后不再读下一行：读到的内容随 `Cancelled` 一起丢弃。
+    #[test]
+    fn stream_stops_when_cancelled() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"甲\"}}]}\n";
+        let cancel = AtomicBool::new(true);
+        let error = collect_stream(BufReader::new(body.as_bytes()), &cancel).unwrap_err();
+        assert!(error.downcast_ref::<Cancelled>().is_some());
+    }
+
+    /// 流里夹带的错误对象要原样报出来，别当成空内容。
+    #[test]
+    fn stream_surfaces_error_payloads() {
+        let body = "data: {\"error\":{\"message\":\"quota exceeded\"}}\n";
+        let cancel = AtomicBool::new(false);
+        let error = collect_stream(BufReader::new(body.as_bytes()), &cancel).unwrap_err();
+        assert!(error.to_string().contains("quota exceeded"), "{error}");
+    }
+
+    /// 只重试会自愈的传输错误：超时 / 连接中断 / 协议截断可以，DNS、TLS、
+    /// 连接被拒一律首错即报。
+    #[test]
+    fn only_transient_transport_errors_are_retried() {
+        use std::io::ErrorKind;
+        for kind in [
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::BrokenPipe,
+            ErrorKind::TimedOut,
+            ErrorKind::UnexpectedEof,
+        ] {
+            assert!(
+                is_retryable_transport(&ureq::Error::Io(std::io::Error::from(kind))),
+                "{kind:?} 应当重试"
+            );
+        }
+        for kind in [
+            ErrorKind::ConnectionRefused,
+            ErrorKind::AddrNotAvailable,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidData,
+        ] {
+            assert!(
+                !is_retryable_transport(&ureq::Error::Io(std::io::Error::from(kind))),
+                "{kind:?} 不该重试"
+            );
+        }
+        assert!(!is_retryable_transport(&ureq::Error::HostNotFound));
+        assert!(is_retryable_transport(&ureq::Error::ConnectionFailed));
+    }
+
+    /// 400/422 时先摘可选字段、保留流式；还不行才关掉流式。
+    #[test]
+    fn chat_payload_gives_up_streaming_last() {
+        let body = json!({
+            "model": "m",
+            "stream": true,
+            "response_format": {"type": "json_object"},
+        });
+        let stage = |stage| -> Value {
+            serde_json::from_str(&chat_payload(&body, &["response_format"], stage).unwrap())
+                .unwrap()
+        };
+        assert_eq!(stage(0)["stream"], json!(true));
+        assert!(stage(1)["response_format"].is_null(), "第一级先摘可选字段");
+        assert_eq!(stage(1)["stream"], json!(true), "流式保留");
+        assert!(stage(2)["stream"].is_null(), "第二级才关掉流式");
+        assert!(stage(2)["response_format"].is_null());
     }
 
     #[test]
