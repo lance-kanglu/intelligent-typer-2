@@ -257,15 +257,8 @@ fn soft_chip_bg(app: &AppView) -> Hsla {
 fn unfamiliar_section(app: &AppView) -> AnyElement {
     let palette = app.palette;
     // 最新加入的排在最前；只改显示顺序，文章里仍按追加顺序存。
-    let words: Vec<&str> = app
-        .repo
-        .items()
-        .iter()
-        .find(|article| {
-            article.title == crate::article::UNFAMILIAR_TITLE || article.is_unfamiliar()
-        })
-        .map(|article| article.content.split_whitespace().collect())
-        .unwrap_or_default();
+    // 词表由 AppView 按文章库版本缓存，不在 render 里 split_whitespace。
+    let words = &app.unfamiliar_words;
     // 本次会话里打错过的词用 danger，其余累积下来的用次级灰。
     let subtle_text: Hsla = rgb(SUBTLE_TEXT).into();
     let word_color = |word: &str| {
@@ -304,7 +297,7 @@ fn unfamiliar_section(app: &AppView) -> AnyElement {
                 .pb(px(8.))
                 // 放不下的词 (包括只露出一半的) 直接裁掉，等窗口变大再显示。
                 .overflow_hidden()
-                .children(words.into_iter().rev().map(|word| {
+                .children(words.iter().rev().map(|word| {
                     div()
                         .px(px(4.))
                         .py(px(1.))

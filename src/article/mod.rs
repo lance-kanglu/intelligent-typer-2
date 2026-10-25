@@ -246,6 +246,18 @@ impl ArticleRepo {
         self.items.iter().find(|article| article.id == id)
     }
 
+    /// 「不熟字词」面板要显示的全部词；没有那一篇时为空。
+    ///
+    /// 面板每帧都要读，调用方按 [`Self::revision`] 缓存这一份即可，
+    /// 不必每帧对正文做一次 `split_whitespace`。
+    pub fn unfamiliar_words(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .find(|article| article.title == UNFAMILIAR_TITLE || article.is_unfamiliar())
+            .map(Article::unfamiliar_words)
+            .unwrap_or_default()
+    }
+
     pub fn title_exists(&self, title: &str, except_id: Option<&str>) -> bool {
         self.items
             .iter()
@@ -1347,6 +1359,21 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&outside).unwrap(), "保留");
         assert!(repo.items().is_empty());
+    }
+
+    /// 面板用的「不熟字词」快照：按追加顺序给出全部词，新增后能看到。
+    #[test]
+    fn repo_unfamiliar_words_snapshot_follows_additions() {
+        let mut repo = temp_repo("unfamiliar-snapshot");
+        assert!(repo.unfamiliar_words().is_empty());
+        repo.add_unfamiliar(&["工".into(), "期".into()]).unwrap();
+        assert_eq!(repo.unfamiliar_words(), vec!["工", "期"]);
+        repo.add_unfamiliar(&["式".into(), "工".into()]).unwrap();
+        assert_eq!(
+            repo.unfamiliar_words(),
+            vec!["工", "期", "式"],
+            "去重且保序"
+        );
     }
 
     /// 文章目录读不出来时不能静默当空库：要留下启动提示，且重复重载不重复堆积。

@@ -259,6 +259,9 @@ pub struct AppView {
     pub config_read_only: bool,
     /// 上一次输入是不是键盘：决定录入框失焦后要不要自动抢回焦点。
     keyboard_interaction: bool,
+    /// 「不熟字词」面板的词表快照，按 [`ArticleRepo::revision`] 失效。
+    pub(crate) unfamiliar_words: Vec<String>,
+    unfamiliar_revision: u64,
     /// 配置落盘的防抖状态：高频改动先留在内存里，稍后合并成一次写盘。
     config_save: SaveDebounce,
     pub now: Instant,
@@ -738,6 +741,9 @@ impl AppView {
             config_read_only,
             // 启动时默认按键盘交互处理：第一帧要把焦点送进录入框。
             keyboard_interaction: true,
+            unfamiliar_words: Vec::new(),
+            // 与初始 revision 0 不同，第一帧就会填一次快照。
+            unfamiliar_revision: u64::MAX,
             config_save: SaveDebounce::default(),
             now: Instant::now(),
             titlebar: TitlebarAppearance::default(),
@@ -1789,6 +1795,16 @@ impl AppView {
             }
         }
         cx.notify();
+    }
+
+    /// 文章库变了才重算「不熟字词」面板的词表；面板每帧只读这份快照。
+    fn sync_unfamiliar_words(&mut self) {
+        let revision = self.repo.revision();
+        if self.unfamiliar_revision == revision {
+            return;
+        }
+        self.unfamiliar_revision = revision;
+        self.unfamiliar_words = self.repo.unfamiliar_words();
     }
 
     /// 任意鼠标按下都记成「鼠标交互」：之后录入框失焦不再自动抢回焦点，
@@ -3107,6 +3123,7 @@ impl Render for AppView {
         self.titlebar.sync(window, self.mode.is_dark());
         // 记账：按键、计时、自动滚动。都在画之前做完，这一帧的数字才是新的。
         self.drain_key_presses(cx);
+        self.sync_unfamiliar_words();
         if self
             .session
             .as_ref()
