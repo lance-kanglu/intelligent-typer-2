@@ -75,12 +75,22 @@ if ($GenInstall.Count -eq 0) {
 }
 $GenInstallPath = $GenInstall[0].Source
 
-# 桌面 <项目名>\ 文件夹。下一步会把它整个删掉重建，所以先把待删路径钉死在桌面之内，
-# 并且确认它就是上面算出来的那一个 —— 万一项目名异常，宁可停下也不能删错东西。
+# 桌面 <项目名>\ 文件夹。下一步会把它整个删掉重建，所以先把待删路径钉死在桌面之内：
+# 归一化之后要求父目录正好是桌面。只做字符串 StartsWith 挡不住 `..` ——
+# `Desktop\..` 仍然以 Desktop 开头，删的却是桌面本身。
 $DesktopDir = [Environment]::GetFolderPath('Desktop')
 if ([string]::IsNullOrEmpty($DesktopDir)) { $DesktopDir = Join-Path $env:USERPROFILE 'Desktop' }
-$TargetDir = Join-Path $DesktopDir $ProjectName
-if (-not $TargetDir.StartsWith($DesktopDir, [StringComparison]::OrdinalIgnoreCase)) {
+$DesktopDir = [System.IO.Path]::GetFullPath($DesktopDir).TrimEnd('\', '/')
+if (($ProjectName.Trim() -ne $ProjectName) -or
+    ($ProjectName -match '[\\/:*?"<>|]') -or
+    ($ProjectName -match '^\.+$') -or
+    ($ProjectName -match '[. ]$')) {
+    Write-Host "项目名不适合当文件夹名，拒绝打包：$ProjectName"
+    exit 1
+}
+$TargetDir = [System.IO.Path]::GetFullPath((Join-Path $DesktopDir $ProjectName))
+$TargetParent = [System.IO.Path]::GetDirectoryName($TargetDir).TrimEnd('\', '/')
+if (-not [string]::Equals($TargetParent, $DesktopDir, [StringComparison]::OrdinalIgnoreCase)) {
     Write-Host "拒绝操作桌面之外的路径：$TargetDir"
     exit 1
 }
@@ -118,7 +128,13 @@ try {
         if (-not (Test-Path -LiteralPath $name)) { throw "缺少产物：$name" }
     }
 
-    if (Test-Path -LiteralPath $TargetDir) { Remove-Item -LiteralPath $TargetDir -Recurse -Force }
+    if (Test-Path -LiteralPath $TargetDir) {
+        # 只删文件夹：桌面上同名的是个文件 (或链接) 时宁可停下，别顺手删掉。
+        if (-not (Test-Path -LiteralPath $TargetDir -PathType Container)) {
+            throw "桌面上同名路径不是文件夹，拒绝删除：$TargetDir"
+        }
+        Remove-Item -LiteralPath $TargetDir -Recurse -Force
+    }
     $null = New-Item -ItemType Directory -Path $TargetDir
     Move-Item -LiteralPath 'Setup.7z' -Destination $TargetDir
     Move-Item -LiteralPath 'Setup.ps1' -Destination $TargetDir

@@ -221,7 +221,7 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 `StartsWith` 校验，`$ProjectName` 取自 dist 里的 exe 名，`..exe` 之类可让
 `"$DesktopDir\.."` 仍以桌面路径开头、校验通过，`Remove-Item -Recurse -Force` 删到桌面之外。
 
-- [ ] `[IO.Path]::GetFullPath` 归一化后要求目标父目录等于桌面目录，且 `$ProjectName`
+- [x] `[IO.Path]::GetFullPath` 归一化后要求目标父目录等于桌面目录，且 `$ProjectName`
   不含分隔符/点段，否则拒绝执行。
 
 ### 18. `window_capture.py` GDI 句柄泄漏
