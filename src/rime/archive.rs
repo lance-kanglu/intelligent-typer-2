@@ -51,6 +51,9 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<ZipEntry>> {
 
     let mut out = Vec::with_capacity(count);
     let mut total = 0usize;
+    // 先按中央目录声明的大小做累计预算：真去解压之前就挡住 zip 炸弹，
+    // 而不是每条解压完再拿实际大小检查 (单条就可能先分配 EXTRACT_LIMIT 量级内存)。
+    let mut declared_total = 0usize;
     let mut cursor = cd_offset;
     for _ in 0..count {
         if u32_at(bytes, cursor)? != SIG_CENTRAL {
@@ -69,6 +72,13 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<ZipEntry>> {
 
         if name.ends_with('/') {
             continue; // 目录项
+        }
+        declared_total = declared_total.saturating_add(uncomp_size);
+        if declared_total > EXTRACT_LIMIT {
+            bail!(
+                "压缩包声明解压后超过 {} MB，已中止",
+                EXTRACT_LIMIT / 1024 / 1024
+            );
         }
         let data = read_local(bytes, local_offset, comp_size, uncomp_size, method)
             .map_err(|err| anyhow!("解压 {name} 失败: {err}"))?;
@@ -203,17 +213,21 @@ fn safe_relative_path(name: &str) -> Result<Option<PathBuf>> {
     if normalized.ends_with('/') {
         return Ok(None); // 目录项：目录按需创建
     }
-    let trimmed = normalized.trim();
-    if trimmed.is_empty() {
+    if normalized.trim().is_empty() {
         return Ok(None);
     }
     let mut out = PathBuf::new();
-    for part in trimmed.split('/') {
+    // 不要对整段名字做 `trim()`：尾随空格在 Windows 上会被文件名 API 吃掉，
+    // `NUL ` 会变成设备名 `NUL`、`a.` 会撞上 `a`，必须按原样看见再拒绝。
+    for part in normalized.split('/') {
         if part.is_empty() || part == "." {
             continue;
         }
         if part == ".." || part.contains(':') {
             bail!("压缩包里的路径不合法: {name}");
+        }
+        if part.ends_with([' ', '.']) {
+            bail!("压缩包条目名 {name} 的路径段以空格或点结尾，Windows 上会撞名");
         }
         if is_reserved_device_name(part) {
             bail!("压缩包条目名 {name} 使用了 Windows 保留设备名");
@@ -229,7 +243,13 @@ fn safe_relative_path(name: &str) -> Result<Option<PathBuf>> {
 /// Windows 保留设备名：`CON` / `NUL` / `PRN` / `AUX` / `COM1`–`COM9` / `LPT1`–`LPT9`。
 /// 条目名撞上这些会让 `fs::write` 打到设备上而不是普通文件。
 fn is_reserved_device_name(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part);
+    // Windows 会吃掉名字里的尾随空格与点：`NUL .dict.yaml` 的主名仍是 `NUL`，
+    // 所以先规整再比，不能只看原始段名。
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or(part)
+        .trim_end_matches([' ', '.']);
     let upper = stem.to_ascii_uppercase();
     matches!(upper.as_str(), "CON" | "NUL" | "PRN" | "AUX")
         || (upper.len() == 4
@@ -346,9 +366,18 @@ mod tests {
         assert!(safe_relative_path("NUL").is_err());
         assert!(safe_relative_path("COM1.yaml").is_err());
         assert!(safe_relative_path("LPT9.txt").is_err());
+        // 尾随空格 / 点会被 Windows 吃掉，`NUL .yaml` 仍然是设备名。
+        assert!(safe_relative_path("NUL .dict.yaml").is_err());
+        assert!(safe_relative_path("CON .txt").is_err());
+        assert!(safe_relative_path("a./b.dict.yaml").is_err());
+        assert!(safe_relative_path("目录 /b.dict.yaml").is_err());
         // 正常名字不受影响。
         assert!(safe_relative_path("COM10.yaml").is_ok(), "COM10 不是保留名");
         assert!(safe_relative_path("console.yaml").is_ok(), "小写不撞保留名");
+        assert!(
+            safe_relative_path("输入 方案/a.dict.yaml").is_ok(),
+            "中间的空格不是尾随空格"
+        );
     }
 
     #[test]
@@ -466,13 +495,14 @@ mod tests {
         assert!(err.to_string().contains("超过声明"), "实际报错：{err}");
     }
 
-    /// 声明得离谱 (几 GB) 也不许真去分配那么多内存：解压上限是
-    /// [`EXTRACT_LIMIT`]，长度校验再兜一层「与声明不一致」。
+    /// 声明得离谱 (几 GB) 也不许真去分配那么多内存：中央目录的累计预算在
+    /// 解压之前就把它挡住。
     #[test]
     fn huge_declared_sizes_do_not_allocate() {
         let data = b"a\tgong\n".repeat(100);
         let zip = build_deflated_zip("huge.dict.yaml", &data, u32::MAX as usize);
-        let err = read_zip(&zip).expect_err("声明大小与实际不符应当报错");
-        assert!(err.to_string().contains("字节"), "实际报错：{err}");
+        let err = read_zip(&zip).expect_err("声明大小超过解压上限应当报错");
+        assert!(err.to_string().contains("超过"), "实际报错：{err}");
+        assert!(err.to_string().contains("MB"), "实际报错：{err}");
     }
 }

@@ -21,8 +21,14 @@ pub use dict::{DictStats, RimeDict, decode_text};
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+
+/// 压缩包文件本身的上限：方案包通常几十 MB，超过这个数的先拒绝再读。
+const MAX_ZIP_BYTES: u64 = 128 * 1024 * 1024;
+/// 解压目录里的所有权清单：只有带它、且包名对得上的目录才允许复用与替换。
+const EXTRACT_MANIFEST: &str = ".extracted-by-intelligent-typer";
 
 /// 码表加载状态，用于状态栏与设置面板展示。
 #[derive(Clone, Debug)]
@@ -78,24 +84,136 @@ fn is_zip(path: &Path) -> bool {
 }
 
 /// 解压一个方案包并挑出要读的码表。
+///
+/// 先解到带随机后缀的临时目录，确认里面有可用码表、再换名成最终目录：中途失败
+/// 不会留下半套文件，也不会先删掉上一次能用的解压结果。复用同名目录前要核对
+/// 清单，只清理本程序为**同一个包**写下的目录 —— `a+b.zip` 与 `a_b.zip` 都会
+/// 落成 `a_b`，不能互相删。
 fn extract_package(path: &Path, dest_dir: &Path) -> Result<PathBuf> {
+    let size = fs::metadata(path)
+        .with_context(|| format!("读取压缩包信息失败: {}", path.display()))?
+        .len();
+    if size > MAX_ZIP_BYTES {
+        bail!(
+            "压缩包 {} 有 {:.1} MB，超过 {} MB 上限",
+            path.display(),
+            size as f64 / 1024.0 / 1024.0,
+            MAX_ZIP_BYTES / 1024 / 1024
+        );
+    }
     let bytes = fs::read(path).with_context(|| format!("读取压缩包失败: {}", path.display()))?;
     let entries = read_zip(&bytes)?;
     fs::create_dir_all(dest_dir)
         .with_context(|| format!("创建方案目录失败: {}", dest_dir.display()))?;
-    let dest = dest_dir.join(package_dir_name(path));
-    // 同一个包再选一次时先清干净：上一次留下的文件可能干扰「按方案找码表」。
-    if dest.exists() {
-        fs::remove_dir_all(&dest)
-            .with_context(|| format!("清理旧的解压目录失败: {}", dest.display()))?;
+
+    let dir_name = package_dir_name(path);
+    let dest = dest_dir.join(&dir_name);
+    let temp = unique_sibling(dest_dir, &dir_name, "tmp");
+    let staged = (|| -> Result<PathBuf> {
+        archive::extract_all(&entries, &temp)?;
+        fs::write(temp.join(EXTRACT_MANIFEST), package_identity(path))
+            .with_context(|| format!("写入解压清单失败: {}", temp.display()))?;
+        // 先确认包里真有码表，再拿它替换上一次的解压结果。
+        let found = schema::find_dict_in(&temp).ok_or_else(|| {
+            anyhow!(
+                "压缩包 {} 里没有找到可用的码表 (*.dict.yaml)",
+                path.display()
+            )
+        })?;
+        found
+            .strip_prefix(&temp)
+            .map(Path::to_path_buf)
+            .map_err(|_| anyhow!("解压出的码表不在解压目录里: {}", found.display()))
+    })();
+    let relative = match staged {
+        Ok(relative) => relative,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&temp);
+            return Err(error);
+        }
+    };
+
+    if let Err(error) = replace_dir(&dest, &temp, path) {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(error);
     }
-    archive::extract_all(&entries, &dest)?;
-    schema::find_dict_in(&dest).ok_or_else(|| {
-        anyhow!(
-            "压缩包 {} 里没有找到可用的码表 (*.dict.yaml)",
-            path.display()
-        )
-    })
+    Ok(dest.join(relative))
+}
+
+/// 用暂存目录替换最终目录。旧目录先改名备份，换名失败时换回去，避免两头空。
+fn replace_dir(dest: &Path, temp: &Path, source: &Path) -> Result<()> {
+    let backup = if dest.exists() {
+        ensure_manifest_matches(dest, source)?;
+        let parent = dest.parent().unwrap_or(Path::new("."));
+        let name = dest
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "schemas".into());
+        let backup = unique_sibling(parent, &name, "old");
+        fs::rename(dest, &backup)
+            .with_context(|| format!("备份旧解压目录 {} 失败", dest.display()))?;
+        Some(backup)
+    } else {
+        None
+    };
+    match fs::rename(temp, dest) {
+        Ok(()) => {
+            if let Some(backup) = backup {
+                let _ = fs::remove_dir_all(backup);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if let Some(backup) = backup {
+                let _ = fs::rename(&backup, dest);
+            }
+            Err(anyhow!("替换解压目录 {} 失败: {error}", dest.display()))
+        }
+    }
+}
+
+/// 复用已有解压目录之前核对清单：必须是本程序写的，且属于同一个压缩包。
+fn ensure_manifest_matches(dest: &Path, source: &Path) -> Result<()> {
+    let identity = package_identity(source);
+    match fs::read_to_string(dest.join(EXTRACT_MANIFEST)) {
+        Ok(previous) if previous.trim() == identity => Ok(()),
+        Ok(previous) => bail!(
+            "解压目录 {} 已属于另一个压缩包 ({}), 请先改名或删除后再导入",
+            dest.display(),
+            previous.trim()
+        ),
+        Err(_) => bail!(
+            "解压目录 {} 已存在且不是本程序创建的，请先改名或删除后再导入",
+            dest.display()
+        ),
+    }
+}
+
+/// 压缩包的「身份」：只用文件名。同一个包换目录再导入仍认得出，而 `a+b.zip`
+/// 与 `a_b.zip` 这种清洗后同名的不同包能区分开。
+fn package_identity(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// 在 `parent` 下取一个不存在的临时目录名：`.` 开头 + 进程号 + 纳秒 + 序号。
+fn unique_sibling(parent: &Path, name: &str, tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut seq = 0u32;
+    loop {
+        let candidate = parent.join(format!(
+            ".{name}.{tag}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        if !candidate.exists() {
+            return candidate;
+        }
+        seq += 1;
+    }
 }
 
 /// 解压目录名：压缩包文件名去掉扩展名，文件名里的非法字符换成下划线。
@@ -151,6 +269,65 @@ mod tests {
             DictStatus::Failed("读取失败".into()).label(),
             "码表加载失败：读取失败"
         );
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = PathBuf::from("target")
+            .join("test-extract")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("建测试目录");
+        dir
+    }
+
+    /// 复用解压目录前必须看到本程序写的清单，而且清单得属于同一个包。
+    #[test]
+    fn replacing_an_extracted_directory_requires_our_manifest() {
+        let root = scratch("replace-dir");
+        let dest = root.join("a_b");
+        fs::create_dir_all(dest.join("old")).expect("建旧目录");
+        let temp = root.join("temp");
+        fs::create_dir_all(&temp).expect("建暂存目录");
+        fs::write(temp.join("new.dict.yaml"), "x").expect("写新码表");
+        let source = root.join("a_b.zip");
+        fs::write(&source, b"zip").expect("写包名");
+
+        // 没有清单：拒绝，旧目录与暂存目录都原样留着。
+        let error = replace_dir(&dest, &temp, &source).expect_err("无清单要拒绝");
+        assert!(error.to_string().contains("不是本程序创建"), "{error}");
+        assert!(dest.join("old").is_dir());
+        assert!(temp.join("new.dict.yaml").is_file());
+
+        // 清单属于另一个压缩包：同样拒绝 (a+b.zip 与 a_b.zip 会落到同一个名字)。
+        fs::write(dest.join(EXTRACT_MANIFEST), "other.zip").expect("写清单");
+        let error = replace_dir(&dest, &temp, &source).expect_err("换包要拒绝");
+        assert!(error.to_string().contains("另一个压缩包"), "{error}");
+
+        // 清单对得上：替换成功，暂存目录换名成目标目录，旧备份被清掉。
+        fs::write(dest.join(EXTRACT_MANIFEST), "a_b.zip").expect("写清单");
+        replace_dir(&dest, &temp, &source).expect("同一个包可以复用");
+        assert!(dest.join("new.dict.yaml").is_file());
+        assert!(!temp.exists(), "暂存目录应当已经换名");
+        assert!(!dest.join("old").exists(), "旧目录已被替换");
+        let leftovers = fs::read_dir(&root)
+            .expect("读测试目录")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".old-"))
+            .count();
+        assert_eq!(leftovers, 0, "备份目录要清干净");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 超大压缩包在 `fs::read` 之前就按文件大小拒绝，不会先读进内存。
+    #[test]
+    fn oversized_packages_are_rejected_before_reading() {
+        let root = scratch("oversized");
+        let zip = root.join("huge.zip");
+        let file = fs::File::create(&zip).expect("建空文件");
+        file.set_len(MAX_ZIP_BYTES + 1).expect("造稀疏大文件");
+        let error = extract_package(&zip, &root.join("schemas")).expect_err("超大包要拒绝");
+        assert!(error.to_string().contains("上限"), "{error}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// 真的解压一个方案包并装起来 (默认忽略，需 `--ignored` 才跑)。
