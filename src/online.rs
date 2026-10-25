@@ -11,10 +11,11 @@ mod dom;
 mod page;
 mod rate_limit;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,11 @@ use crate::article::chars::is_han;
 const BASE_URL: &str = "https://www.hanyuguoxue.com";
 const MAX_QUERY_LENGTH: usize = 24;
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// 释义缓存的总量上限：条目数与磁盘占用，超过就按 LRU 删最旧的。
+const CACHE_MAX_ENTRIES: usize = 10_000;
+const CACHE_MAX_BYTES: u64 = 400 * 1024 * 1024;
+/// 空结果 (查不到) 的缓存时间：上游后来补了词条时不能永远显示「未收录」。
+const EMPTY_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// 词典页响应体上限：正常页面几十 KB，超过 2 MB 的多半不是我们要解析的东西，
 /// 先挡住，免得先读进内存再被 DOM 遍历拖垮。
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
@@ -105,6 +111,9 @@ pub struct Reading {
 #[derive(Serialize, Deserialize)]
 struct CachedEntry {
     query: String,
+    /// 写入时间 (Unix 秒)。空结果按它算 TTL；旧缓存没有这个字段时按 0 处理。
+    #[serde(default)]
+    saved_at: u64,
     entry: Entry,
 }
 
@@ -113,12 +122,32 @@ struct CachedEntry {
 /// 旧缓存可能是在修正机制之前写下的，读取时再过一遍规范化，保证界面与
 /// 磁盘里的修正规则一致。
 pub fn load_cached(cache_dir: &Path, query: &str) -> Option<Entry> {
-    let text = std::fs::read_to_string(cache_path(cache_dir, query)).ok()?;
+    let path = cache_path(cache_dir, query);
+    let text = fs::read_to_string(&path).ok()?;
     let cached: CachedEntry = serde_json::from_str(&text).ok()?;
     if cached.query != query {
         return None;
     }
-    Some(normalize_entry(cached.entry))
+    let entry = normalize_entry(cached.entry);
+    // 空结果带 TTL：上游后补词条时要能重新查到；非空结果不受时间影响。
+    if entry.readings.is_empty() && empty_cache_expired(cached.saved_at) {
+        let _ = fs::remove_file(&path);
+        return None;
+    }
+    // LRU 用文件 mtime：命中就把 mtime 刷新成现在，清理时最旧的最先删。
+    // `File::set_modified` 只改时间戳，不重写内容。
+    if let Ok(file) = fs::File::open(&path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+    Some(entry)
+}
+
+/// 空结果是否已经超过 [`EMPTY_CACHE_TTL`]；没有时间戳的旧缓存按过期处理。
+fn empty_cache_expired(saved_at: u64) -> bool {
+    if saved_at == 0 {
+        return true;
+    }
+    crate::article::now_secs().saturating_sub(saved_at) > EMPTY_CACHE_TTL.as_secs()
 }
 
 fn normalize_entry(mut entry: Entry) -> Entry {
@@ -134,10 +163,94 @@ fn normalize_entry(mut entry: Entry) -> Entry {
 pub fn save_cached(cache_dir: &Path, query: &str, entry: &Entry) -> Result<()> {
     let cached = CachedEntry {
         query: query.to_string(),
+        saved_at: crate::article::now_secs(),
         entry: entry.clone(),
     };
     let text = serde_json::to_string_pretty(&cached).context("序列化释义缓存失败")?;
-    crate::fsutil::write_atomic(&cache_path(cache_dir, query), &text)
+    crate::fsutil::write_atomic(&cache_path(cache_dir, query), &text)?;
+    // 缓存目录没有外部索引，只能写完之后扫一遍：条目数与总字节数任一超限，
+    // 就按 mtime 从旧到新删。查询本身有 1 秒节流，这个扫描不会成为热点。
+    prune_cache(cache_dir);
+    Ok(())
+}
+
+/// 清空释义缓存目录里的全部 JSON，返回删除的文件数。
+pub fn clear_cache(cache_dir: &Path) -> std::io::Result<usize> {
+    let mut removed = 0usize;
+    for entry in fs::read_dir(cache_dir)? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            fs::remove_file(&path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// 删掉一个查询词的磁盘缓存；「重试」要让下一次查询真的发出去。
+pub fn forget_cached(cache_dir: &Path, query: &str) -> std::io::Result<()> {
+    match fs::remove_file(cache_path(cache_dir, query)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn prune_cache(cache_dir: &Path) {
+    if let Err(error) = prune_cache_to(cache_dir, CACHE_MAX_ENTRIES, CACHE_MAX_BYTES) {
+        crate::applog::write(&format!("[错误] 清理释义缓存失败：{error}"));
+    }
+}
+
+/// 按「条目数 + 总字节数」两条上限删最旧的缓存；`keep` 是保留上限，便于单测。
+fn prune_cache_to(cache_dir: &Path, max_entries: usize, max_bytes: u64) -> std::io::Result<()> {
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(cache_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            continue;
+        }
+        let meta = entry.metadata()?;
+        if !meta.is_file() {
+            continue;
+        }
+        files.push((meta.modified().unwrap_or(UNIX_EPOCH), meta.len(), path));
+    }
+    let mut total_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if files.len() <= max_entries && total_bytes <= max_bytes {
+        return Ok(());
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    let mut count = files.len();
+    for (_, len, path) in files {
+        if count <= max_entries && total_bytes <= max_bytes {
+            break;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                count -= 1;
+                total_bytes = total_bytes.saturating_sub(len);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                count -= 1;
+                total_bytes = total_bytes.saturating_sub(len);
+            }
+            Err(error) => {
+                crate::applog::write(&format!(
+                    "[错误] 删除旧释义缓存 {} 失败：{error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 文件名用查询词的 UTF-8 十六进制，避开 Windows 文件名的非法字符与大小写歧义。
@@ -687,6 +800,119 @@ mod tests {
         save_cached(&dir, "甲", &old).unwrap();
         let loaded = load_cached(&dir, "甲").expect("旧缓存可读");
         assert_eq!(loaded.readings[0].explanation, "① 甲 · 乙");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 空结果有 TTL：过期的「未收录」要能在下次查询时重新联网；非空结果不受影响。
+    #[test]
+    fn empty_results_expire_but_real_entries_do_not() {
+        let dir = temp_dir("ttl");
+        let old = crate::article::now_secs() - EMPTY_CACHE_TTL.as_secs() - 1;
+        let expired = CachedEntry {
+            query: "无".into(),
+            saved_at: old,
+            entry: Entry::default(),
+        };
+        let path = cache_path(&dir, "无");
+        std::fs::write(&path, serde_json::to_string(&expired).unwrap()).unwrap();
+        assert_eq!(load_cached(&dir, "无"), None, "过期空结果不能命中");
+        assert!(!path.exists(), "过期空结果顺手删掉");
+
+        let real = CachedEntry {
+            query: "甲".into(),
+            saved_at: old,
+            entry: Entry {
+                readings: vec![Reading {
+                    pinyin: "jiǎ".into(),
+                    explanation: "① 天干第一位".into(),
+                }],
+                source_url: None,
+            },
+        };
+        std::fs::write(
+            cache_path(&dir, "甲"),
+            serde_json::to_string(&real).unwrap(),
+        )
+        .unwrap();
+        assert!(load_cached(&dir, "甲").is_some(), "非空结果不因 TTL 失效");
+
+        // 没有时间戳的旧缓存：非空的照旧能用，空结果按过期处理。
+        let legacy = CachedEntry {
+            query: "乙".into(),
+            saved_at: 0,
+            entry: Entry {
+                readings: vec![Reading {
+                    pinyin: "yǐ".into(),
+                    explanation: "① 天干第二位".into(),
+                }],
+                source_url: None,
+            },
+        };
+        std::fs::write(
+            cache_path(&dir, "乙"),
+            serde_json::to_string(&legacy).unwrap(),
+        )
+        .unwrap();
+        assert!(load_cached(&dir, "乙").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 超出条目上限时按 mtime 从旧到新删，保留最新写入的那一条。
+    #[test]
+    fn cache_pruning_drops_the_oldest_entries() {
+        let dir = temp_dir("prune-entries");
+        for (name, age_minutes) in [("old", 30u64), ("mid", 20), ("new", 10)] {
+            let path = cache_path(&dir, name);
+            std::fs::write(&path, "{}").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age_minutes * 60))
+                .unwrap();
+        }
+        prune_cache_to(&dir, 2, u64::MAX).unwrap();
+        assert!(!cache_path(&dir, "old").exists(), "最旧的先删");
+        assert!(cache_path(&dir, "mid").exists());
+        assert!(cache_path(&dir, "new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 字节上限同样生效：删到总大小落回上限以内。
+    #[test]
+    fn cache_pruning_honours_the_byte_budget() {
+        let dir = temp_dir("prune-bytes");
+        for (name, age_minutes) in [("old", 30u64), ("mid", 20), ("new", 10)] {
+            let path = cache_path(&dir, name);
+            std::fs::write(&path, vec![b'x'; 100]).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age_minutes * 60))
+                .unwrap();
+        }
+        prune_cache_to(&dir, 100, 150).unwrap();
+        assert!(!cache_path(&dir, "old").exists());
+        assert!(!cache_path(&dir, "mid").exists());
+        assert!(cache_path(&dir, "new").exists(), "最新的留下");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clearing_the_cache_removes_only_json_files() {
+        let dir = temp_dir("clear");
+        std::fs::write(cache_path(&dir, "甲"), "{}").unwrap();
+        std::fs::write(cache_path(&dir, "乙"), "{}").unwrap();
+        std::fs::write(dir.join("notes.txt"), "keep").unwrap();
+        assert_eq!(clear_cache(&dir).unwrap(), 2);
+        assert!(!cache_path(&dir, "甲").exists());
+        assert!(dir.join("notes.txt").is_file(), "非缓存文件不能动");
+        assert_eq!(clear_cache(&dir).unwrap(), 0, "重复清空是 0");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn forgetting_a_missing_entry_is_not_an_error() {
+        let dir = temp_dir("forget");
+        forget_cached(&dir, "没查过").unwrap();
+        save_cached(&dir, "甲", &Entry::default()).unwrap();
+        forget_cached(&dir, "甲").unwrap();
+        assert!(!cache_path(&dir, "甲").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

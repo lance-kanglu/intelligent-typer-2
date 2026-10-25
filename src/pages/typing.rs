@@ -861,10 +861,26 @@ fn online_explanation_section(
             body = body.child(online_hint("打字时这里显示当前字词的解释", text_color));
         }
         OnlineStatus::Loading => {
-            body = body.child(online_hint("暂无释义", text_color));
+            body = body.child(online_hint("正在查询…", text_color));
         }
-        OnlineStatus::Error(_) => {
-            body = body.child(online_hint("暂无释义", text_color));
+        OnlineStatus::Error(reason) => {
+            body = body
+                .child(online_hint("查询失败", palette.danger))
+                .child(
+                    div()
+                        .w_full()
+                        .text_xs()
+                        .text_color(text_color)
+                        .child(reason.clone()),
+                )
+                .child(
+                    div()
+                        .id("online-retry")
+                        .text_xs()
+                        .text_color(palette.accent_bright)
+                        .child("重试")
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_online(cx))),
+                );
         }
         OnlineStatus::Ready => match &app.online.entry {
             Some(entry) if !entry.readings.is_empty() => {

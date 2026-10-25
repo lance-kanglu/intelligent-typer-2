@@ -62,6 +62,8 @@ const CONFIG_SAVE_DEBOUNCE: Duration = Duration::from_millis(700);
 pub enum ConfirmAction {
     OverwriteArticle,
     ClearArticleEditor,
+    /// 清空释义缓存目录；不可撤销，先让用户确认。
+    ClearExplainCache,
     /// 导入超长文件：确认只保留前 [`crate::article::IMPORT_CHAR_CAP`] 个字。
     TruncatedImport,
 }
@@ -1474,6 +1476,16 @@ impl AppView {
         cx.notify();
     }
 
+    /// 「在线解释」失败后的「重试」：清掉这个字词的旧缓存，重新走一次查询。
+    pub fn retry_online(&mut self, cx: &mut Context<Self>) {
+        let Some(unit) = self.current_online_unit() else {
+            return;
+        };
+        self.online.forget(&unit);
+        self.online.queue(&unit);
+        self.set_status("正在重新查询释义…", cx);
+    }
+
     /// 设置页「文章字词」：按新顺序重新派生练习文本，进度从头来。
     pub fn set_order_mode(&mut self, mode: OrderMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.ui.order_mode == mode {
@@ -2231,6 +2243,18 @@ impl AppView {
                 ConfirmAction::ClearArticleEditor => {
                     self.editor.clear(window, cx);
                     self.set_status("已清空文章编辑", cx);
+                }
+                ConfirmAction::ClearExplainCache => {
+                    match crate::online::clear_cache(&self.paths.explain_cache) {
+                        Ok(removed) => {
+                            self.online.clear_memory();
+                            self.online.reset();
+                            self.set_status(format!("已清空释义缓存：删除 {removed} 个文件"), cx);
+                        }
+                        Err(error) => {
+                            self.set_error(format!("清空释义缓存失败：{error}"), cx);
+                        }
+                    }
                 }
                 ConfirmAction::TruncatedImport => {
                     let pending = self

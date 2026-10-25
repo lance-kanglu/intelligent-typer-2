@@ -3,7 +3,7 @@
 //! 这里只放「持有哪些控件、怎么从配置同步」的状态与构造；触发动作的方法仍挂在
 //! [`AppView`] 上，从 app.rs 拆出来是为了让那个文件只留跨域的核心。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -116,7 +116,9 @@ pub struct OnlinePanel {
     /// 标题以下解释内容的滚动位置。
     pub scroll: ScrollHandle,
     /// 查过的词条按字词缓存；也落盘到 `cache_dir`，重启后仍然有效。
+    /// 内存侧只有 [`MEMORY_CACHE_MAX`] 条，超了按插入顺序淘汰。
     cache: HashMap<String, Entry>,
+    cache_order: VecDeque<String>,
     cache_dir: PathBuf,
     /// 已进入防抖的字词与它第一次出现的时刻。
     pub(crate) pending: Option<(String, Instant)>,
@@ -125,6 +127,9 @@ pub struct OnlinePanel {
     /// 正在后台进行的请求序号；非空时不再发新请求，避免限流器后面排队积压。
     pub(crate) in_flight: Option<u64>,
 }
+
+/// 内存里最多留多少条释义；磁盘缓存另有总量上限。
+const MEMORY_CACHE_MAX: usize = 512;
 
 /// 「在线解释」的三种结果状态。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -154,8 +159,36 @@ impl OnlinePanel {
             return Some(entry);
         }
         let entry = online::load_cached(&self.cache_dir, query)?;
-        self.cache.insert(query.to_string(), entry.clone());
+        self.remember(query, entry.clone());
         Some(entry)
+    }
+
+    /// 放进内存缓存并按上限淘汰最旧的。
+    fn remember(&mut self, query: &str, entry: Entry) {
+        if self.cache.insert(query.to_string(), entry).is_none() {
+            self.cache_order.push_back(query.to_string());
+        }
+        while self.cache_order.len() > MEMORY_CACHE_MAX {
+            let Some(oldest) = self.cache_order.pop_front() else {
+                break;
+            };
+            self.cache.remove(&oldest);
+        }
+    }
+
+    /// 清掉一个查询词的缓存 (内存 + 磁盘)，「重试」时用。
+    pub(crate) fn forget(&mut self, query: &str) {
+        self.cache.remove(query);
+        self.cache_order.retain(|key| key != query);
+        if let Err(error) = online::forget_cached(&self.cache_dir, query) {
+            crate::applog::write(&format!("[错误] 删除释义缓存 ({query}) 失败：{error}"));
+        }
+    }
+
+    /// 清空内存缓存；磁盘由 [`online::clear_cache`] 一并处理。
+    pub(crate) fn clear_memory(&mut self) {
+        self.cache.clear();
+        self.cache_order.clear();
     }
 
     fn scroll_to_top(&self) {
@@ -205,7 +238,7 @@ impl OnlinePanel {
         }
         match result {
             Ok(entry) => {
-                self.cache.insert(query.to_string(), entry.clone());
+                self.remember(query, entry.clone());
                 if let Err(error) = online::save_cached(&self.cache_dir, query, &entry) {
                     crate::applog::write(&format!("[错误] 写入释义缓存失败 ({query})：{error}"));
                 }
@@ -643,7 +676,8 @@ pub struct SettingsPanel {
     pub open_articles: Entity<GradientButton>,
     pub copy_articles: Entity<GradientButton>,
     pub open_explain_cache: Entity<GradientButton>,
-    pub copy_explain_cache: Entity<GradientButton>,
+    /// 清空释义缓存；按钮名叫「清空」，按下先弹确认框。
+    pub clear_explain_cache: Entity<GradientButton>,
     pub browse_dict: Entity<GradientButton>,
     /// 「自动探测」：清掉手动选的路径，按小狼毫的设定重找一张码表。
     pub auto_dict: Entity<GradientButton>,
@@ -718,12 +752,9 @@ impl SettingsPanel {
                 this.open_path(path.clone(), cx)
             })
         };
-        let copy_explain_cache = {
-            let path = crate::config::native_path(&paths.explain_cache);
-            sk_button(cx, weak.clone(), "复制", move |this, _window, cx| {
-                this.copy_text(path.clone(), "释义缓存目录", cx)
-            })
-        };
+        let clear_explain_cache = sk_button(cx, weak.clone(), "清空", |this, _window, cx| {
+            this.confirm_clear_explain_cache(cx)
+        });
         let browse_dict = sk_button(cx, weak.clone(), "浏览", |this, window, cx| {
             this.browse_dict(window, cx)
         });
@@ -824,7 +855,7 @@ impl SettingsPanel {
             open_articles,
             copy_articles,
             open_explain_cache,
-            copy_explain_cache,
+            clear_explain_cache,
             browse_dict,
             auto_dict,
             reload_dict,
@@ -866,4 +897,34 @@ pub(crate) fn sk_button(
                 weak.update(cx, |this, cx| action(this, window, cx)).ok();
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    // 不用 `use super::*`：父模块 glob 进来的 `gpui_kit::*` 里也有 `test` 宏，
+    // 会把 `#[test]` 抢过去并展开到递归上限。
+    use super::{MEMORY_CACHE_MAX, OnlinePanel};
+    use crate::online::Entry;
+
+    /// 内存缓存只留固定条数：超了按插入顺序淘汰，不能让长会话一直涨。
+    #[test]
+    fn memory_cache_is_capped_and_evicts_the_oldest() {
+        let dir =
+            std::env::temp_dir().join(format!("intelligent-typer-2-panels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut panel = OnlinePanel::new(dir.clone());
+        for index in 0..(MEMORY_CACHE_MAX + 5) {
+            panel.remember(&format!("词{index}"), Entry::default());
+        }
+        assert_eq!(panel.cache.len(), MEMORY_CACHE_MAX);
+        assert!(!panel.cache.contains_key("词0"), "最旧的被淘汰");
+        assert!(
+            panel
+                .cache
+                .contains_key(&format!("词{}", MEMORY_CACHE_MAX + 4)),
+            "最新的留下"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::AppView;
+use crate::app::{AppView, ConfirmAction};
 use crate::article::OrderMode;
 use crate::config::{AutoSpaceMode, CurrentWordStyle, FontTier, InputHeightMode, native_path};
 use crate::pages::{
@@ -328,7 +328,7 @@ fn path_section(app: &AppView, palette: Palette, _cx: &mut Context<AppView>) -> 
         palette,
         vec![
             app.settings.open_explain_cache.clone().into_any_element(),
-            app.settings.copy_explain_cache.clone().into_any_element(),
+            app.settings.clear_explain_cache.clone().into_any_element(),
         ],
     )))
     .child(div().mt(px(BLOCK_GAP)).child(path_row(
@@ -520,6 +520,20 @@ impl AppView {
     pub fn copy_text(&mut self, text: String, what: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.set_status(format!("已复制{what}"), cx);
+    }
+
+    /// 设置页「释义缓存」的「清空」：先弹确认框，确认后由
+    /// [`ConfirmAction::ClearExplainCache`] 真正删除。
+    pub fn confirm_clear_explain_cache(&mut self, cx: &mut Context<Self>) {
+        self.open_confirm(
+            "清空释义缓存",
+            format!(
+                "将删除 {} 里的全部释义缓存文件，下次查词会重新联网。这个操作不能撤销，确定清空吗？",
+                self.paths.explain_cache.display()
+            ),
+            ConfirmAction::ClearExplainCache,
+            cx,
+        );
     }
 
     pub fn browse_dict(&mut self, window: &Window, cx: &mut Context<Self>) {
