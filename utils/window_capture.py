@@ -94,6 +94,30 @@ class PROCESSENTRY32W(ctypes.Structure):
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+# 句柄是 64 位指针：不显式声明返回类型的话 ctypes 默认按 c_int 截断，
+# `SelectObject` 拿回来的旧句柄会丢掉高 32 位，后面还原时就还原错了。
+user32.GetWindowDC.argtypes = [wintypes.HWND]
+user32.GetWindowDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.ReleaseDC.restype = ctypes.c_int
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.CreateDIBSection.argtypes = [
+    wintypes.HDC,
+    ctypes.POINTER(BITMAPINFO),
+    wintypes.UINT,
+    ctypes.POINTER(ctypes.c_void_p),
+    wintypes.HANDLE,
+    wintypes.DWORD,
+]
+gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteObject.restype = wintypes.BOOL
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteDC.restype = wintypes.BOOL
+
 
 def declare_dpi_awareness() -> None:
     # 必须在任何窗口操作之前：这是整台进程的属性，晚了就被虚拟化坐标。
@@ -161,27 +185,41 @@ def capture_window(hwnd: int) -> tuple[int, int, bytes]:
         raise RuntimeError(f"窗口尺寸异常: {w}x{h}")
 
     hdc = user32.GetWindowDC(hwnd)
-    mem = gdi32.CreateCompatibleDC(hdc)
-    bmi = BITMAPINFO()
-    bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-    bmi.bmiHeader.biWidth = w
-    bmi.bmiHeader.biHeight = -h  # 负高度 = 自上而下的行序
-    bmi.bmiHeader.biPlanes = 1
-    bmi.bmiHeader.biBitCount = 32
-    bmi.bmiHeader.biCompression = 0  # BI_RGB
-    bits = ctypes.c_void_p()
-    dib = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-    if not dib or not bits:
-        raise OSError("CreateDIBSection 失败")
-    old = gdi32.SelectObject(mem, dib)
+    if not hdc:
+        raise OSError("GetWindowDC 失败")
+    mem = None
+    dib = None
+    old = None
     try:
+        mem = gdi32.CreateCompatibleDC(hdc)
+        if not mem:
+            raise OSError("CreateCompatibleDC 失败")
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h  # 负高度 = 自上而下的行序
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0  # BI_RGB
+        bits = ctypes.c_void_p()
+        dib = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        if not dib or not bits:
+            raise OSError("CreateDIBSection 失败")
+        old = gdi32.SelectObject(mem, dib)
+        if not old:
+            raise OSError("SelectObject 失败")
         if not user32.PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT):
             raise OSError("PrintWindow 失败")
         pixels = ctypes.string_at(bits, w * h * 4)
     finally:
-        gdi32.SelectObject(mem, old)
-        gdi32.DeleteObject(dib)
-        gdi32.DeleteDC(mem)
+        # 三个句柄都可能在创建途中失败：只清掉确实拿到手的，dc 与窗口 dc
+        # 不论后面哪一步 raise 都要还回去 (窗口 dc 不还就一直占着 GDI 配额)。
+        if mem and old:
+            gdi32.SelectObject(mem, old)
+        if dib:
+            gdi32.DeleteObject(dib)
+        if mem:
+            gdi32.DeleteDC(mem)
         user32.ReleaseDC(hwnd, hdc)
     return w, h, pixels
 

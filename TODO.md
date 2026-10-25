@@ -230,7 +230,7 @@ Windows 上直接 stack overflow abort，panic hook 都接不住。
 `CreateDIBSection` 失败 raise 时在 `try/finally` 之外，句柄不会释放；`GetWindowDC`
 返回 NULL 也未检查。
 
-- [ ] DIB 创建挪进 try/finally，raise 前补 `DeleteDC`/`ReleaseDC`；`hdc` 为空即报错。
+- [x] DIB 创建挪进 try/finally，raise 前补 `DeleteDC`/`ReleaseDC`；`hdc` 为空即报错。
 
 ### 19. 键盘钩子被系统摘除后不重装；Alt 不计入组合键
 
