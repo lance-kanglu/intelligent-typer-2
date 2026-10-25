@@ -1087,6 +1087,91 @@ mod tests {
         assert_eq!(markdown_to_text("> 1. 引用里的列表"), "引用里的列表");
     }
 
+    /// Markdown 转纯文本：围栏里的内容保留、HTML 标签去掉、表格分隔行清空、
+    /// 反斜杠转义保留被转义的字符、链接与图片只留文字。
+    #[test]
+    fn markdown_to_text_handles_fences_html_tables_and_escapes() {
+        let markdown = r#"# 标题
+
+```rust
+fn main() {}
+```
+
+<div>网页文字</div>
+
+| 甲 | 乙 |
+| --- | --- |
+| 1 | 2 |
+
+转义 \*不是强调\*，行内 `code`，链接 [文字](https://example.com)，图片 ![图](a.png)。"#;
+        let text = markdown_to_text(markdown);
+        assert!(!text.contains("```"), "围栏标记要删掉：{text}");
+        assert!(text.contains("fn main() {}"), "围栏里的内容保留：{text}");
+        assert!(
+            text.contains("网页文字") && !text.contains("<div>"),
+            "HTML 标签去掉、文字保留：{text}"
+        );
+        assert!(!text.contains('|'), "表格竖线清掉：{text}");
+        assert!(text.contains("甲") && text.contains("乙"), "{text}");
+        assert!(
+            text.lines()
+                .any(|line| line.contains('1') && line.contains('2')),
+            "表格单元格保留：{text}"
+        );
+        assert!(text.contains("转义 *不是强调*"), "转义后星号保留：{text}");
+        assert!(text.contains("行内 code"), "行内代码去掉反引号：{text}");
+        assert!(
+            text.contains("链接 文字") && text.contains("图片 图"),
+            "链接 / 图片只留文字：{text}"
+        );
+    }
+
+    #[test]
+    fn markdown_block_and_inline_markers() {
+        assert_eq!(markdown_to_text("# 标题"), "标题");
+        assert_eq!(markdown_to_text("> 引用"), "引用");
+        assert_eq!(markdown_to_text("- 列表"), "列表");
+        assert_eq!(markdown_to_text("**粗体** 与 `code`"), "粗体 与 code");
+        assert_eq!(
+            markdown_to_text("snake_case"),
+            "snake_case",
+            "词内下划线保留"
+        );
+        assert_eq!(strip_block_marker("  ## 二级"), "  二级", "缩进保留");
+        assert_eq!(strip_block_marker("---"), "", "分隔线清成空行");
+    }
+
+    /// 导入上限按非空白字符算：裁到上限就停，返回是否裁过。
+    #[test]
+    fn cap_content_stops_at_the_non_whitespace_cap() {
+        let (kept, truncated) = cap_content("ab cd", 2);
+        assert!(truncated);
+        assert_eq!(non_whitespace_count(&kept), 2);
+        assert!(kept.starts_with("ab"), "{kept:?}");
+
+        let (kept, truncated) = cap_content("ab cd", 4);
+        assert!(!truncated);
+        assert_eq!(kept, "ab cd");
+
+        let (kept, truncated) = cap_content("  ", 0);
+        assert!(!truncated, "没有非空白字符时不算裁过");
+        assert_eq!(kept, "  ");
+    }
+
+    /// 文章 id 只留安全字符、截到 24 字；空标题退回 `article`。
+    #[test]
+    fn make_id_filters_and_truncates() {
+        let id = make_id("  a/b:c*?\"<>|d  ", std::iter::empty());
+        assert!(id.starts_with("abcd-"), "{id}");
+
+        let long = make_id(&"甲".repeat(40), std::iter::empty());
+        let (slug, stamp) = long.rsplit_once('-').expect("id 末尾有时间戳");
+        assert_eq!(slug.chars().count(), 24, "{long}");
+        assert!(!stamp.is_empty());
+
+        assert!(make_id("   ", std::iter::empty()).starts_with("article-"));
+    }
+
     /// 规整正文：首尾空行去掉、行尾空白去掉、中间空行保留；全空正文得到空串。
     #[test]
     fn normalise_content_trims_edges_and_line_ends() {

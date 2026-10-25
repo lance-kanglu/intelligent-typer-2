@@ -146,6 +146,17 @@ mod tests {
         assert_eq!(m.progress, 0.0);
     }
 
+    /// 位置越过总字数时进度封在 100%，总字数为 0 时不除零。
+    #[test]
+    fn metrics_progress_clamps_past_the_end() {
+        let at_end = Metrics::compute(&TypingStats::default(), Duration::ZERO, 5, 5);
+        assert_eq!(at_end.progress, 1.0);
+        let past_end = Metrics::compute(&TypingStats::default(), Duration::ZERO, 9, 5);
+        assert_eq!(past_end.progress, 1.0, "越过末尾也只显示 100%");
+        let empty = Metrics::compute(&TypingStats::default(), Duration::ZERO, 0, 0);
+        assert_eq!(empty.progress, 0.0, "空文章不能除零");
+    }
+
     #[test]
     fn metrics_use_position_counts() {
         let m = Metrics::compute(&stats(), Duration::from_secs(60), 100, 200);

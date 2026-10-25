@@ -681,6 +681,39 @@ mod tests {
         assert!(s.is_finished());
     }
 
+    /// 非 BMP 字符 (emoji) 占 4 个字节，目标流与字节偏移都要按字符边界走。
+    #[test]
+    fn target_stream_handles_non_bmp_and_crlf() {
+        let lines = vec!["😀a".to_string(), "甲\r".to_string()];
+        let stream = target_stream(&lines);
+        assert_eq!(stream.target, vec!['😀', 'a', '甲']);
+        assert_eq!(stream.text, "😀a\n甲");
+        assert_eq!(stream.byte_of, vec![0, 4, 6], "按 UTF-8 字节偏移");
+    }
+
+    /// 录入侧的 CRLF 与零宽连接符都被清洗掉，不挡进度。
+    #[test]
+    fn sync_from_text_ignores_crlf_and_zero_width_joiners() {
+        let mut s = session("甲");
+        s.sync_from_text("甲\r\n");
+        assert_eq!(s.pos, 1);
+        assert!(s.is_finished());
+        let mut s = session("甲");
+        s.sync_from_text("\u{200D}甲");
+        assert_eq!(s.pos, 1, "ZWJ 不该占一个目标位置");
+    }
+
+    /// 常错字词的切分与高亮共用同一套单元：最短模式按单字，最长模式按词。
+    #[test]
+    fn error_units_use_the_same_unit_split_as_hints() {
+        let mut s = session("工期");
+        s.attach_dict(dict());
+        s.sync_from_text("x");
+        s.sync_from_text("xx");
+        assert_eq!(s.error_units(HintMode::Shortest), vec!["工", "期"]);
+        assert_eq!(s.error_units(HintMode::Longest), vec!["工期"]);
+    }
+
     /// 文章与输入法给出不同的组合形式时按 NFC 比：`e` + U+0301 与 `é` 是同一个字。
     #[test]
     fn combining_forms_are_normalized_on_both_sides() {

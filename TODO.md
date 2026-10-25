@@ -293,7 +293,7 @@ Ctrl/Win，Alt+字母会被 `classify` 判成 `KeyKind::Char` 计入击键并把
 - [x] `src/app.rs` (3279 行) 拆分：AI 配置 CRUD + 模型缓存 (2190-2628) → 新 `ai_config.rs`，
   导入批次状态机独立；`on_capture_changed` (1609-1702) 按「计时起点 / 慢打收录 /
   错词记账 / 完成播报」拆四个私有函数。
-- [ ] 补关键单测：`markdown_to_text` / `strip_inline_markdown` / `strip_block_marker`
+- [x] 补关键单测：`markdown_to_text` / `strip_inline_markdown` / `strip_block_marker`
   (围栏、HTML、表格、转义)、`normalise_content`、`cap_content`、`make_id`；
   `engine::sync_from_text` / `target_stream` (非 BMP、组合字符、CRLF)；
   `shuffle_words` 字符守恒 (第 1 条)、`cn_seg::hmm::hmm_cut` 兜底路径、

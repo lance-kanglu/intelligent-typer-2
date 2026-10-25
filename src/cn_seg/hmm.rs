@@ -167,8 +167,14 @@ pub fn hmm_cut(chars: &[char]) -> Vec<(usize, usize)> {
     if chars.is_empty() {
         return Vec::new();
     }
+    segments_from_states(&viterbi(chars))
+}
 
-    let states = viterbi(chars);
+/// 把 BMES 状态序列翻成字符区间。
+///
+/// 收尾分支单独抽出来：序列以 B 或 M 结束时，`start` 之后剩下的字要自成一段，
+/// 否则末尾那几个字会从结果里消失。
+fn segments_from_states(states: &[usize]) -> Vec<(usize, usize)> {
     let mut result = Vec::new();
     let mut start = 0;
     for (i, &state) in states.iter().enumerate() {
@@ -185,9 +191,8 @@ pub fn hmm_cut(chars: &[char]) -> Vec<(usize, usize)> {
             _ => {} // M: 接着往下走
         }
     }
-    // 收尾：状态序列以 B 或 M 结束时，剩下的字符自成一段。
-    if start < chars.len() {
-        result.push((start, chars.len()));
+    if start < states.len() {
+        result.push((start, states.len()));
     }
     result
 }
@@ -233,6 +238,16 @@ mod tests {
         for pair in segments.windows(2) {
             assert_eq!(pair[0].1, pair[1].0, "片段之间不能有缝：{segments:?}");
         }
+    }
+
+    /// 状态序列以 B / M 收尾时，末尾剩下的字必须补成一段，不能丢。
+    #[test]
+    fn trailing_b_or_m_is_closed_as_one_segment() {
+        assert_eq!(segments_from_states(&[B, M]), vec![(0, 2)]);
+        assert_eq!(segments_from_states(&[B]), vec![(0, 1)]);
+        assert_eq!(segments_from_states(&[B, E, S]), vec![(0, 2), (2, 3)]);
+        assert_eq!(segments_from_states(&[B, E, B, M]), vec![(0, 2), (2, 4)]);
+        assert!(segments_from_states(&[]).is_empty());
     }
 
     /// 没见过的字也要有结果，不能空手而归 (整段按单字切)。
