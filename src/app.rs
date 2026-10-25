@@ -811,15 +811,30 @@ impl AppView {
             editor_sub,
         ]);
 
-        // 录入框里的 Tab 一律丢掉：编辑器自带一条 `tab → IndentInline` 的键绑定
+        // 录入框里的 Tab 一律不交给编辑器：编辑器自带一条 `tab → IndentInline` 的键绑定
         // (软制表符，默认插两个空格)，键绑定比元素上的键监听先分发，所以只能拦在
         // 「按键拦截器」这一层 —— 它跑在键绑定之前，停止传播之后绑定拿不到这一下，
         // 平台按键处理也按「已处理」回给系统，不会再补一个字符输入。
+        //
+        // 拦下来的 Tab 顺带做一件正事：还没开打或已经打完时，切到文章列表里的
+        // 上一篇 / 下一篇 (Shift 反向)。
         let capture_focus = this.typing.capture_focus.clone();
+        let tab_weak = weak.clone();
         let tab_sub = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key == "tab" && capture_focus.is_focused(window) {
-                cx.stop_propagation();
+            if event.keystroke.key != "tab" || !capture_focus.is_focused(window) {
+                return;
             }
+            cx.stop_propagation();
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            let direction = if modifiers.shift { -1 } else { 1 };
+            tab_weak
+                .update(cx, |this, cx| {
+                    this.tab_switch_article(direction, window, cx)
+                })
+                .ok();
         });
         this._subs.push(tab_sub);
 
@@ -1439,6 +1454,41 @@ impl AppView {
         if !fill.is_empty() {
             capture.update(cx, |state, cx| state.insert(fill, window, cx));
         }
+    }
+
+    /// Tab / Shift+Tab：在文章列表里切到下一篇 / 上一篇，到头循环。
+    ///
+    /// 只在「还没开打」或「已经打完」时生效：打到一半按 Tab 不该换文章，那一下仍然
+    /// 只被拦掉 (见 [`Self::new`] 里的按键拦截器)。顺序按文章库的默认顺序
+    /// (修改时间倒序，见 [`crate::article::ArticleRepo`])，与文章列表的默认顺序一致。
+    pub fn tab_switch_article(
+        &mut self,
+        direction: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page != Page::Typing || self.dialog.is_some() || self.quick_settings_open {
+            return;
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.has_started() && !session.is_finished())
+        {
+            return;
+        }
+        let Some(current) = self.base_article.as_ref().map(|article| article.id.clone()) else {
+            return;
+        };
+        let next_article = {
+            let items = self.repo.items();
+            let current_index = items.iter().position(|article| article.id == current);
+            let Some(next) = adjacent_article_index(items.len(), current_index, direction) else {
+                return;
+            };
+            items[next].clone()
+        };
+        self.open_article(next_article, window, cx);
     }
 
     /// 把某篇文章设为打字页的当前文章，并切到打字页。
@@ -2839,6 +2889,21 @@ impl Render for AppView {
     }
 }
 
+/// Tab / Shift+Tab 在文章列表里要走到的下标：走一步、到头循环。
+///
+/// 列表里只有一篇或一篇都没有时返回 `None` —— 只有一篇时按 Tab 不该把这一篇重新
+/// 载入、把进度清掉；当前文章已经不在库里 (例如刚被删掉) 时从第一篇接着走。
+fn adjacent_article_index(len: usize, current: Option<usize>, direction: isize) -> Option<usize> {
+    if len < 2 {
+        return None;
+    }
+    let next = match current {
+        Some(index) => (index as isize + direction).rem_euclid(len as isize) as usize,
+        None => 0,
+    };
+    Some(next)
+}
+
 /// 启动时的坏消息：配置读不出来、文章文件损坏被跳过。
 ///
 /// 状态栏只有一行，超过三个损坏文件时只点名前三个，其余用数量带过。
@@ -2962,8 +3027,32 @@ pub fn row_menu(id: String, menu: PopupMenu, weak: WeakEntity<AppView>, danger: 
 
 #[cfg(test)]
 mod tests {
-    use super::startup_warning;
+    use super::{adjacent_article_index, startup_warning};
     use std::path::PathBuf;
+
+    /// Tab / Shift+Tab 的环形步进：中间走一步、首尾互跳、单篇与空库不切换。
+    #[test]
+    fn adjacent_article_index_walks_and_wraps() {
+        assert_eq!(adjacent_article_index(3, Some(0), 1), Some(1));
+        assert_eq!(
+            adjacent_article_index(3, Some(2), 1),
+            Some(0),
+            "最后一篇回到第一篇"
+        );
+        assert_eq!(
+            adjacent_article_index(3, Some(0), -1),
+            Some(2),
+            "第一篇跳到最后一篇"
+        );
+        assert_eq!(adjacent_article_index(3, Some(1), -1), Some(0));
+        assert_eq!(adjacent_article_index(1, Some(0), 1), None, "只有一篇不动");
+        assert_eq!(adjacent_article_index(0, None, 1), None, "空库不动");
+        assert_eq!(
+            adjacent_article_index(3, None, 1),
+            Some(0),
+            "当前文章不在库里时从第一篇开始"
+        );
+    }
 
     #[test]
     fn startup_warning_is_none_without_problems() {

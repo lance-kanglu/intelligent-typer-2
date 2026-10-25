@@ -90,14 +90,14 @@
 目标：在「还没开打」或「已经打完」时，Tab 切到文章列表里的下一篇，Shift+Tab 切到上一篇，
 到头循环；打到一半按 Tab 不换文章 (仍像现在一样被丢掉，不会插进缩进)。
 
-- [ ] `src/typing/engine.rs:206-218` 加一个只读访问器：
+- [x] `src/typing/engine.rs:206-218` 加一个只读访问器：
 
   ```rust
   /// 这一轮是否已经开打：出现过一次输入或一下实按键。
   pub fn has_started(&self) -> bool { self.started }
   ```
 
-- [ ] `src/app.rs:813-823` 现有的 `cx.intercept_keystrokes` 里扩展 (Tab 的键绑定比元素
+- [x] `src/app.rs:813-823` 现有的 `cx.intercept_keystrokes` 里扩展 (Tab 的键绑定比元素
   上的键监听先分发，只能拦在这一层)：
   - `event.keystroke.key == "tab"` 且焦点在录入框时照旧 `cx.stop_propagation()`；
   - 带 Ctrl / Alt / Win 时只拦住、不切换；
@@ -105,7 +105,7 @@
     回调里同时有 `&mut Window` 与 `&mut App`，用 `weak.update(cx, |this, cx| this.xxx(dir, window, cx))`
     把窗口一起传进去即可；若借用检查不让，退回 `cx.defer` + `window.window_handle().update(...)`
     的写法 (`src/panels.rs:561-571` 已有同样的模式)。
-- [ ] `src/app.rs:1433` 的 `type_article` 附近新增：
+- [x] `src/app.rs:1433` 的 `type_article` 附近新增：
 
   ```rust
   /// Tab / Shift+Tab：切到文章列表里的下一篇 / 上一篇，到头循环。
@@ -122,6 +122,10 @@
     的默认顺序一致；表格列排序只是表格内的临时显示顺序，不参与。
 - 验收：还没打字时按 Tab 切到下一篇、Shift+Tab 切回；打完一篇按 Tab 继续下一篇；
   最后一篇按 Tab 回到第一篇；打到一半按 Tab 什么都没发生且录入框没有插进 Tab 字符。
+  **已验证**：真实按键注入下 Tab 依次载入 `(01/03)` → `(02/03)`，Shift+Tab 回到
+  `(01/03)`，状态栏与左栏标题同步 (见 `target/todo-tab-1-next.png` 等)；先敲一个字母
+  再按 Tab 不换文章、录入框只有那个字母 (见 `target/todo-tab-4-after-typing.png`)；
+  首尾循环由 `adjacent_article_index_walks_and_wraps` 单测覆盖。
 
 ## 4. 自动空格下允许退格
 

@@ -217,6 +217,14 @@ impl Session {
         self.started && self.finished.is_none() && self.active_since.is_none()
     }
 
+    /// 这一轮是否已经开打：出现过一次输入或一下实按键。
+    ///
+    /// 打字页的 Tab 切换文章只认它 (见 [`crate::app::AppView`])：还没开打、或者已经
+    /// 打完时才允许换文章，打到一半按 Tab 不换。
+    pub fn has_started(&self) -> bool {
+        self.started
+    }
+
     /// 当前待打字符。
     pub fn current_char(&self) -> Option<char> {
         self.target.get(self.pos).copied()
@@ -800,6 +808,21 @@ mod tests {
         s.sync_from_text("工期");
         assert_eq!(s.stats.keystrokes(), 4, "三下实按键 + 一下退格");
         assert!((s.metrics(now).code_len - 2.0).abs() < 1e-6);
+    }
+
+    /// 「开打」的判定：第一下实按键或第一段输入都算，退格不算，重来之后回到未开打。
+    #[test]
+    fn has_started_follows_input_keys_and_reset() {
+        let mut s = session("工期");
+        assert!(!s.has_started(), "还没输入也没按键");
+        s.note_key(KeyKind::Backspace, Instant::now());
+        assert!(!s.has_started(), "退格不算开打");
+        s.note_key(KeyKind::Char, Instant::now());
+        assert!(s.has_started());
+        s.reset();
+        assert!(!s.has_started(), "重来之后等下一次输入");
+        s.sync_from_text("工");
+        assert!(s.has_started(), "有输入就算开打");
     }
 
     /// 第一下实按键就开始跑表 —— 拼音的第一个编码键也在计时里。
