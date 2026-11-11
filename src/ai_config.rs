@@ -10,7 +10,7 @@ use gpui_kit_skeuomorph::GradientButton;
 use crate::app::{AppView, DialogState};
 use crate::config::AiProvider;
 use crate::pages::settings::PendingAi;
-use crate::ui::widgets::TextField;
+use crate::ui::widgets::{CellTextField, TextField};
 
 impl AppView {
     /// 把模型下拉切到 `name` 这份配置的模型列表：有缓存就直接用，没有就后台拉取。
@@ -192,10 +192,10 @@ impl AppView {
         base_url: String,
         api_key: String,
     ) -> PendingAi {
-        let name = TextField::small(window, cx, name, "不可留空");
-        let base_url = TextField::small(window, cx, base_url, "例如 https://api.deepseek.com");
-        let api_key = TextField::small_masked(window, cx, api_key, "例如 e510a3e3xxxxxxxx");
-        // 这一行是输入状态，右键不弹输入框自己的剪切 / 粘贴菜单。
+        let name = CellTextField::small(window, cx, name, "不可留空");
+        let base_url = CellTextField::small(window, cx, base_url, "例如 https://api.deepseek.com");
+        let api_key = CellTextField::small_masked(window, cx, api_key, "例如 e510a3e3xxxxxxxx");
+        // 单元格输入框不挂自己的菜单：右键菜单由表格统一弹出，避免两层菜单抢焦点。
         for field in [&name, &base_url, &api_key] {
             field
                 .state

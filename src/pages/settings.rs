@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::component::input::{Copy, Cut, InputState, Paste, SelectAll};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -33,9 +34,9 @@ const AI_TABLE_EMPTY_ROWS: usize = 1;
 pub struct PendingAi {
     /// 这一行的会话号：测试回调只认发起测试的那一行，期间取消或新开一行都会让它过期。
     pub session: u64,
-    pub name: crate::ui::widgets::TextField,
-    pub base_url: crate::ui::widgets::TextField,
-    pub api_key: crate::ui::widgets::TextField,
+    pub name: crate::ui::widgets::CellTextField,
+    pub base_url: crate::ui::widgets::CellTextField,
+    pub api_key: crate::ui::widgets::CellTextField,
     pub test_button: Entity<gpui_kit_skeuomorph::GradientButton>,
     /// 跳过 `/models` 测试，只校验三个字段后直接保存。
     pub save_button: Entity<gpui_kit_skeuomorph::GradientButton>,
@@ -125,28 +126,23 @@ impl TableDelegate for AiConfigTable {
         let Some(pending) = app.settings.pending_ai.as_ref() else {
             return div().into_any_element();
         };
+        // 新增行不用 `DoubleBorderInput`：它自带一层 GPUI 右键菜单，而表格自己的
+        // 右键菜单先展开并拿走焦点，那层菜单随后才建，解析不到目标输入框，剪切 /
+        // 复制 / 粘贴 / 全选就全部失效。这里只画同一套双层边框、用裸 `Input`，
+        // 右键菜单交给表格这一层统一弹出 (见 `context_menu`)。
+        let field_cell = |field: &crate::ui::widgets::CellTextField| {
+            div()
+                .h_full()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(field.cell.clone())
+                .into_any_element()
+        };
         match col_ix {
-            0 => div()
-                .h_full()
-                .w_full()
-                .flex()
-                .items_center()
-                .child(pending.name.field.clone())
-                .into_any_element(),
-            1 => div()
-                .h_full()
-                .w_full()
-                .flex()
-                .items_center()
-                .child(pending.base_url.field.clone())
-                .into_any_element(),
-            2 => div()
-                .h_full()
-                .w_full()
-                .flex()
-                .items_center()
-                .child(pending.api_key.field.clone())
-                .into_any_element(),
+            0 => field_cell(&pending.name),
+            1 => field_cell(&pending.base_url),
+            2 => field_cell(&pending.api_key),
             _ => div()
                 .h_full()
                 .w_full()
@@ -168,15 +164,34 @@ impl TableDelegate for AiConfigTable {
         &mut self,
         row_ix: usize,
         menu: PopupMenu,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
         let Some(view) = self.view.upgrade() else {
             return menu;
         };
-        let Some(provider) = view.read(cx).config.ai.get(row_ix).cloned() else {
-            // 正在填写的新增行整行都是输入框，右键不弹表格菜单。
-            return menu;
+        let (provider, pending_states) = {
+            let app = view.read(cx);
+            let pending_states = app.settings.pending_ai.as_ref().map(|pending| {
+                [
+                    pending.name.state.clone(),
+                    pending.base_url.state.clone(),
+                    pending.api_key.state.clone(),
+                ]
+            });
+            (app.config.ai.get(row_ix).cloned(), pending_states)
+        };
+        let Some(provider) = provider else {
+            // 正在填写的新增行：输入框的右键菜单由表格菜单代劳。
+            let position = window.mouse_position();
+            let Some(target) = pending_states
+                .into_iter()
+                .flatten()
+                .find(|state| state.read(cx).input_bounds().contains(&position))
+            else {
+                return menu;
+            };
+            return pending_input_menu(menu, &target, cx);
         };
         let danger = cx.theme().danger;
         let name_copy = provider.name.clone();
@@ -214,6 +229,91 @@ impl TableDelegate for AiConfigTable {
         // 空表只留一行高、不放占位图标：表格上方已有「新增配置」入口。
         div()
     }
+}
+
+/// 「新增配置」输入框的右键菜单：剪切 / 复制 / 粘贴 / 全选。
+///
+/// 新增行的输入框只画裸 `Input` (见 `render_td`)，表格自己的右键菜单是这一行
+/// 唯一的菜单。菜单项不靠焦点派发动作，而是直接读写被右击的输入框实体；
+/// `.action(...)` 只用来显示快捷键提示。
+fn pending_input_menu(
+    menu: PopupMenu,
+    state: &Entity<InputState>,
+    cx: &mut Context<TableState<AiConfigTable>>,
+) -> PopupMenu {
+    let copyable = state.read(cx).context_menu_capabilities().is_copyable();
+    let focus = state.read(cx).focus_handle(cx);
+    // 菜单项直接改目标输入框：表格的右键菜单先于输入框展开，走动作派发时
+    // 焦点已经不在输入框上，动作找不到落点；这里绕开焦点，按实体直接操作。
+    let copy = {
+        let state = state.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let text = state.read(cx).selected_text().to_string();
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                state.update(cx, |state, cx| state.focus(window, cx));
+            }
+        }
+    };
+    let cut = {
+        let state = state.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let text = state.read(cx).selected_text().to_string();
+            if text.is_empty() {
+                return;
+            }
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            state.update(cx, |state, cx| {
+                state.replace("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+    };
+    let paste = {
+        let state = state.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                return;
+            };
+            state.update(cx, |state, cx| {
+                state.replace(text, window, cx);
+                state.focus(window, cx);
+            });
+        }
+    };
+    let select_all = {
+        let state = state.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            state.update(cx, |state, cx| {
+                state.select_all(window, cx);
+                state.focus(window, cx);
+            });
+        }
+    };
+    menu.action_context(focus)
+        .item(
+            PopupMenuItem::new("剪切")
+                .disabled(!copyable)
+                .action(Box::new(Cut))
+                .on_click(cut),
+        )
+        .item(
+            PopupMenuItem::new("复制")
+                .disabled(!copyable)
+                .action(Box::new(Copy))
+                .on_click(copy),
+        )
+        .item(
+            PopupMenuItem::new("粘贴")
+                .action(Box::new(Paste))
+                .on_click(paste),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new("全选")
+                .action(Box::new(SelectAll))
+                .on_click(select_all),
+        )
 }
 
 pub fn settings_page(
