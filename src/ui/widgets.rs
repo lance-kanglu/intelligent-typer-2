@@ -27,27 +27,6 @@ impl TextField {
         placeholder: &'static str,
         masked: bool,
     ) -> Self {
-        Self::new_sized(window, cx, value, placeholder, masked, false)
-    }
-
-    /// 表格单元格里的 sm 输入框。
-    pub fn small(
-        window: &mut Window,
-        cx: &mut Context<crate::app::AppView>,
-        value: impl Into<String>,
-        placeholder: &'static str,
-    ) -> Self {
-        Self::new_sized(window, cx, value, placeholder, false, true)
-    }
-
-    fn new_sized(
-        window: &mut Window,
-        cx: &mut Context<crate::app::AppView>,
-        value: impl Into<String>,
-        placeholder: &'static str,
-        masked: bool,
-        small: bool,
-    ) -> Self {
         let value = value.into();
         // 不默认「Esc 清空」：文章标题、接口地址、API Key 都从这里建，误按一下不该丢内容。
         // 以后真加搜索 / 筛选框时，只在那一处单独开 `clean_on_escape`。
@@ -59,14 +38,7 @@ impl TextField {
         if !value.is_empty() {
             state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
         }
-        let field = cx.new(|cx| {
-            let input = DoubleBorderInput::new(state.clone(), window, cx);
-            if small {
-                input.with_size(gpui_kit::component::Size::Small)
-            } else {
-                input
-            }
-        });
+        let field = cx.new(|cx| DoubleBorderInput::new(state.clone(), window, cx));
         Self { state, field }
     }
 
@@ -247,12 +219,21 @@ impl CellTextField {
         if !value.is_empty() {
             state.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
         }
+        // 单元格不弹输入框自己的原生菜单：右键菜单统一由表格这一层提供，
+        // 两层菜单同时出现会互相抢焦点。
+        state.update(cx, |state, _| state.set_context_menu_enabled(false));
         let cell = cx.new(|cx| CellInput::new(state.clone(), window, cx));
         Self { state, cell }
     }
 
     pub fn text(&self, cx: &App) -> String {
         self.state.read(cx).value().to_string()
+    }
+
+    pub fn set(&self, value: impl Into<String>, window: &mut Window, cx: &mut App) {
+        let value = value.into();
+        self.state
+            .update(cx, |state, cx| state.set_value(value, window, cx));
     }
 }
 

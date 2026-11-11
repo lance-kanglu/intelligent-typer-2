@@ -20,7 +20,8 @@ use crate::panels::DEFAULT_TOKENIZE_LIMIT;
 use crate::rime::analysis::{self, EntryShape};
 use crate::theme::Palette;
 use crate::ui::layout;
-use crate::ui::widgets::TextField;
+use crate::ui::text_menu::{input_context_menu, menu_target};
+use crate::ui::widgets::CellTextField;
 
 const NAV: Nav = Nav::new(
     "articles-nav",
@@ -834,8 +835,8 @@ pub struct AnalysisRow {
     pub shape: EntryShape,
     pub entries: Vec<String>,
     pub chars: usize,
-    pub per_article: TextField,
-    pub articles: TextField,
+    pub per_article: CellTextField,
+    pub articles: CellTextField,
     pub generate: Entity<gpui_kit_skeuomorph::GradientButton>,
     /// 「单篇拟定字符数」联动与「拟定篇数」失焦校正的订阅。
     _subs: Vec<Subscription>,
@@ -933,9 +934,32 @@ impl TableDelegate for AnalysisTable {
                 .child(row.shape.label())
                 .into_any_element(),
             1 => right_cell(row.chars.to_string(), theme.muted_foreground),
-            2 => control_cell(row.per_article.field.clone()),
-            3 => control_cell(row.articles.field.clone()),
+            2 => control_cell(row.per_article.cell.clone()),
+            3 => control_cell(row.articles.cell.clone()),
             _ => control_cell(row.generate.clone()),
+        }
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(view) = self.view.upgrade() else {
+            return menu;
+        };
+        let states = view
+            .read(cx)
+            .dict_panel
+            .rows
+            .get(row_ix)
+            .map(|row| [row.per_article.state.clone(), row.articles.state.clone()]);
+        let position = window.mouse_position();
+        match menu_target(states.into_iter().flatten(), position, cx) {
+            Some(state) => input_context_menu(menu, &state, cx),
+            None => menu,
         }
     }
 }
@@ -1003,8 +1027,9 @@ impl AppView {
                 .sum();
             let default_per = DEFAULT_ARTICLES_PER;
             let default_count = auto_article_count(chars, default_per).unwrap_or(1);
-            let per_article = TextField::small(window, cx, format!("{default_per}"), "每篇字符数");
-            let articles = TextField::small(window, cx, format!("{default_count}"), "篇数");
+            let per_article =
+                CellTextField::small(window, cx, format!("{default_per}"), "每篇字符数");
+            let articles = CellTextField::small(window, cx, format!("{default_count}"), "篇数");
             let row_index = rows.len();
             // 改「单篇拟定字符数」→ 重算并写回「拟定篇数」。
             let per_state = per_article.state.clone();

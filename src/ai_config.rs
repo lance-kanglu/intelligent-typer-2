@@ -195,12 +195,6 @@ impl AppView {
         let name = CellTextField::small(window, cx, name, "不可留空");
         let base_url = CellTextField::small(window, cx, base_url, "例如 https://api.deepseek.com");
         let api_key = CellTextField::small_masked(window, cx, api_key, "例如 e510a3e3xxxxxxxx");
-        // 单元格输入框不挂自己的菜单：右键菜单由表格统一弹出，避免两层菜单抢焦点。
-        for field in [&name, &base_url, &api_key] {
-            field
-                .state
-                .update(cx, |state, _| state.set_context_menu_enabled(false));
-        }
         let weak = cx.entity().downgrade();
         let test_button = {
             let weak = weak.clone();

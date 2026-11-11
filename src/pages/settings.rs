@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::input::{Copy, Cut, InputState, Paste, SelectAll};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -18,6 +17,7 @@ use crate::pages::{
 use crate::theme::Palette;
 use crate::typing::HintMode;
 use crate::ui::layout;
+use crate::ui::text_menu::{input_context_menu, menu_target};
 
 const NAV: Nav = Nav::new(
     "settings-nav",
@@ -184,14 +184,11 @@ impl TableDelegate for AiConfigTable {
         let Some(provider) = provider else {
             // 正在填写的新增行：输入框的右键菜单由表格菜单代劳。
             let position = window.mouse_position();
-            let Some(target) = pending_states
-                .into_iter()
-                .flatten()
-                .find(|state| state.read(cx).input_bounds().contains(&position))
-            else {
-                return menu;
+            let target = menu_target(pending_states.into_iter().flatten(), position, cx);
+            return match target {
+                Some(state) => input_context_menu(menu, &state, cx),
+                None => menu,
             };
-            return pending_input_menu(menu, &target, cx);
         };
         let danger = cx.theme().danger;
         let name_copy = provider.name.clone();
@@ -229,91 +226,6 @@ impl TableDelegate for AiConfigTable {
         // 空表只留一行高、不放占位图标：表格上方已有「新增配置」入口。
         div()
     }
-}
-
-/// 「新增配置」输入框的右键菜单：剪切 / 复制 / 粘贴 / 全选。
-///
-/// 新增行的输入框只画裸 `Input` (见 `render_td`)，表格自己的右键菜单是这一行
-/// 唯一的菜单。菜单项不靠焦点派发动作，而是直接读写被右击的输入框实体；
-/// `.action(...)` 只用来显示快捷键提示。
-fn pending_input_menu(
-    menu: PopupMenu,
-    state: &Entity<InputState>,
-    cx: &mut Context<TableState<AiConfigTable>>,
-) -> PopupMenu {
-    let copyable = state.read(cx).context_menu_capabilities().is_copyable();
-    let focus = state.read(cx).focus_handle(cx);
-    // 菜单项直接改目标输入框：表格的右键菜单先于输入框展开，走动作派发时
-    // 焦点已经不在输入框上，动作找不到落点；这里绕开焦点，按实体直接操作。
-    let copy = {
-        let state = state.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let text = state.read(cx).selected_text().to_string();
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                state.update(cx, |state, cx| state.focus(window, cx));
-            }
-        }
-    };
-    let cut = {
-        let state = state.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let text = state.read(cx).selected_text().to_string();
-            if text.is_empty() {
-                return;
-            }
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            state.update(cx, |state, cx| {
-                state.replace("", window, cx);
-                state.focus(window, cx);
-            });
-        }
-    };
-    let paste = {
-        let state = state.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-                return;
-            };
-            state.update(cx, |state, cx| {
-                state.replace(text, window, cx);
-                state.focus(window, cx);
-            });
-        }
-    };
-    let select_all = {
-        let state = state.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            state.update(cx, |state, cx| {
-                state.select_all(window, cx);
-                state.focus(window, cx);
-            });
-        }
-    };
-    menu.action_context(focus)
-        .item(
-            PopupMenuItem::new("剪切")
-                .disabled(!copyable)
-                .action(Box::new(Cut))
-                .on_click(cut),
-        )
-        .item(
-            PopupMenuItem::new("复制")
-                .disabled(!copyable)
-                .action(Box::new(Copy))
-                .on_click(copy),
-        )
-        .item(
-            PopupMenuItem::new("粘贴")
-                .action(Box::new(Paste))
-                .on_click(paste),
-        )
-        .separator()
-        .item(
-            PopupMenuItem::new("全选")
-                .action(Box::new(SelectAll))
-                .on_click(select_all),
-        )
 }
 
 pub fn settings_page(
