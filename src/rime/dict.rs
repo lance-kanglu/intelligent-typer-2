@@ -377,7 +377,7 @@ pub fn decode_text(raw: &[u8]) -> String {
 /// UTF-16 字节串 → String (已去掉 BOM)。末尾落单的字节补一个替换字符。
 fn decode_utf16(raw: &[u8], little_endian: bool) -> String {
     let mut units = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
+    for pair in raw.as_chunks::<2>().0 {
         units.push(if little_endian {
             u16::from_le_bytes([pair[0], pair[1]])
         } else {
