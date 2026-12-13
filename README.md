@@ -4,6 +4,10 @@
 
 > 当前版本：**v2.5.2** (版本号以 `Cargo.toml` 的 `2.5.2` 为准)
 
+![](./docs/scrshot_01.webp)
+
+![](./docs/scrshot_02.webp)
+
 ## 部署流程
 
 ### 依赖说明
