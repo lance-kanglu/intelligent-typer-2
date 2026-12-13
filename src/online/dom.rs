@@ -61,6 +61,10 @@ impl Document {
         Ok(Self { root: dom.document })
     }
 
+    pub fn root(&self) -> &Handle {
+        &self.root
+    }
+
     pub fn find_by_id(&self, id: &str) -> Option<Handle> {
         find(&self.root, &mut |node| {
             attr(node, "id").as_deref() == Some(id)
@@ -70,6 +74,39 @@ impl Document {
     pub fn find_first_by_class(&self, class: &str) -> Option<Handle> {
         find(&self.root, &mut |node| has_class(node, class))
     }
+
+    /// 找 `id` 所在的 `<section>`：id 可能挂在这一节自己身上，也可能挂在它的
+    /// 标题 (`h2`) 上。两种写法站点都在用，调用方不必区分。
+    pub fn find_section_by_id(&self, id: &str) -> Option<Handle> {
+        let node = self.find_by_id(id)?;
+        if tag_name(&node) == Some("section") {
+            return Some(node);
+        }
+        ancestor(&node, &mut |node| tag_name(node) == Some("section"))
+    }
+}
+
+/// 父节点。rcdom 只存父节点的弱引用，这里取出来用完就放回去。
+pub fn parent(node: &Handle) -> Option<Handle> {
+    let weak = node.parent.take()?;
+    let parent = weak.upgrade();
+    node.parent.set(Some(weak));
+    parent
+}
+
+/// 从 `node` 往上找第一个满足条件的祖先 (不含 `node` 自己)。
+pub fn ancestor<F>(node: &Handle, pred: &mut F) -> Option<Handle>
+where
+    F: FnMut(&Handle) -> bool,
+{
+    let mut current = parent(node);
+    while let Some(node) = current {
+        if pred(&node) {
+            return Some(node);
+        }
+        current = parent(&node);
+    }
+    None
 }
 
 /// 检查树深与节点数。解析出来的树已经占着内存，这一步至少保证后续遍历
@@ -168,20 +205,8 @@ pub fn element_children(node: &Handle) -> Vec<Handle> {
         .collect()
 }
 
-pub fn first_child_by_class(node: &Handle, class: &str) -> Option<Handle> {
-    element_children(node)
-        .into_iter()
-        .find(|child| has_class(child, class))
-}
-
 pub fn first_descendant_by_class(node: &Handle, class: &str) -> Option<Handle> {
     find(node, &mut |child| has_class(child, class))
-}
-
-pub fn first_descendant_by_tag_and_class(node: &Handle, tag: &str, class: &str) -> Option<Handle> {
-    find(node, &mut |child| {
-        tag_name(child) == Some(tag) && has_class(child, class)
-    })
 }
 
 pub fn has_class(node: &Handle, class: &str) -> bool {
@@ -269,11 +294,16 @@ fn collect_text(root: &Handle, skip_classes: &[&str], skip_tags: &[&str], out: &
 
 /// 接近浏览器 `innerText` 的规整：统一换行与 NBSP，去掉行首尾空白，
 /// 空行只保留一个。
+///
+/// 词条正文里偶尔混着 `_x000D_` / `_x000A_` 这类字面量转义 (站点数据里带出来的
+/// 回车换行)，它们不是正文，先还原再按行处理。
 fn normalize_text(value: &str) -> String {
     let value = value
         .replace("\r\n", "\n")
         .replace('\r', "\n")
-        .replace('\u{a0}', " ");
+        .replace('\u{a0}', " ")
+        .replace("_x000A_", "\n")
+        .replace("_x000D_", "");
     let mut lines: Vec<String> = Vec::new();
     for line in value.split('\n') {
         let line = collapse_spaces(line);

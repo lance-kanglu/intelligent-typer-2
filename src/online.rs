@@ -1,21 +1,25 @@
 //! 在线解释：直接抓取汉语国学页面，解析当前字词的读音与释义。
 //!
-//! 单字走 `/zidian/zi-<codepoint>`，词语先走 `/cidian/search?words=<词语>`
-//! 再跟随重定向到 `/cidian/ci-<hash>`。页面解析在 [`page`] 里，选择器与
-//! 文本口径移植自 hanyu-explanation 的 `src/parser.js` (ISC)。
+//! 单字走 `/zidian/zi-<codepoint>`；词语先走 `/cidian/search?words=<词语>`，
+//! 从搜索结果里找到完全同名的词条，再进 `/cidian/ci-<hash>` 详情页。页面解析
+//! 在 [`page`] 里。
+//!
+//! 站点偶尔会返回一张「安全验证」页而不是正文：要按页面里的脚本算一个工作量
+//! 证明，拿到放行 cookie 后重新请求，这部分在 [`challenge`] 里。
 //!
 //! 只保留「音」和「释」：例句、英文、引证等 extra 内容不取；释义里混入的
 //! 句首读音、纯读音括号、列表编号等项目在 [`normalize_explanation`] 统一修正。
 
+mod challenge;
 mod dom;
 mod page;
 mod rate_limit;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -34,6 +38,8 @@ const EMPTY_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// 词典页响应体上限：正常页面几十 KB，超过 2 MB 的多半不是我们要解析的东西，
 /// 先挡住，免得先读进内存再被 DOM 遍历拖垮。
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
+/// 安全验证 cookie 的有效期是 60 秒；留一点余量，过期前重新解一次。
+const CHALLENGE_COOKIE_TTL: Duration = Duration::from_secs(50);
 
 /// 上游请求头：与 Chrome 直接打开详情页时发送的一致。
 ///
@@ -79,6 +85,11 @@ static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
 /// 全局上游请求节流：每秒最多发出 1 次请求，重试也计入。
 static THROTTLE: LazyLock<rate_limit::Throttle> =
     LazyLock::new(|| rate_limit::Throttle::new(rate_limit::MIN_INTERVAL));
+
+/// 通过安全验证后的 cookie 与写入时刻：有效期内所有请求都带上，免得每次
+/// 取正文都先解一遍工作量证明。
+static CHALLENGE_COOKIE: LazyLock<Mutex<Option<(String, Instant)>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueryKind {
@@ -271,26 +282,55 @@ fn hex_encode(text: &str) -> String {
 /// 查询一个汉字或词语。
 pub fn fetch(query: &str) -> Result<Entry> {
     let (query, kind) = normalize_query(query)?;
-    let requested_url = build_url(&query, kind);
-    let response = fetch_page(&requested_url)?;
+    match kind {
+        QueryKind::Character => fetch_character(&query),
+        QueryKind::Word => fetch_word(&query),
+    }
+}
 
+fn fetch_character(query: &str) -> Result<Entry> {
+    let codepoint = query.chars().next().map(|ch| ch as u32).unwrap_or(0);
+    let response = fetch_page(&format!("{BASE_URL}/zidian/zi-{codepoint}"))?;
     if response.status == 404 {
         return Ok(Entry::default());
     }
+    check_response(&response)?;
+    page::parse_character(&response.body, &response.final_url)
+}
+
+/// 词语要先查一次搜索页：站点不再把 `/cidian/search` 直接重定向到详情页，
+/// 而是给一张结果列表，得自己挑出完全同名的那一条。
+fn fetch_word(query: &str) -> Result<Entry> {
+    let search_url = format!("{BASE_URL}/cidian/search?words={}", percent_encode(query));
+    let response = fetch_page(&search_url)?;
+    if response.status == 404 {
+        return Ok(Entry::default());
+    }
+    check_response(&response)?;
+    // 旧版会直接重定向到详情页；两套行为都兼容。
+    if url_path(&response.final_url).starts_with("/cidian/ci-") {
+        return page::parse_word(&response.body, &response.final_url);
+    }
+    let Some(path) = page::find_word_link(&response.body, query)? else {
+        return Ok(Entry::default());
+    };
+    let response = fetch_page(&format!("{BASE_URL}{path}"))?;
+    if response.status == 404 {
+        return Ok(Entry::default());
+    }
+    check_response(&response)?;
+    page::parse_word(&response.body, &response.final_url)
+}
+
+/// 上游非 2xx 与内容类型不对的响应，统一在这里转成用户能看懂的报错。
+fn check_response(response: &PageResponse) -> Result<()> {
     if !(200..300).contains(&response.status) {
         bail!("{}", response_error_message(response.status));
-    }
-    if kind == QueryKind::Word && !url_path(&response.final_url).starts_with("/cidian/ci-") {
-        return Ok(Entry::default());
     }
     if !response.content_type.contains("text/html") {
         bail!("汉语国学返回了非网页内容");
     }
-
-    match kind {
-        QueryKind::Character => page::parse_character(&response.body, &response.final_url),
-        QueryKind::Word => page::parse_word(&response.body, &response.final_url),
-    }
+    Ok(())
 }
 
 /// 上游非 2xx 状态对应的提示；404 在调用处单独处理成「未收录」。
@@ -324,16 +364,6 @@ fn normalize_query(input: &str) -> Result<(String, QueryKind)> {
     ))
 }
 
-fn build_url(query: &str, kind: QueryKind) -> String {
-    match kind {
-        QueryKind::Character => {
-            let codepoint = query.chars().next().map(|ch| ch as u32).unwrap_or(0);
-            format!("{BASE_URL}/zidian/zi-{codepoint}")
-        }
-        QueryKind::Word => format!("{BASE_URL}/cidian/search?words={}", percent_encode(query)),
-    }
-}
-
 fn percent_encode(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len() * 3);
@@ -356,12 +386,16 @@ fn url_path(url: &str) -> &str {
 
 fn fetch_page(url: &str) -> Result<PageResponse> {
     let mut last_error = String::new();
-    for attempt in 0..2 {
+    // 三次机会：首次请求、5xx 重试、安全验证后带上 cookie 重来。
+    for attempt in 0..3 {
         // 每次真正发请求前先排队；首次请求与失败重试都算一次上游请求。
         THROTTLE.wait();
         let mut request = HTTP.get(url);
         for (name, value) in REQUEST_HEADERS {
             request = request.header(*name, *value);
+        }
+        if let Some(cookie) = challenge_cookie() {
+            request = request.header("cookie", cookie);
         }
         let response = request
             .config()
@@ -372,10 +406,6 @@ fn fetch_page(url: &str) -> Result<PageResponse> {
         match response {
             Ok(mut response) => {
                 let status = response.status().as_u16();
-                if status >= 500 && attempt == 0 {
-                    thread::sleep(Duration::from_millis(250));
-                    continue;
-                }
                 let final_url = response.get_uri().to_string();
                 let content_type = response
                     .headers()
@@ -389,6 +419,18 @@ fn fetch_page(url: &str) -> Result<PageResponse> {
                     .limit(MAX_PAGE_BYTES)
                     .read_to_string()
                     .context("读取汉语国学页面失败")?;
+                if challenge::is_challenge(&body) {
+                    if attempt == 2 {
+                        bail!("汉语国学要求安全验证，重试后仍未通过");
+                    }
+                    let cookie = challenge::solve(&body).context("解汉语国学安全验证失败")?;
+                    remember_challenge_cookie(cookie);
+                    continue;
+                }
+                if status >= 500 && attempt == 0 {
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
                 return Ok(PageResponse {
                     final_url,
                     status,
@@ -405,6 +447,21 @@ fn fetch_page(url: &str) -> Result<PageResponse> {
         }
     }
     bail!("无法连接汉语国学：{last_error}")
+}
+
+/// 取有效期内缓存的放行 cookie。
+fn challenge_cookie() -> Option<String> {
+    let guard = CHALLENGE_COOKIE.lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|(_, saved_at)| saved_at.elapsed() < CHALLENGE_COOKIE_TTL)
+        .map(|(cookie, _)| cookie.clone())
+}
+
+fn remember_challenge_cookie(cookie: String) {
+    if let Ok(mut guard) = CHALLENGE_COOKIE.lock() {
+        *guard = Some((cookie, Instant::now()));
+    }
 }
 
 /// 把一条读音的原始释义整理成面板直接可用的文本。
