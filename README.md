@@ -43,7 +43,12 @@ cargo build --release
 
 ### 打包安装 (可选)
 
-需要分发时用 `utils` 下的三个 PowerShell 脚本：
+需要分发时有两条路：
+
+- **Gen-InstallScript3 简易安装器**：`utils` 下的三个 PowerShell 脚本，产物是桌面 `IntelligentTyper2\` 里的 `Setup.7z` + `Setup.ps1` + `Setup.cmd`。
+- **NSIS 安装包**：`nsis\build.ps1` 生成带安装向导的标准安装包 `dist\IntelligentTyper2-<版本>-Setup.exe`。
+
+**Gen-InstallScript3 简易安装器**
 
 | 脚本 | 作用 |
 | --- | --- |
@@ -52,6 +57,28 @@ cargo build --release
 | `utils\install.ps1` | 依次执行 build → drop，并在新窗口启动 `Setup.cmd` |
 
 运行前需要 PATH 里有 `7za.exe` 与 `Gen-InstallScript3.exe`。安装后的桌面快捷方式名为「智能跟打器」；`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.md` 会一起放进安装目录。产物 `dist\IntelligentTyper2.exe` 的右键属性 → 详细信息里能看到产品名「智能跟打器」、文件说明、公司与版本号 (版本取自 `Cargo.toml`)。
+
+**NSIS 安装包**
+
+```powershell
+# 1. 先编译并归拢 dist
+pwsh -NoProfile -File .\utils\build.ps1
+
+# 2. 生成安装包
+pwsh -NoProfile -File .\nsis\build.ps1
+```
+
+产物 `dist\IntelligentTyper2-<版本>-Setup.exe`，按当前用户安装，不需要管理员权限。安装行为：
+
+| 项目 | 行为 |
+| --- | --- |
+| 安装位置 | 预填 `%LOCALAPPDATA%\Programs\IntelligentTyper2`，可在向导里修改 |
+| 快捷方式 | 开始菜单快捷方式一定创建；桌面快捷方式可选，默认不勾选 |
+| 程序和功能 | 注册「智能跟打器」卸载项，显示图标取程序 exe 自身 |
+| 覆盖安装 | 检测到旧版本时提示先静默卸载旧版，配置与文章保留 |
+| 卸载 | 删除程序文件、开始菜单与桌面快捷方式、注册表项，并询问是否一并删除 `%APPDATA%\intelligent-typer-2` 下的配置与文章 |
+
+安装包与卸载程序的图标由 `nsis\make-icons.py` 从 `icon.ico` 合成：在程序图标右下角叠一个绿色安装徽标或红色卸载徽标，白色描边只画在徽标的上边、左上圆角与左边。两枚 `.ico` 已提交进仓库，只有改了 `icon.ico` 或徽标样式时才需要重跑该脚本 (依赖 Pillow)。生成安装包需要 `makensis.exe` (NSIS 3)。
 
 > **注意：** 首次运行会在小狼毫的用户目录 (`%APPDATA%\Rime`) 里顺着 `default.custom.yaml` 的 `schema_list` 找码表；找不到时请到「设置 → 路径 → 码表文件」手动选择。
 
