@@ -18,6 +18,7 @@
 提交进仓库，日常跑 nsis\\build.ps1 不会重新生成。
 """
 
+import math
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -65,23 +66,50 @@ def draw_badge(canvas: Image.Image, color: tuple[int, int, int, int], kind: str)
     left = right - side
     top = bottom - side
     radius = BADGE_RADIUS * side
-    stroke = max(2, round(BADGE_STROKE * size))
+    line_width = max(2, round(BADGE_STROKE * size))
+
+    steps = 64
+    center_x = left + radius
+    center_y = top + radius
+
+    def sample_arc(
+        arc_radius: float, start_deg: float, end_deg: float
+    ) -> list[tuple[float, float]]:
+        points = []
+        for i in range(steps + 1):
+            angle = math.radians(start_deg + (end_deg - start_deg) * i / steps)
+            points.append(
+                (
+                    center_x + arc_radius * math.cos(angle),
+                    center_y + arc_radius * math.sin(angle),
+                )
+            )
+        return points
 
     # 填充：只有左上角是圆角，其余三个角保持直角 (右下角稍后由图标轮廓裁切)
-    draw.rectangle([left + radius, top, right, bottom], fill=color)
-    draw.rectangle([left, top + radius, right, bottom], fill=color)
-    draw.pieslice([left, top, left + 2 * radius, top + 2 * radius], 180, 270, fill=color)
+    arc_points = sample_arc(radius, 180, 270)
+    outline = [(left + radius, top), (right, top), (right, bottom), (left, bottom)]
+    outline.extend(arc_points)
+    draw.polygon(outline, fill=color)
 
-    # 描边只画上边、左上圆角与左边，右边和下边不画
-    draw.line([(left + radius, top), (right, top)], fill=WHITE, width=stroke)
-    draw.arc(
-        [left, top, left + 2 * radius, top + 2 * radius],
-        180,
-        270,
-        fill=WHITE,
-        width=stroke,
-    )
-    draw.line([(left, top + radius), (left, bottom)], fill=WHITE, width=stroke)
+    # 描边只画上边、左上圆角与左边；右边和下边不画。
+    # 直接用一条有宽度的折线会带线端/拐角处理, 这里按内外两条弧围成闭合
+    # 多边形填充, 圆弧与直边严格共用端点, 不会有台阶或锯齿。
+    half = line_width / 2
+    outer_arc = sample_arc(radius + half, 180, 270)
+    inner_arc = sample_arc(radius - half, 270, 180)
+    stroke_polygon = [
+        outer_arc[-1],
+        (right, top - half),
+        (right, top + half),
+        inner_arc[0],
+        *inner_arc[1:],
+        (left + half, bottom),
+        (left - half, bottom),
+        (left - half, top + radius),
+        *outer_arc[1:],
+    ]
+    draw.polygon(stroke_polygon, fill=WHITE)
 
     center_x = (left + right) / 2
     center_y = (top + bottom) / 2
